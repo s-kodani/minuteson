@@ -14,6 +14,21 @@ pub const MAX_STORAGE_PENDING_NANOSECONDS: u64 = 120_000_000_000;
 pub const MAX_STORAGE_PENDING_JOBS: u32 = 4096;
 pub const ACQUISITION_TIMEOUT_NANOSECONDS: u64 = 5_000_000_000;
 pub const RETRY_NANOSECONDS: u64 = 1_000_000_000;
+// 両 OS の録音ヘルパーが使う値。ヘルパーは `mon_capture_limit` で読み、書き写さない。
+/// 1回の無音で変換器を続ける長さの上限。超える場合は変換器を終了して作り直す。
+pub const MAX_SILENCE_NANOSECONDS: u64 = 16_000_000_000;
+/// 入力を受け付けないまま、無音かどうかを確かめて位置を進め始めるまで。
+pub const INPUT_STALL_NANOSECONDS: u64 = 750_000_000;
+/// 無音の位置を進めるときに、現在の時刻より手前に残す幅。
+pub const MIX_LATENCY_NANOSECONDS: u64 = 250_000_000;
+/// 再生中と示されたまま受け付けがないとき、無音とみなすまで。
+pub const PLAYING_OVERRIDE_NANOSECONDS: u64 = 5_000_000_000;
+/// マイクの PCM が途絶えたと判定するまで。
+pub const PCM_TIMEOUT_NANOSECONDS: u64 = 3_000_000_000;
+/// 確定する1ブロックの大きさ（16 kHz のフレーム。約4秒）。
+pub const CHECKPOINT_FRAMES: u64 = 64_000;
+/// 入力レベルの1行の上限（改行を含む）。
+pub const MAX_LEVEL_LINE_BYTES: u64 = 16 * 1024;
 
 /// Test before creating the next receipt or advertising its prefix. Reserved
 /// bytes keep the terminal tip update within the same reader budget.

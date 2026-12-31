@@ -99,7 +99,7 @@ final class CaptureTestLeaseTests: XCTestCase {
   func testLeaseArgumentRequiresOneCanonicalDescriptorAndFiveSecondControls() throws {
     let base = [
       "--output", "/tmp/test", "--stop-on-file", "--parent-pid", "1234",
-      "--microphone-uid", "USB input", "--five-second-test", owner,
+      "--microphone-uid", "USB input", "--five-second-test", owner, "--capture-format", "wav-v1",
     ]
     XCTAssertEqual(
       try Options.parse(base + ["--capture-test-lease-fd", "17"]).captureTestLeaseFD, 17)

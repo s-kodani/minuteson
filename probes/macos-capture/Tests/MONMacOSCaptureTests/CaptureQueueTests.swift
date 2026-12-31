@@ -37,7 +37,7 @@ final class CaptureQueueTests: XCTestCase {
     let commits = RawSegmentCommitWorker()
     let writer = try LiveWavSession(output: root, owner: owner, commits: commits)
     _ = try RawRecordingSegments(
-      output: root, owner: owner, lane: "system", commits: commits, wavSession: writer)
+      owner: owner, lane: "system", commits: commits, wavSession: writer)
     let driver = NativeCoreAudioCaptureDriver(scope: .system, hal: NoOverloadHAL())
     _ = CoreAudioCaptureStream(driver: driver, deliver: { _, _ in }, ended: { _, _ in })
 

@@ -108,9 +108,12 @@ private final class SilentSystemSource: SystemCaptureStream, @unchecked Sendable
 private final class SilentApplicationIdentity: @unchecked Sendable {
   private let lock = NSLock()
   private var current: CaptureApplicationIdentity
+  private var confirmations = 0
   init(_ identity: CaptureApplicationIdentity) { current = identity }
+  var count: Int { lock.withLock { confirmations } }
   func set(_ identity: CaptureApplicationIdentity) { lock.withLock { current = identity } }
   func require(_ identity: CaptureApplicationIdentity) throws {
+    lock.withLock { confirmations += 1 }
     guard lock.withLock({ current == identity }) else {
       throw ProbeError.capture("synthetic PID reuse")
     }
@@ -138,14 +141,16 @@ private final class SilentSystemFactory: @unchecked Sendable {
 }
 
 final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
+  private var storage: SharedWavInput?
   func testCompletedSilentTestStopsAndDetachesWithoutCreatingPCSound() async throws {
     let output = try directory()
     defer { try? FileManager.default.removeItem(at: output) }
     let source = SilentSystemSource()
     let window = try CaptureTestWindow(ownerId: "735027d4-a03e-43d3-830a-21e767dfaf88")
     try window.open(at: 1_000_000_000)
+    let storage = try SharedWavInput(output, lane: "system", testWindow: true)
     let recorder = SystemAudioRecorder(
-      outputURL: output.appendingPathComponent("system.caf"), testWindow: window,
+      writer: SystemPCMWriter(storage.raw), testWindow: window,
       factory: { _, _ in source }, requireIdentity: { _ in })
     try await recorder.start(targetPID: nil)
     window.finish(at: 6_000_000_000)
@@ -171,8 +176,9 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
         detachFailure: failure == "detach")
       let window = try CaptureTestWindow(ownerId: "735027d4-a03e-43d3-830a-21e767dfaf88")
       try window.open(at: 1_000_000_000)
+      let storage = try SharedWavInput(output, lane: "system", testWindow: true)
       let recorder = SystemAudioRecorder(
-        outputURL: output.appendingPathComponent("system.caf"),
+        writer: SystemPCMWriter(storage.raw),
         testWindow: failure == "ordinary" ? nil : window,
         factory: { _, _ in source }, requireIdentity: { _ in })
       do {
@@ -198,6 +204,13 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
   func testClockRecoveryWaitsForActualStopAndResumesOnlyNewConfirmedStreamWithoutChangingCAF()
     async throws
   {
+    // 共通 WAV は製品の経路。CAF は、Rust が以前の形式を読む試験の入力を書き出す。
+    for product in [true, false] {
+      try await checkClockRecovery(product: product)
+    }
+  }
+
+  private func checkClockRecovery(product: Bool) async throws {
     let output = try directory()
     defer { try? FileManager.default.removeItem(at: output) }
     let source = SilentSystemSource(holdStop: true)
@@ -208,16 +221,26 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     let clock = try CaptureClockDomain(
       units: MachTimeUnits(numerator: 1, denominator: 1), allowsRecovery: true
     ) { box.read() }
+    let shared = product ? try SharedWavInput(output, lane: "system") : nil
+    let microphone = try shared.map(sharedMicrophone)
     let recorder = SystemAudioRecorder(
-      outputURL: output.appendingPathComponent("system.caf"), clock: clock,
+      writer: systemWriter(shared, output), clock: clock,
       levelsEnabled: true, retries: true, factory: { try factory.make($0, $1) },
       now: time.read, requireIdentity: { _ in }, mayContinue: time.mayContinue)
     try await recorder.start(targetPID: identity.pid, applicationIdentity: identity)
     let micURL = output.appendingPathComponent("microphone.caf")
     let micFormat = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2))
-    var micFile: AVAudioFile? = try AVAudioFile(
-      forWriting: micURL, settings: micFormat.settings,
-      commonFormat: .pcmFormatFloat32, interleaved: false)
+    var micFile: AVAudioFile? =
+      product
+      ? nil
+      : try AVAudioFile(
+        forWriting: micURL, settings: micFormat.settings,
+        commonFormat: .pcmFormatFloat32, interleaved: false)
+    // 共通 WAV はモノラルへ混ぜるので、左右を同じ値にして PC 音声が打ち消されないようにする。
+    // マイクは左右が逆の値で、混ぜた WAV では無音になる。
+    func heard(_ value: Float) throws -> CMSampleBuffer {
+      try sample(value: value, rightValue: product ? value : -value)
+    }
     let micBuffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: micFormat, frameCapacity: 480))
     micBuffer.frameLength = 480
     for frame in 0..<480 {
@@ -228,16 +251,22 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     box.set(sleepReading(1_020_000_000))
     let firstObservation = clock.observe(hostTicks: 1_010_000_000)
     recorder.receive(
-      from: source, sampleBuffer: try sample(), observation: firstObservation
+      from: source, sampleBuffer: try heard(0.25), observation: firstObservation
     )
     micStats.recordSavedClock(firstObservation, frames: 480, sourceFrame: 0, sourceEpoch: 1)
     try micFile?.write(from: micBuffer)
+    try microphone?.enqueue(
+      micBuffer, observation: firstObservation, sourceFrame: 0, sourceEpoch: 1)
+    // 共通 WAV の入力は 16 kHz へ正規化して数える。
+    let packet: Int64 = product ? 160 : 480
+    if product { try await wait { recorder.snapshot().frames > 0 } }
     let before = recorder.snapshot()
-    XCTAssertEqual(before.frames, 480)
+    // 再標本化の遅れがあるため、録音中の共通 WAV の件数は区切りの前に確定しない。
+    if !product { XCTAssertEqual(before.frames, packet) }
     box.set(sleepReading(1_030_000_000, offset: 10_000_000_500))
     let request = try XCTUnwrap(clock.recoveryRequest())
-    recorder.receive(from: source, sampleBuffer: try sample(value: 9), observation: .suspended)
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    recorder.receive(from: source, sampleBuffer: try heard(9), observation: .suspended)
+    XCTAssertEqual(recorder.snapshot().frames, before.frames)
     XCTAssertEqual(recorder.snapshot().appendFailures, 0)
     XCTAssertEqual(recorder.snapshot().systemRecovery?.reason, "clock_changed")
     let mic = try clock.quiesced(.microphone, for: request)
@@ -249,8 +278,8 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     XCTAssertEqual(source.counts.2, 0)
     XCTAssertThrowsError(try recorder.resumeAfterClockRecovery(request))
     recorder.receive(
-      from: source, sampleBuffer: try sample(value: 9), observation: .timestamp(11_050_000_500))
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+      from: source, sampleBuffer: try heard(9), observation: .timestamp(11_050_000_500))
+    XCTAssertEqual(recorder.snapshot().frames, before.frames)
     source.releaseStop()
     let system = try await retirement.value
     XCTAssertFalse(recorder.acquisitionPending)
@@ -266,25 +295,30 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     XCTAssertEqual(factory.observedScopes.map(\.0), [identity.pid, identity.pid])
     XCTAssertEqual(factory.observedScopes.map(\.1), [identity, identity])
     recorder.sourceEnded(source)
-    recorder.receive(from: source, sampleBuffer: try sample(value: 9), observation: .invalid("old"))
+    recorder.receive(from: source, sampleBuffer: try heard(9), observation: .invalid("old"))
     try await wait { recorder.readyForPCM }
     box.set(sleepReading(1_060_000_000, offset: 10_000_000_500))
     let secondObservation = clock.observe(hostTicks: 1_050_000_000)
     recorder.receive(
-      from: current, sampleBuffer: try sample(value: 0.5),
+      from: current, sampleBuffer: try heard(0.5),
       observation: secondObservation)
     micStats.recordSavedClock(secondObservation, frames: 480, sourceFrame: 0, sourceEpoch: 2)
     try micFile?.write(from: micBuffer)
+    try microphone?.enqueue(
+      micBuffer, observation: secondObservation, sourceFrame: 0, sourceEpoch: 2)
     micFile = nil
     let closure = try await recorder.stopRecording()
     let micClosure = try clock.close(.microphone)
+    try microphone?.finish()
     var stats = recorder.snapshot()
-    try stats.finishClock(originNanoseconds: 1_010_000_500)
-    XCTAssertEqual(stats.frames, 960)
+    if !product {
+      try stats.finishClock(originNanoseconds: 1_010_000_500)
+      XCTAssertEqual(stats.clockSegments?.count, 2)
+      XCTAssertEqual(stats.clockSegments?[1].timelineStartUs, 10_040_000)
+    }
+    XCTAssertEqual(stats.frames, packet * 2)
     XCTAssertEqual(stats.appendFailures, 0)
     XCTAssertNil(stats.captureFailure)
-    XCTAssertEqual(stats.clockSegments?.count, 2)
-    XCTAssertEqual(stats.clockSegments?[1].timelineStartUs, 10_040_000)
     XCTAssertEqual(stats.systemRecovery?.sourceEpoch, 2)
     XCTAssertEqual(stats.systemRecovery?.interruptions, 1)
     XCTAssertEqual(stats.inputEventHistory?.events.map(\.kind), ["interrupted", "recovered"])
@@ -293,6 +327,31 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     let (_, ending) = try clock.ending(
       originNanoseconds: 1_010_000_500, microphone: micClosure, system: closure)
     XCTAssertEqual(ending.endUs, 10_050_000)
+    var manifest = Manifest(
+      schemaVersion: 4, scenario: "synthetic-clock-recovery", captureMode: "application",
+      backend: "screencapturekit", targetPID: identity.pid, targetPIDs: [identity.pid],
+      startedAtUTC: "2023-11-14T22:13:20Z", requestedDurationSeconds: nil,
+      osVersion: "synthetic", architecture: "arm64", state: "saved",
+      microphone: microphone?.applyingSavedAudio(to: micStats) ?? micStats,
+      system: recorder.snapshot(), errors: [])
+    manifest.targetApplicationIdentity = identity
+    manifest.recordingOwnerId =
+      ProcessInfo.processInfo.environment["MON_CLOCK_RECOVERY_FIXTURE_OWNER"]
+      ?? "735027d4-a03e-43d3-830a-21e767dfaf88"
+    if let shared {
+      try finishShared(shared, &manifest, clock, micClosure, closure)
+      XCTAssertEqual(manifest.captureClock?.originUtcMs, 1_700_000_000_009)
+      XCTAssertEqual(manifest.captureEnd?.endUs, 10_050_000)
+      XCTAssertNil(manifest.timingEstimated)
+      // 停止を確かめるまでの 10 秒は無音で、再開した入力は 10.04 秒の位置に入る。
+      let samples = try shared.savedSamples()
+      XCTAssertEqual(samples.count, 160_800)
+      // 無音のマイクと重なる位置は、2入力の平均で半分になる。
+      XCTAssertEqual(Int(samples[80]), 4096, accuracy: 100)
+      XCTAssertTrue(samples[240..<160_560].allSatisfy { $0 == 0 })
+      XCTAssertEqual(Int(samples[160_720]), 8192, accuracy: 100)
+      return
+    }
     let saved = try AVAudioFile(forReading: output.appendingPathComponent("system.caf"))
     XCTAssertEqual(saved.length, 960)
     let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: saved.processingFormat, frameCapacity: 960))
@@ -304,16 +363,6 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
       XCTAssertEqual(values[0][frame], expected)
       XCTAssertEqual(values[1][frame], -expected)
     }
-    var manifest = Manifest(
-      schemaVersion: 4, scenario: "synthetic-clock-recovery", captureMode: "application",
-      backend: "screencapturekit", targetPID: identity.pid, targetPIDs: [identity.pid],
-      startedAtUTC: "2023-11-14T22:13:20Z", requestedDurationSeconds: nil,
-      osVersion: "synthetic", architecture: "arm64", state: "saved",
-      microphone: micStats, system: recorder.snapshot(), errors: [])
-    manifest.targetApplicationIdentity = identity
-    manifest.recordingOwnerId =
-      ProcessInfo.processInfo.environment["MON_CLOCK_RECOVERY_FIXTURE_OWNER"]
-      ?? "735027d4-a03e-43d3-830a-21e767dfaf88"
     try manifest.finalizeStoppedClock(
       clock, microphoneClosure: micClosure, systemClosure: closure)
     XCTAssertEqual(manifest.captureClock?.originUtcMs, 1_700_000_000_009)
@@ -340,8 +389,9 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     let clock = try CaptureClockDomain(
       units: MachTimeUnits(numerator: 1, denominator: 1), allowsRecovery: true
     ) { box.read() }
+    let storage = try SharedWavInput(output, lane: "system")
     let recorder = SystemAudioRecorder(
-      outputURL: output.appendingPathComponent("system.caf"), clock: clock,
+      writer: SystemPCMWriter(storage.raw), clock: clock,
       retries: true, factory: { try factory.make($0, $1) }, now: time.read)
     try await recorder.start(targetPID: nil)
     recorder.receive(
@@ -362,8 +412,7 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
       XCTFail("failed stop minted ending")
     } catch {}
     XCTAssertEqual(source.counts.1, 1)  // Reuse the actual stop result, not a second OS request.
-    XCTAssertEqual(
-      try AVAudioFile(forReading: output.appendingPathComponent("system.caf")).length, 480)
+    XCTAssertEqual(try XCTUnwrap(storage).savedSamples().count, 160)
   }
 
   func testClockRecoveryTimeoutKeepsSingleStopRequestAndLateResultCannotResume() async throws {
@@ -376,8 +425,9 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     let clock = try CaptureClockDomain(
       units: MachTimeUnits(numerator: 1, denominator: 1), allowsRecovery: true
     ) { box.read() }
+    let storage = try SharedWavInput(output, lane: "system")
     let recorder = SystemAudioRecorder(
-      outputURL: output.appendingPathComponent("system.caf"), clock: clock,
+      writer: SystemPCMWriter(storage.raw), clock: clock,
       retries: true, factory: { try factory.make($0, $1) }, now: time.read)
     try await recorder.start(targetPID: nil)
     recorder.receive(
@@ -400,14 +450,13 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     source.releaseStop()
     XCTAssertThrowsError(try recorder.resumeAfterClockRecovery(request))
     recorder.receive(from: source, sampleBuffer: try sample(value: 9), observation: .suspended)
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
     do {
       _ = try await recorder.stopRecording()
       XCTFail("unproven clock minted ending")
     } catch {}
     XCTAssertEqual(source.counts.1, 1)
-    XCTAssertEqual(
-      try AVAudioFile(forReading: output.appendingPathComponent("system.caf")).length, 480)
+    XCTAssertEqual(try XCTUnwrap(storage).savedSamples().count, 160)
   }
 
   func testClockRecoveryWaitsForOwnedLateAcquisitionAndNeverAdoptsItsPCM() async throws {
@@ -422,8 +471,9 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     let clock = try CaptureClockDomain(
       units: MachTimeUnits(numerator: 1, denominator: 1), allowsRecovery: true
     ) { box.read() }
+    let storage = try SharedWavInput(output, lane: "system")
     let recorder = SystemAudioRecorder(
-      outputURL: output.appendingPathComponent("system.caf"), clock: clock,
+      writer: SystemPCMWriter(storage.raw), clock: clock,
       retries: true, factory: { try factory.make($0, $1) }, now: time.read)
     try await recorder.start(targetPID: nil)
     recorder.receive(
@@ -445,7 +495,7 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     let system = try await retirement.value
     XCTAssertEqual(held.counts.1, 1)
     XCTAssertEqual(held.counts.2, 1)
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
     box.set(sleepReading(1_040_000_000, offset: 10_000_000_500))
     try clock.resume(
       request, microphone: clock.quiesced(.microphone, for: request), system: system)
@@ -456,10 +506,9 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     XCTAssertEqual(recorder.snapshot().systemRecovery?.interruptions, 1)
     recorder.receive(
       from: held, sampleBuffer: try sample(value: 9), observation: .invalid("obsolete"))
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
     _ = try await recorder.stopRecording()
-    XCTAssertEqual(
-      try AVAudioFile(forReading: output.appendingPathComponent("system.caf")).length, 480)
+    XCTAssertEqual(try XCTUnwrap(storage).savedSamples().count, 160)
   }
 
   func testTerminalClockFailureRejectsPCMAndReconnectAndCannotMintStopClosure() async throws {
@@ -469,19 +518,20 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     let returned = SilentSystemSource()
     let factory = SilentSystemFactory([source, returned])
     let time = SystemTestTime()
-    let recorder = try recorder(output, factory, time)
+    // 再取得する録音は時計の異常を入力の異常として取り直す。固定の失敗にするのは、5秒テストと
+    // 同じ再取得しない設定だけ。
+    let recorder = try recorder(output, factory, time, retries: false)
     try await recorder.start(targetPID: nil)
     recorder.receive(
       from: source, sampleBuffer: try sample(), observation: .timestamp(1_000_000_000))
-    let frames = recorder.snapshot().frames
     recorder.receive(
       from: source, sampleBuffer: try sample(), observation: .invalid("missing hardware timestamp"))
-    XCTAssertEqual(recorder.snapshot().frames, frames)
-    XCTAssertEqual(recorder.snapshot().captureFailure, "capture_clock_failed")
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
+    XCTAssertEqual(recorder.snapshot().captureFailure, "capture_audio_write_failed")
     XCTAssertFalse(recorder.readyForPCM)
     recorder.receive(
       from: source, sampleBuffer: try sample(), observation: .timestamp(1_010_000_000))
-    XCTAssertEqual(recorder.snapshot().frames, frames)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
     recorder.sourceEnded(source)
     time.set(2_000_000_000)
     for _ in 0..<10 { recorder.maintain() }
@@ -492,8 +542,11 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
         XCTFail("failed clock cannot mint a closure")
       } catch {}
     }
-    let file = try AVAudioFile(forReading: output.appendingPathComponent("system.caf"))
-    XCTAssertEqual(file.length, frames)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
+    // 受け付けた音声は WAV に残る。失敗した取得は閉じないので、保存先の入力はここで閉じる。
+    let saved = try XCTUnwrap(storage)
+    try saved.writer.closeLane("system")
+    XCTAssertEqual(try saved.savedSamples().count, Int(recorder.snapshot().frames))
   }
 
   func testNormalRecorderCommitsLifecycleHistoryWithoutHeartbeatOrRealStream() async throws {
@@ -511,8 +564,9 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     let clock = try CaptureClockDomain(units: MachTimeUnits(numerator: 1, denominator: 1)) {
       CaptureClockReading(hostBeforeNs: 1, continuousNs: 2, utcMs: 1000, hostAfterNs: 3)
     }
+    let storage = try SharedWavInput(output, lane: "system")
     let recorder = SystemAudioRecorder(
-      outputURL: output.appendingPathComponent("system.caf"), clock: clock, retries: true,
+      writer: SystemPCMWriter(storage.raw), clock: clock, retries: true,
       factory: { recorder, token in try factory.make(recorder, token) }, now: { time.read() },
       inputEventObserver: journal.observer(.system))
     try await recorder.start(targetPID: nil)
@@ -543,6 +597,13 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
   }
 
   func testInterruptedStopRecordingExportsOwnerBoundEndAndUnchangedPhysicalCAF() async throws {
+    // 共通 WAV は製品の経路。CAF は、Rust が以前の形式を読む試験の入力を書き出す。
+    for product in [true, false] {
+      try await checkInterruptedStop(product: product)
+    }
+  }
+
+  private func checkInterruptedStop(product: Bool) async throws {
     let directory = try directory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let read = { (host: Int64) in
@@ -555,8 +616,10 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
       box.read()
     }
     let source = SilentSystemSource()
+    let shared = product ? try SharedWavInput(directory, lane: "system") : nil
+    let microphone = try shared.map(sharedMicrophone)
     let recorder = SystemAudioRecorder(
-      outputURL: directory.appendingPathComponent("system.caf"),
+      writer: systemWriter(shared, directory),
       clock: clock, retries: true, factory: { _, _ in source })
     try await recorder.start(targetPID: nil)
     box.set(read(1_020_000_000))
@@ -564,14 +627,27 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
       from: source, sampleBuffer: try sample(rightValue: 0.125),
       observation: clock.observe(hostTicks: 1_005_000_000)
     )
-    let fixture = CaptureClockFixtureTests()
-    var mic = try await fixture.writeCAF(
-      [
-        fixture.sample(
-          frames: 480, value: 0.125,
-          presentation: CMTime(value: 1, timescale: 1), rightValue: 0.0625)
-      ], to: directory.appendingPathComponent("microphone.caf"))
-    mic.recordSavedClock(clock.observe(hostTicks: 1_000_000_000), frames: 480, sourceFrame: 0)
+    var mic = TrackStats()
+    let micObservation = clock.observe(hostTicks: 1_000_000_000)
+    if let microphone {
+      // 製品の経路では、マイクを無音にして WAV の位置を PC 音声だけで確かめる。
+      let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2))
+      let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 480))
+      buffer.frameLength = 480
+      for channel in 0..<2 {
+        for frame in 0..<480 { buffer.floatChannelData![channel][frame] = 0 }
+      }
+      try microphone.enqueue(buffer, observation: micObservation, sourceFrame: 0, sourceEpoch: 1)
+    } else {
+      let fixture = CaptureClockFixtureTests()
+      mic = try await fixture.writeCAF(
+        [
+          fixture.sample(
+            frames: 480, value: 0.125,
+            presentation: CMTime(value: 1, timescale: 1), rightValue: 0.0625)
+        ], to: directory.appendingPathComponent("microphone.caf"))
+      mic.recordSavedClock(micObservation, frames: 480, sourceFrame: 0)
+    }
     recorder.sourceEnded(source)
     XCTAssertEqual(recorder.snapshot().systemRecovery?.state, "disconnected")
     let micClosure = try clock.close(.microphone)
@@ -579,9 +655,13 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     let pcClosure = try await recorder.stopRecording()
     let replay = try await recorder.stopRecording()
     XCTAssertEqual(replay, pcClosure)
+    try microphone?.finish()
+    if let microphone { mic = microphone.applyingSavedAudio(to: mic) }
     let system = recorder.snapshot()
-    XCTAssertEqual(system.frames, 480)
-    try verifyRecordedCAF(directory.appendingPathComponent("system.caf"), expected: system)
+    XCTAssertEqual(system.frames, product ? 160 : 480)
+    if !product {
+      try verifyRecordedCAF(directory.appendingPathComponent("system.caf"), expected: system)
+    }
     let owner =
       ProcessInfo.processInfo.environment["MON_CAPTURE_END_FIXTURE_OWNER"]
       ?? "539640c5-f04c-4d91-96f2-36e37008fe1d"
@@ -590,6 +670,43 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
       backend: "screencapturekit", targetPID: nil, targetPIDs: [], startedAtUTC: "synthetic",
       requestedDurationSeconds: nil, osVersion: "synthetic", architecture: "arm64", state: "saved",
       microphone: mic, system: system, errors: [], recordingOwnerId: owner)
+    let foreignClock = try CaptureClockDomain(units: MachTimeUnits(numerator: 1, denominator: 1)) {
+      box.read()
+    }
+    let foreignClosure = try foreignClock.close(.system)
+    let later = CaptureClockReading(
+      hostBeforeNs: 30_000_000_000, continuousNs: 40_000_000_010,
+      utcMs: 1_900_000_000_000, hostAfterNs: 30_000_000_020)
+    if let shared {
+      for (micProof, systemProof) in [
+        (nil, pcClosure), (micClosure, nil), (pcClosure, micClosure), (micClosure, foreignClosure),
+      ] as [(CaptureClosure?, CaptureClosure?)] {
+        var rejected = manifest
+        XCTAssertThrowsError(
+          try CaptureSession.finishEnding(
+            &rejected, clock: clock, geometry: shared.writer.captureGeometry(),
+            microphoneClosure: micProof, systemClosure: systemProof))
+        XCTAssertNil(rejected.captureEnd)
+      }
+      box.set(later)
+      try finishShared(shared, &manifest, clock, micClosure, pcClosure)
+      XCTAssertEqual(manifest.captureEnd?.microphoneClosedUs, 20000)
+      XCTAssertEqual(manifest.captureEnd?.systemClosedUs, 50000)
+      XCTAssertEqual(manifest.captureEnd?.endUs, 50000)
+      XCTAssertNil(manifest.timingEstimated)
+      // PC 音声は 5 ms から 15 ms の位置に入り、停止の時刻まで無音が続く。
+      let samples = try shared.savedSamples()
+      XCTAssertEqual(samples.count, 800)
+      XCTAssertEqual(Int(samples[160]), 6144, accuracy: 100)
+      XCTAssertTrue(samples[..<60].allSatisfy { $0 == 0 })
+      XCTAssertTrue(samples[260...].allSatisfy { $0 == 0 })
+      let wav = shared.directory.appendingPathComponent("recording.wav")
+      let saved = try Data(contentsOf: wav)
+      try manifest.encodedData().write(
+        to: directory.appendingPathComponent("manifest.json"), options: .atomic)
+      XCTAssertEqual(try Data(contentsOf: wav), saved)
+      return
+    }
     let originals = try ["microphone.caf", "system.caf"].map {
       try Data(contentsOf: directory.appendingPathComponent($0))
     }
@@ -612,13 +729,10 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
       XCTAssertNil(rejected.captureEnd)
       XCTAssertEqual(rejected.schemaVersion, 4)
     }
-    let foreignClock = try CaptureClockDomain(units: MachTimeUnits(numerator: 1, denominator: 1)) {
-      box.read()
-    }
     var foreign = manifest
     XCTAssertThrowsError(
       try foreign.finalizeStoppedClock(
-        clock, microphoneClosure: micClosure, systemClosure: foreignClock.close(.system)))
+        clock, microphoneClosure: micClosure, systemClosure: foreignClosure))
     var beyond = manifest
     beyond.microphone.recordSavedClock(
       .timestamp(1_100_000_010), frames: 480, sourceFrame: 480)
@@ -627,10 +741,7 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
       try beyond.finalizeStoppedClock(
         clock, microphoneClosure: micClosure, systemClosure: pcClosure))
     XCTAssertNil(beyond.captureEnd)
-    box.set(
-      CaptureClockReading(
-        hostBeforeNs: 30_000_000_000, continuousNs: 40_000_000_010,
-        utcMs: 1_900_000_000_000, hostAfterNs: 30_000_000_020))
+    box.set(later)
     try manifest.finalizeStoppedClock(
       clock, microphoneClosure: micClosure, systemClosure: pcClosure)
     XCTAssertEqual(manifest.schemaVersion, 4)
@@ -661,8 +772,9 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     defer { try? FileManager.default.removeItem(at: directory) }
     let source = SilentSystemSource(stopFailure: true)
     let clock = try clock()
+    let storage = try SharedWavInput(directory, lane: "system")
     let recorder = SystemAudioRecorder(
-      outputURL: directory.appendingPathComponent("system.caf"),
+      writer: SystemPCMWriter(storage.raw),
       clock: clock, retries: true, factory: { _, _ in source })
     try await recorder.start(targetPID: nil)
     recorder.receive(from: source, sampleBuffer: try sample(), observation: .timestamp(999_000_000))
@@ -672,8 +784,7 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
         XCTFail("failed stream stop minted closure")
       } catch {}
     }
-    XCTAssertEqual(
-      try AVAudioFile(forReading: directory.appendingPathComponent("system.caf")).length, 480)
+    XCTAssertEqual(try XCTUnwrap(storage).savedSamples().count, 160)
   }
 
   func testConcurrentRecordingStopsShareOneCompletedCAFAndClosure() async throws {
@@ -681,8 +792,9 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     defer { try? FileManager.default.removeItem(at: directory) }
     let source = SilentSystemSource()
     let clock = try clock()
+    let storage = try SharedWavInput(directory, lane: "system")
     let recorder = SystemAudioRecorder(
-      outputURL: directory.appendingPathComponent("system.caf"),
+      writer: SystemPCMWriter(storage.raw),
       clock: clock, retries: true, factory: { _, _ in source })
     try await recorder.start(targetPID: nil)
     recorder.receive(from: source, sampleBuffer: try sample(), observation: .timestamp(999_000_000))
@@ -691,8 +803,8 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     let (a, b) = try await (first, second)
     XCTAssertEqual(a, b)
     XCTAssertEqual(source.counts.1, 1)
-    try verifyRecordedCAF(
-      directory.appendingPathComponent("system.caf"), expected: recorder.snapshot())
+    XCTAssertEqual(recorder.snapshot().frames, 160)
+    XCTAssertEqual(try storage.savedSamples().count, 160)
   }
 
   func testLegacyStopCannotMintAClosureAfterCAFWasAlreadyFinalized() async throws {
@@ -709,14 +821,11 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     } catch {}
   }
 
-  func testNeverStartedTapCannotMintClosureBeforeOrAfterCleanupWithoutTouchingDevices() throws {
+  func testStoppedTapCannotStartAndLeavesNoFileWithoutTouchingDevices() throws {
     let directory = try directory()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let tap = CoreAudioTapRecorder(
-      outputURL: directory.appendingPathComponent("system.caf"), clock: try clock())
-    XCTAssertThrowsError(try tap.stopRecording())
+    let tap = CoreAudioTapRecorder(outputURL: directory.appendingPathComponent("system.caf"))
     try tap.stop()
-    XCTAssertThrowsError(try tap.stopRecording())
     XCTAssertThrowsError(try tap.start(targetPIDs: []))
     XCTAssertFalse(
       FileManager.default.fileExists(atPath: directory.appendingPathComponent("system.caf").path))
@@ -789,17 +898,41 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     defer { free(path) }
     return URL(fileURLWithPath: String(cString: path), isDirectory: true)
   }
+  private func systemWriter(_ shared: SharedWavInput?, _ directory: URL)
+    -> any SystemTrackWriter
+  {
+    if let shared { return SystemPCMWriter(shared.raw) }
+    return ContinuousSystemFile(directory.appendingPathComponent("system.caf"))
+  }
+  private func sharedMicrophone(_ shared: SharedWavInput) throws -> RawRecordingSegments {
+    try RawRecordingSegments(
+      owner: shared.owner, lane: "microphone", allowsClockRebasing: true,
+      commits: shared.commits, wavSession: shared.writer)
+  }
+  /// 録音の終了と同じ順で、終了時刻を決めてから共通 WAV を確定する。
+  private func finishShared(
+    _ shared: SharedWavInput, _ manifest: inout Manifest, _ clock: CaptureClockDomain,
+    _ microphoneClosure: CaptureClosure, _ systemClosure: CaptureClosure
+  ) throws {
+    let diagnostic = try CaptureSession.finishSharedWav(shared.writer) {
+      try CaptureSession.finishEnding(
+        &manifest, clock: clock, geometry: shared.writer.captureGeometry(),
+        microphoneClosure: microphoneClosure, systemClosure: systemClosure)
+    }
+    XCTAssertNil(diagnostic)
+  }
   private func recorder(
     _ directory: URL, _ factory: SilentSystemFactory, _ time: SystemTestTime,
     retries: Bool = true,
-    rawSegments: RawRecordingSegments? = nil,
     requireIdentity: @escaping @Sendable (CaptureApplicationIdentity) throws -> Void = { _ in }
   ) throws -> SystemAudioRecorder {
-    SystemAudioRecorder(
-      outputURL: directory.appendingPathComponent("system.caf"), clock: try clock(),
+    // 製品の録音と同じく、共通 WAV へ保存する。
+    storage = try SharedWavInput(directory, lane: "system")
+    return SystemAudioRecorder(
+      writer: (storage.map { SystemPCMWriter($0.raw) } as (any SystemTrackWriter)?)
+        ?? ContinuousSystemFile(directory.appendingPathComponent("system.caf")), clock: try clock(),
       levelsEnabled: true, retries: retries, factory: { try factory.make($0, $1) },
-      now: time.read, requireIdentity: requireIdentity, mayContinue: time.mayContinue,
-      rawSegments: rawSegments)
+      now: time.read, requireIdentity: requireIdentity, mayContinue: time.mayContinue)
   }
 
   func testFrozenApplicationScopeRejectsGlobalFallbackPIDReuseAndUnconfirmedRetry() throws {
@@ -825,25 +958,30 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
 
   func testOnlyUnboundedConfirmedScreenCaptureOptionsEnableRecovery() throws {
     let output = ["--output", "/tmp/mon-system-option-test"]
-    let controlled = ["--stop-on-file", "--parent-pid", "1234", "--until-stopped"]
+    let controlled = [
+      "--stop-on-file", "--parent-pid", "1234", "--until-stopped",
+      "--input-level-owner", "12345678-1234-4234-8234-123456789abc", "--capture-format", "wav-v1",
+    ]
     let json = String(decoding: try JSONEncoder().encode(identity), as: UTF8.self)
-    XCTAssertTrue(try Options.parse(output + controlled).recoversSystemAudio)
+    XCTAssertTrue(try Options.parse(output + controlled).recoversInputs)
     XCTAssertTrue(
       try Options.parse(
         output + controlled + [
           "--mode", "application", "--pid", "321", "--application-identity", json,
         ]
-      ).recoversSystemAudio)
+      ).recoversInputs)
     for args in [
       [], ["--duration", "14400"], controlled + ["--mode", "application", "--pid", "321"],
-      controlled + ["--backend", "coreaudio", "--mode", "application", "--pid", "321"],
       [
         "--stop-on-file", "--parent-pid", "1234", "--microphone-uid", "fixed-mic",
-        "--five-second-test", "12345678-1234-4234-8234-123456789abc",
+        "--five-second-test", "12345678-1234-4234-8234-123456789abc", "--capture-format", "wav-v1",
       ],
     ] {
-      XCTAssertFalse(try Options.parse(output + args).recoversSystemAudio)
+      XCTAssertFalse(try Options.parse(output + args).recoversInputs)
     }
+    XCTAssertThrowsError(
+      try Options.parse(
+        output + controlled + ["--backend", "coreaudio", "--mode", "application", "--pid", "321"]))
   }
 
   func testApplicationReacquisitionCannotFollowARestartedProcessOrFallbackToWholePC() async throws {
@@ -873,7 +1011,7 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     recorder.receive(
       from: current, sampleBuffer: try sample(value: 9), observation: .timestamp(1_030_000_000))
     XCTAssertEqual(factory.calls, 2)
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
     XCTAssertEqual(recorder.snapshot().systemRecovery?.reason, "application_unavailable")
     XCTAssertEqual(recorder.confirmedScope().0, identity.pid)
     XCTAssertEqual(recorder.confirmedScope().1, identity)
@@ -881,8 +1019,43 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
       try await recorder.stop()
       XCTFail("changed application cannot publish complete capture")
     } catch {}
-    XCTAssertEqual(
-      try AVAudioFile(forReading: directory.appendingPathComponent("system.caf")).length, 480)
+    XCTAssertEqual(try XCTUnwrap(storage).savedSamples().count, 160)
+  }
+
+  func testPacketsDoNotReconfirmTheApplicationAndTheControlLoopRejectsAnExitedOne() async throws {
+    for retries in [true, false] {
+      let directory = try directory()
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let source = SilentSystemSource()
+      let factory = SilentSystemFactory([source])
+      let time = SystemTestTime()
+      let application = SilentApplicationIdentity(identity)
+      let recorder = try recorder(
+        directory, factory, time, retries: retries, requireIdentity: application.require)
+      try await recorder.start(targetPID: identity.pid, applicationIdentity: identity)
+      let confirmations = application.count
+      for index in 0..<50 {
+        recorder.receive(
+          from: source, sampleBuffer: try sample(),
+          observation: .timestamp(1_000_000_000 + Int64(index) * 10_000_000))
+      }
+      XCTAssertEqual(application.count, confirmations, "no identity lookup on the packet path")
+      try await wait { recorder.readyForPCM }
+      XCTAssertEqual(recorder.snapshot().callbackCount, 50)
+      application.set(
+        CaptureApplicationIdentity(
+          pid: identity.pid, bundleIdentifier: identity.bundleIdentifier,
+          launchTimeUs: identity.launchTimeUs + 1))
+      recorder.maintain()
+      recorder.receive(
+        from: source, sampleBuffer: try sample(value: 9), observation: .timestamp(1_500_000_000))
+      XCTAssertEqual(recorder.snapshot().callbackCount, 50, "retries: \(retries)")
+      XCTAssertEqual(recorder.snapshot().systemRecovery?.reason, "application_unavailable")
+      // 再取得しない録音は、従来どおり失敗として残す。
+      XCTAssertEqual(recorder.snapshot().captureFailure != nil, !retries)
+      do { try await recorder.stop() } catch {}
+      if retries { XCTAssertEqual(recorder.snapshot().frames, 50 * 160) }
+    }
   }
 
   func testStopDrainsFinalPartialPacketButRejectsSubsequentSamples() async throws {
@@ -905,14 +1078,14 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
       } catch { XCTFail("synthetic final packet failed: \(error)") }
     }
     try await recorder.stop()
-    XCTAssertEqual(recorder.snapshot().frames, 497)
+    XCTAssertEqual(recorder.snapshot().frames, 166)
     recorder.receive(
       from: source, sampleBuffer: try sample(value: 9), observation: .timestamp(1_020_000_000))
-    XCTAssertEqual(recorder.snapshot().frames, 497)
-    XCTAssertEqual(
-      try AVAudioFile(forReading: directory.appendingPathComponent("system.caf")).length, 497)
+    XCTAssertEqual(recorder.snapshot().frames, 166)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 2)
     try await recorder.stop()
     XCTAssertEqual(source.counts.1, 1)
+    XCTAssertEqual(try XCTUnwrap(storage).savedSamples().count, 166)
   }
 
   func testFailedRestartRemainsOneEpisodeAndNextConfirmedAttemptCanRecover() async throws {
@@ -925,7 +1098,8 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     let time = SystemTestTime()
     let recorder = try recorder(directory, factory, time)
     try await recorder.start(targetPID: nil)
-    recorder.receive(from: old, sampleBuffer: try sample(), observation: .timestamp(1_000_000_000))
+    recorder.receive(
+      from: old, sampleBuffer: try sample(rightValue: 0.25), observation: .timestamp(1_000_000_000))
     recorder.sourceEnded(old)
     time.set(2_000_000_000)
     recorder.maintain()
@@ -942,9 +1116,15 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     recorder.sourceEnded(failed)
     try await wait { recorder.readyForPCM }
     recorder.receive(
-      from: current, sampleBuffer: try sample(value: 0.5), observation: .timestamp(1_030_000_000))
+      from: current, sampleBuffer: try sample(value: 0.5, rightValue: 0.5),
+      observation: .timestamp(1_030_000_000))
     try await recorder.stop()
-    XCTAssertEqual(recorder.snapshot().frames, 960)
+    XCTAssertEqual(recorder.snapshot().frames, 320)
+    // 取り直しの前後の音声が、時刻どおりの位置に残る。
+    let samples = try XCTUnwrap(storage).savedSamples()
+    XCTAssertEqual(samples.count, 640)
+    XCTAssertEqual(Int(samples[80]), 8192, accuracy: 66)
+    XCTAssertEqual(Int(samples[560]), 16384, accuracy: 66)
     XCTAssertEqual(recorder.snapshot().systemRecovery?.sourceEpoch, 3)
   }
 
@@ -974,19 +1154,19 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     let original = try policy.begin(at: 1_000_000_000)
     try policy.activate(original)
     policy.operationFinished(original)
-    policy.interrupt("stream_stopped")
+    policy.interrupt(.streamStopped)
     XCTAssertThrowsError(try policy.begin(at: 1_999_999_999))
     XCTAssertThrowsError(try policy.begin(at: 0))
     let next = try policy.begin(at: 2_000_000_000)
     try policy.activate(next)
     policy.operationFinished(next)
-    policy.interrupt("format_changed", unavailable: true)
-    policy.interrupt("application_unavailable", unavailable: true)
+    policy.interrupt(.formatChanged, unavailable: true)
+    policy.interrupt(.applicationUnavailable, unavailable: true)
     XCTAssertEqual(policy.status.reason, "format_changed")
     XCTAssertThrowsError(try policy.begin(at: 3_000_000_000))
     policy.stop()
     let stopped = policy.status
-    policy.interrupt("stream_stopped")
+    policy.interrupt(.streamStopped)
     XCTAssertFalse(policy.expire(at: 9_000_000_000))
     XCTAssertEqual(policy.status, stopped)
     XCTAssertThrowsError(try policy.begin(at: 10_000_000_000))
@@ -994,91 +1174,109 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
   }
 
   func testNormalRecorderRebindsWithoutAdoptingOldErrorsOrPCMAndExportsRealCAF() async throws {
-    let directory = try directory()
-    defer { try? FileManager.default.removeItem(at: directory) }
-    let old = SilentSystemSource()
-    let current = SilentSystemSource()
-    let factory = SilentSystemFactory([old, current])
-    let time = SystemTestTime()
-    let recorder = try recorder(directory, factory, time)
-    try await recorder.start(targetPID: nil)
-    recorder.receive(from: old, sampleBuffer: try sample(), observation: .timestamp(1_000_000_000))
-    XCTAssertEqual(recorder.snapshot().frames, 480)
-    recorder.sourceEnded(old)
-    XCTAssertEqual(recorder.snapshot().systemRecovery?.reason, "stream_stopped")
-    recorder.receive(
-      from: old, sampleBuffer: try sample(value: 9), observation: .timestamp(1_010_000_000))
-    time.set(2_000_000_000)
-    recorder.maintain()
-    try await wait { !recorder.acquisitionPending }
-    XCTAssertEqual(factory.calls, 2)
-    XCTAssertTrue(factory.observedScopes.allSatisfy { $0.0 == nil && $0.1 == nil })
-    XCTAssertEqual(recorder.snapshot().systemRecovery?.sourceEpoch, 2)
-    recorder.sourceEnded(old)
-    recorder.receive(
-      from: old, sampleBuffer: try sample(value: 9), observation: .timestamp(1_020_000_000))
-    try await wait { recorder.readyForPCM }
-    recorder.receive(
-      from: current, sampleBuffer: try sample(value: 0.5), observation: .timestamp(1_030_000_000))
-    XCTAssertEqual(recorder.snapshot().frames, 960)
-    XCTAssertEqual(recorder.snapshot().appendFailures, 0)
-    let active = recorder.snapshot()
-    let history = try XCTUnwrap(active.inputEventHistory)
-    XCTAssertEqual(history.events.map(\.kind), ["interrupted", "recovered"])
-    XCTAssertEqual(history.events.map { $0.status.sourceEpoch }, [1, 2])
-    XCTAssertTrue(history.matches(try XCTUnwrap(active.systemRecovery), input: "system"))
-    // Replayed old stream termination and PCM cannot manufacture a new event.
-    XCTAssertEqual(history.lastSequence, 2)
-    try await recorder.stop()
-    XCTAssertEqual(recorder.snapshot().inputEventHistory, history)
-    XCTAssertEqual(current.counts.1, 1)
-    let micURL = directory.appendingPathComponent("microphone.caf")
-    let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2))
-    var micFile: AVAudioFile? = try AVAudioFile(
-      forWriting: micURL, settings: format.settings,
-      commonFormat: .pcmFormatFloat32, interleaved: false)
-    let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1920))
-    buffer.frameLength = 1920
-    for channel in 0..<2 {
-      for frame in 0..<1920 {
-        buffer.floatChannelData![channel][frame] = channel == 0 ? 0.125 : -0.125
+    for product in [true, false] {
+      let directory = try directory()
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let old = SilentSystemSource()
+      let current = SilentSystemSource()
+      let factory = SilentSystemFactory([old, current])
+      let time = SystemTestTime()
+      // 共通 WAV は製品の経路。CAF は、Rust が以前の形式を読む試験の入力を書き出す。
+      let recorder =
+        product
+        ? try recorder(directory, factory, time)
+        : SystemAudioRecorder(
+          writer: ContinuousSystemFile(directory.appendingPathComponent("system.caf")),
+          clock: try clock(),
+          levelsEnabled: true, retries: true, factory: { try factory.make($0, $1) }, now: time.read,
+          mayContinue: time.mayContinue)
+      try await recorder.start(targetPID: nil)
+      recorder.receive(
+        from: old, sampleBuffer: try sample(), observation: .timestamp(1_000_000_000))
+      XCTAssertEqual(recorder.snapshot().callbackCount, 1)
+      recorder.sourceEnded(old)
+      XCTAssertEqual(recorder.snapshot().systemRecovery?.reason, "stream_stopped")
+      recorder.receive(
+        from: old, sampleBuffer: try sample(value: 9), observation: .timestamp(1_010_000_000))
+      time.set(2_000_000_000)
+      recorder.maintain()
+      try await wait { !recorder.acquisitionPending }
+      XCTAssertEqual(factory.calls, 2)
+      XCTAssertTrue(factory.observedScopes.allSatisfy { $0.0 == nil && $0.1 == nil })
+      XCTAssertEqual(recorder.snapshot().systemRecovery?.sourceEpoch, 2)
+      recorder.sourceEnded(old)
+      recorder.receive(
+        from: old, sampleBuffer: try sample(value: 9), observation: .timestamp(1_020_000_000))
+      try await wait { recorder.readyForPCM }
+      recorder.receive(
+        from: current, sampleBuffer: try sample(value: 0.5), observation: .timestamp(1_030_000_000))
+      XCTAssertEqual(recorder.snapshot().callbackCount, 2)
+      XCTAssertEqual(recorder.snapshot().appendFailures, 0)
+      let active = recorder.snapshot()
+      let history = try XCTUnwrap(active.inputEventHistory)
+      XCTAssertEqual(history.events.map(\.kind), ["interrupted", "recovered"])
+      XCTAssertEqual(history.events.map { $0.status.sourceEpoch }, [1, 2])
+      XCTAssertTrue(history.matches(try XCTUnwrap(active.systemRecovery), input: "system"))
+      // Replayed old stream termination and PCM cannot manufacture a new event.
+      XCTAssertEqual(history.lastSequence, 2)
+      try await recorder.stop()
+      XCTAssertEqual(recorder.snapshot().inputEventHistory, history)
+      XCTAssertEqual(current.counts.1, 1)
+      if product {
+        XCTAssertEqual(recorder.snapshot().frames, 320)
+        XCTAssertEqual(try XCTUnwrap(storage).savedSamples().count, 640)
+        continue
       }
-    }
-    try XCTUnwrap(micFile).write(from: buffer)
-    micFile = nil
-    var mic = TrackStats(frames: 1920, sampleRate: 48000, channels: 2)
-    mic.recordSavedClock(.timestamp(1_000_000_000), frames: 1920, sourceFrame: nil)
-    var manifest = Manifest(
-      schemaVersion: 4, scenario: "synthetic-system-recovery", captureMode: "system",
-      backend: "screencapturekit", targetPID: nil, targetPIDs: [],
-      startedAtUTC: "2023-11-14T22:13:20Z",
-      requestedDurationSeconds: nil, osVersion: "synthetic", architecture: "arm64", state: "saved",
-      microphone: mic, system: recorder.snapshot(), errors: [])
-    try manifest.finalizeClock(clock())
-    XCTAssertEqual(manifest.system.clockSegments?.count, 2)
-    XCTAssertEqual(manifest.system.clockSegments?[0].timelineEndUs, 10000)
-    XCTAssertEqual(manifest.system.clockSegments?[1].timelineStartUs, 30000)
-    try verifyRecordedCAF(directory.appendingPathComponent("system.caf"), expected: manifest.system)
-    let reader = try AVAudioFile(forReading: directory.appendingPathComponent("system.caf"))
-    XCTAssertEqual(reader.length, 960)
-    let output = try XCTUnwrap(
-      AVAudioPCMBuffer(pcmFormat: reader.processingFormat, frameCapacity: 960))
-    try reader.read(into: output)
-    for channel in 0..<2 {
-      for frame in 0..<960 {
-        XCTAssertEqual(
-          output.floatChannelData![channel][frame],
-          (frame < 480 ? Float(0.25) : 0.5) * (channel == 0 ? 1 : -1))
+      let micURL = directory.appendingPathComponent("microphone.caf")
+      let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2))
+      var micFile: AVAudioFile? = try AVAudioFile(
+        forWriting: micURL, settings: format.settings,
+        commonFormat: .pcmFormatFloat32, interleaved: false)
+      let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1920))
+      buffer.frameLength = 1920
+      for channel in 0..<2 {
+        for frame in 0..<1920 {
+          buffer.floatChannelData![channel][frame] = channel == 0 ? 0.125 : -0.125
+        }
       }
-    }
-    try manifest.encodedData().write(
-      to: directory.appendingPathComponent("manifest.json"), options: .withoutOverwriting)
-    if let destination = ProcessInfo.processInfo.environment["MON_SYSTEM_RECOVERY_FIXTURE_DIR"] {
-      XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: destination).isEmpty)
-      for name in ["manifest.json", "microphone.caf", "system.caf"] {
-        try FileManager.default.copyItem(
-          at: directory.appendingPathComponent(name),
-          to: URL(fileURLWithPath: destination).appendingPathComponent(name))
+      try XCTUnwrap(micFile).write(from: buffer)
+      micFile = nil
+      var mic = TrackStats(frames: 1920, sampleRate: 48000, channels: 2)
+      mic.recordSavedClock(.timestamp(1_000_000_000), frames: 1920, sourceFrame: nil)
+      var manifest = Manifest(
+        schemaVersion: 4, scenario: "synthetic-system-recovery", captureMode: "system",
+        backend: "screencapturekit", targetPID: nil, targetPIDs: [],
+        startedAtUTC: "2023-11-14T22:13:20Z",
+        requestedDurationSeconds: nil, osVersion: "synthetic", architecture: "arm64",
+        state: "saved",
+        microphone: mic, system: recorder.snapshot(), errors: [])
+      try manifest.finalizeClock(clock())
+      XCTAssertEqual(manifest.system.clockSegments?.count, 2)
+      XCTAssertEqual(manifest.system.clockSegments?[0].timelineEndUs, 10000)
+      XCTAssertEqual(manifest.system.clockSegments?[1].timelineStartUs, 30000)
+      try verifyRecordedCAF(
+        directory.appendingPathComponent("system.caf"), expected: manifest.system)
+      let reader = try AVAudioFile(forReading: directory.appendingPathComponent("system.caf"))
+      XCTAssertEqual(reader.length, 960)
+      let output = try XCTUnwrap(
+        AVAudioPCMBuffer(pcmFormat: reader.processingFormat, frameCapacity: 960))
+      try reader.read(into: output)
+      for channel in 0..<2 {
+        for frame in 0..<960 {
+          XCTAssertEqual(
+            output.floatChannelData![channel][frame],
+            (frame < 480 ? Float(0.25) : 0.5) * (channel == 0 ? 1 : -1))
+        }
+      }
+      try manifest.encodedData().write(
+        to: directory.appendingPathComponent("manifest.json"), options: .withoutOverwriting)
+      if let destination = ProcessInfo.processInfo.environment["MON_SYSTEM_RECOVERY_FIXTURE_DIR"] {
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: destination).isEmpty)
+        for name in ["manifest.json", "microphone.caf", "system.caf"] {
+          try FileManager.default.copyItem(
+            at: directory.appendingPathComponent(name),
+            to: URL(fileURLWithPath: destination).appendingPathComponent(name))
+        }
       }
     }
   }
@@ -1135,14 +1333,13 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     held.release()
     try await wait { !recorder.acquisitionPending }
     XCTAssertEqual(held.counts.1, 1)
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
     XCTAssertEqual(recorder.snapshot().systemRecovery?.interruptions, 1)
     do {
       try await recorder.stop()
       XCTFail("unrecovered tail cannot publish saved")
     } catch {}
-    let reader = try AVAudioFile(forReading: directory.appendingPathComponent("system.caf"))
-    XCTAssertEqual(reader.length, 480)
+    XCTAssertEqual(try XCTUnwrap(storage).savedSamples().count, 160)
   }
 
   func testStopDuringPendingRestartPreventsLateActivationAndKeepsSavedPCM() async throws {
@@ -1172,8 +1369,9 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     recorder.receive(
       from: held, sampleBuffer: try sample(value: 9), observation: .timestamp(1_030_000_000))
     XCTAssertEqual(factory.calls, 2)
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
     XCTAssertEqual(recorder.snapshot().systemRecovery?.state, "stopped")
+    XCTAssertEqual(try XCTUnwrap(storage).savedSamples().count, 160)
   }
 
   func testCurrentStartingStreamPreservesEarlyPCMWithoutClaimingConnected() async throws {
@@ -1186,14 +1384,14 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     let starting = Task { try await recorder.start(targetPID: nil) }
     try await wait { held.counts.0 == 1 }
     recorder.receive(from: held, sampleBuffer: try sample(), observation: .timestamp(1_000_000_000))
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
     XCTAssertEqual(recorder.snapshot().systemRecovery?.state, "reconnecting")
     held.release()
     try await starting.value
     XCTAssertEqual(recorder.snapshot().systemRecovery?.state, "connected")
     try await recorder.stop()
-    XCTAssertEqual(
-      try AVAudioFile(forReading: directory.appendingPathComponent("system.caf")).length, 480)
+    XCTAssertEqual(recorder.snapshot().frames, 160)
+    XCTAssertEqual(try XCTUnwrap(storage).savedSamples().count, 160)
   }
 
   func testStopRequestRejectsLateStartBeforeControlLoopObservesIt() async throws {
@@ -1219,7 +1417,7 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
       from: held, sampleBuffer: try sample(value: 9), observation: .timestamp(1_030_000_000))
     recorder.maintain()
     XCTAssertEqual(factory.calls, 2)
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
     do {
       try await recorder.stop()
       XCTFail("interrupted tail must remain retained")
@@ -1247,8 +1445,7 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     } catch {}
     XCTAssertLessThan(began.duration(to: .now), .seconds(7))
     XCTAssertTrue(recorder.acquisitionPending)
-    XCTAssertEqual(
-      try AVAudioFile(forReading: directory.appendingPathComponent("system.caf")).length, 480)
+    XCTAssertEqual(recorder.snapshot().frames, 160)
     held.release()
     try await wait { !recorder.acquisitionPending }
     recorder.maintain()
@@ -1256,7 +1453,8 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
       from: held, sampleBuffer: try sample(value: 9), observation: .timestamp(1_030_000_000))
     XCTAssertEqual(factory.calls, 2)
     XCTAssertEqual(recorder.snapshot().systemRecovery?.state, "stopped")
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    XCTAssertEqual(recorder.snapshot().frames, 160)
+    XCTAssertEqual(try XCTUnwrap(storage).savedSamples().count, 160)
   }
 
   func testInitialDeadlineFencesLateNativeAcquisitionUntilItIsActuallyRetired() async throws {
@@ -1264,8 +1462,9 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     defer { try? FileManager.default.removeItem(at: output) }
     let gate = SilentSystemSource(held: true)
     let source = SilentSystemSource()
+    let storage = try SharedWavInput(output, lane: "system")
     let recorder = SystemAudioRecorder(
-      outputURL: output.appendingPathComponent("system.caf"),
+      writer: SystemPCMWriter(storage.raw),
       clock: try clock(), retries: true,
       factory: { _, _ in
         try await gate.start()
@@ -1295,8 +1494,9 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     let contentGate = SilentSystemSource(held: true)
     let factory = SilentSystemFactory([old, current])
     let time = SystemTestTime()
+    let storage = try SharedWavInput(directory, lane: "system")
     let recorder = SystemAudioRecorder(
-      outputURL: directory.appendingPathComponent("system.caf"), clock: try clock(),
+      writer: SystemPCMWriter(storage.raw), clock: try clock(),
       retries: true,
       factory: { recorder, token in
         if token.epoch > 1 { try await contentGate.start() }
@@ -1331,7 +1531,8 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     let time = SystemTestTime()
     let recorder = try recorder(directory, factory, time)
     try await recorder.start(targetPID: nil)
-    recorder.receive(from: old, sampleBuffer: try sample(), observation: .timestamp(1_000_000_000))
+    recorder.receive(
+      from: old, sampleBuffer: try sample(rightValue: 0.25), observation: .timestamp(1_000_000_000))
     recorder.sourceEnded(old)
     time.set(2_000_000_000)
     recorder.maintain()
@@ -1343,7 +1544,7 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     XCTAssertEqual(recorder.snapshot().systemRecovery?.reason, "restart_failed")
     recorder.receive(
       from: old, sampleBuffer: try sample(value: 9), observation: .timestamp(1_010_000_000))
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
 
     old.setDetachFailure(false)
     time.set(3_000_000_000)
@@ -1359,21 +1560,18 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
       from: old, sampleBuffer: try sample(value: 9), observation: .timestamp(1_020_000_000))
     XCTAssertEqual(recorder.snapshot().systemRecovery?.state, "connected")
     recorder.receive(
-      from: current, sampleBuffer: try sample(value: 0.5), observation: .timestamp(1_030_000_000))
-    XCTAssertEqual(recorder.snapshot().frames, 960)
+      from: current, sampleBuffer: try sample(value: 0.5, rightValue: 0.5),
+      observation: .timestamp(1_030_000_000))
+    XCTAssertEqual(recorder.snapshot().callbackCount, 2)
     XCTAssertEqual(recorder.snapshot().appendFailures, 0)
     try await recorder.stop()
-    let audio = try AVAudioFile(forReading: directory.appendingPathComponent("system.caf"))
-    XCTAssertEqual(audio.length, 960)
-    let buffer = try XCTUnwrap(
-      AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: 960))
-    try audio.read(into: buffer)
-    XCTAssertEqual(buffer.frameLength, 960)
-    for frame in 0..<960 {
-      let value: Float = frame < 480 ? 0.25 : 0.5
-      XCTAssertEqual(buffer.floatChannelData![0][frame], value)
-      XCTAssertEqual(buffer.floatChannelData![1][frame], -value)
-    }
+    XCTAssertEqual(recorder.snapshot().frames, 320)
+    let samples = try XCTUnwrap(storage).savedSamples()
+    XCTAssertEqual(samples.count, 640)
+    XCTAssertEqual(Int(samples[80]), 8192, accuracy: 66)
+    XCTAssertEqual(Int(samples[560]), 16384, accuracy: 66)
+    // 取り直し前の入力から後に届いた大きな値は、どこにも入らない。
+    XCTAssertFalse(samples.contains { $0 > 20_000 })
   }
 
   func testUnresponsiveNativeStopDoesNotEnterSynchronousDetachOrMintClosure() async throws {
@@ -1401,15 +1599,15 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
       XCTFail("late stop cannot turn prior failure into saved")
     } catch {}
     XCTAssertEqual(source.counts.2, 0)
-    XCTAssertEqual(
-      try AVAudioFile(forReading: directory.appendingPathComponent("system.caf")).length, 480)
+    XCTAssertEqual(try XCTUnwrap(storage).savedSamples().count, 160)
   }
 
   func testFormatRetirementRetriesDetachWithoutRepeatingAnAlreadyCompletedStop() async throws {
     let directory = try directory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let source = SilentSystemSource(detachFailure: true)
-    let factory = SilentSystemFactory([source])
+    let replacement = SilentSystemSource()
+    let factory = SilentSystemFactory([source, replacement])
     let time = SystemTestTime()
     let recorder = try recorder(directory, factory, time)
     try await recorder.start(targetPID: nil)
@@ -1417,30 +1615,28 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
       from: source, sampleBuffer: try sample(), observation: .timestamp(1_000_000_000))
     recorder.receive(
       from: source, sampleBuffer: try sample(rate: 44100), observation: .timestamp(1_010_000_000))
-    recorder.maintain()
-    try await wait { !recorder.acquisitionPending }
-    XCTAssertEqual(source.counts.1, 1)
-    XCTAssertEqual(source.counts.2, 1)
-    XCTAssertEqual(factory.calls, 1)
-    XCTAssertEqual(recorder.snapshot().systemRecovery?.reason, "format_changed")
-    recorder.receive(
-      from: source, sampleBuffer: try sample(value: 9), observation: .timestamp(1_020_000_000))
-    source.setDetachFailure(false)
+    XCTAssertEqual(recorder.snapshot().systemRecovery?.reason, "invalid_audio_data")
     time.set(2_000_000_000)
     recorder.maintain()
     try await wait { !recorder.acquisitionPending }
     XCTAssertEqual(source.counts.1, 1)
+    XCTAssertEqual(source.counts.2, 1)
+    XCTAssertEqual(factory.calls, 1, "a failed detach must not release the owned source")
+    recorder.receive(
+      from: source, sampleBuffer: try sample(value: 9), observation: .timestamp(1_020_000_000))
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
+    source.setDetachFailure(false)
+    time.set(4_000_000_000)
+    recorder.maintain()
+    try await wait { !recorder.acquisitionPending }
+    XCTAssertEqual(source.counts.1, 1, "a completed stop is not repeated")
     XCTAssertEqual(source.counts.2, 2)
-    for _ in 0..<10 { recorder.maintain() }
-    XCTAssertEqual(factory.calls, 1, "format retirement never permits a replacement format")
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    XCTAssertEqual(factory.calls, 2)
     XCTAssertEqual(recorder.snapshot().appendFailures, 0)
-    do {
-      try await recorder.stop()
-      XCTFail("format retirement cannot turn unresolved audio into a saved legacy recording")
-    } catch {}
-    XCTAssertEqual(
-      try AVAudioFile(forReading: directory.appendingPathComponent("system.caf")).length, 480)
+    // 取り直した入力が接続できた録音は、正常に停止できる。
+    try await recorder.stop()
+    XCTAssertEqual(recorder.snapshot().frames, 160)
+    XCTAssertEqual(try XCTUnwrap(storage).savedSamples().count, 160)
   }
 
   func testFailedRetirementStopDoesNotDetachOrReplaceTheStillOwnedStream() async throws {
@@ -1455,16 +1651,16 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
       from: source, sampleBuffer: try sample(), observation: .timestamp(1_000_000_000))
     recorder.receive(
       from: source, sampleBuffer: try sample(rate: 44100), observation: .timestamp(1_010_000_000))
-    for attempt in 1...2 {
+    for (attempt, now) in [(1, Int64(2_000_000_000)), (2, 4_000_000_000)] {
+      time.set(now)
       recorder.maintain()
       try await wait { !recorder.acquisitionPending }
       XCTAssertEqual(source.counts.1, attempt)
       XCTAssertEqual(source.counts.2, 0, "a failed stop must not become completed retirement")
       XCTAssertEqual(factory.calls, 1)
-      XCTAssertEqual(recorder.snapshot().systemRecovery?.reason, "format_changed")
       recorder.receive(
         from: source, sampleBuffer: try sample(value: 9), observation: .timestamp(1_020_000_000))
-      XCTAssertEqual(recorder.snapshot().frames, 480)
+      XCTAssertEqual(recorder.snapshot().callbackCount, 1)
     }
     for _ in 0..<2 {
       do {
@@ -1474,8 +1670,7 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     }
     XCTAssertEqual(factory.calls, 1)
     XCTAssertEqual(recorder.snapshot().appendFailures, 0)
-    XCTAssertEqual(
-      try AVAudioFile(forReading: directory.appendingPathComponent("system.caf")).length, 480)
+    XCTAssertEqual(try XCTUnwrap(storage).savedSamples().count, 160)
   }
 
   func testOwnedRawSystemRebindingPreservesAllPCMThroughFormatRoundTrip() async throws {
@@ -1484,9 +1679,8 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     let sources = [SilentSystemSource(), SilentSystemSource(), SilentSystemSource()]
     let factory = SilentSystemFactory(sources)
     let time = SystemTestTime()
-    let raw = try RawRecordingSegments(
-      output: directory, owner: "735027d4-a03e-43d3-830a-21e767dfaf88", lane: "system")
-    let recorder = try recorder(directory, factory, time, rawSegments: raw)
+    let recorder = try recorder(directory, factory, time)
+    let raw = try XCTUnwrap(storage).raw
     try await recorder.start(targetPID: nil)
     for index in sources.indices {
       if index > 0 {
@@ -1516,25 +1710,20 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     XCTAssertEqual(saved.channels, 1)
     XCTAssertEqual(saved.appendFailures, 0)
     XCTAssertNil(saved.captureFailure)
-    XCTAssertTrue(raw.snapshot().producerClosed)
+    XCTAssertTrue(raw.producerClosed)
     XCTAssertFalse(
       FileManager.default.fileExists(atPath: directory.appendingPathComponent("system.caf").path))
-    let audio = try AVAudioFile(
-      forReading: directory.appendingPathComponent("raw-system-00000001.caf"))
-    XCTAssertEqual(audio.length, 480)
-    let buffer = try XCTUnwrap(
-      AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: 480))
-    try audio.read(into: buffer)
-    let pcm = try XCTUnwrap(buffer.floatChannelData)
+    let samples = try XCTUnwrap(storage).savedSamples()
+    XCTAssertEqual(samples.count, 480)
     for index in 0..<3 {
-      XCTAssertEqual(pcm[0][index * 160 + 80], Float(index + 1) * 0.25, accuracy: 0.002)
+      XCTAssertEqual(Int(samples[index * 160 + 80]), (index + 1) * 8192, accuracy: 66)
     }
   }
 
   func testLegacyTestWriterRejectsInvalidPCMWithoutClaimingSuccess() async throws {
     let directory = try directory()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let writer = SystemPCMWriter(outputURL: directory.appendingPathComponent("system.caf"))
+    let writer = ContinuousSystemFile(directory.appendingPathComponent("system.caf"))
     XCTAssertThrowsError(
       try writer.append(
         sample(value: .nan), observation: .timestamp(1_000_000_000),
@@ -1559,11 +1748,9 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
       let third = SilentSystemSource()
       let factory = SilentSystemFactory([old, next, third])
       let time = SystemTestTime()
-      let commits = RawSegmentCommitWorker()
-      let raw = try RawRecordingSegments(
-        output: directory, owner: "735027d4-a03e-43d3-830a-21e767dfaf88", lane: "system",
-        commits: commits)
-      let recorder = try recorder(directory, factory, time, rawSegments: raw)
+      let recorder = try recorder(directory, factory, time)
+      let raw = try XCTUnwrap(storage).raw
+      let commits = try XCTUnwrap(storage).commits
       try await recorder.start(targetPID: nil)
       recorder.receive(
         from: old, sampleBuffer: try sample(rightValue: 0.25),
@@ -1603,7 +1790,11 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
       _ = try await recorder.stopRecording()
       XCTAssertEqual(recorder.snapshot().frames, 320)
       XCTAssertEqual(recorder.snapshot().appendFailures, 0)
-      XCTAssertNil(raw.snapshot().failure)
+      XCTAssertNil(raw.failureDetail)
+      let samples = try XCTUnwrap(storage).savedSamples()
+      // 異常な入力の前に受け付けた音声と、再取得した入力の音声が残る。
+      XCTAssertEqual(Int(samples[80]), 8192, accuracy: 66)
+      XCTAssertEqual(Int(samples[480 + 80]), 16384, accuracy: 66)
       XCTAssertEqual(commits.pending(lane: "system").nanoseconds, 0)
       try raw.verifyClosed(expected: recorder.snapshot())
     }
@@ -1612,10 +1803,8 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
   func testRawSystemFormatChangeWithoutANewOwnedEpochStillRejectsPCM() async throws {
     let directory = try canonicalDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let raw = try RawRecordingSegments(
-      output: directory, owner: "735027d4-a03e-43d3-830a-21e767dfaf88", lane: "system")
-    let writer = SystemPCMWriter(
-      outputURL: directory.appendingPathComponent("system.caf"), rawSegments: raw)
+    let raw = try SharedWavInput(directory, lane: "system").raw
+    let writer = SystemPCMWriter(raw)
     try writer.append(
       sample(), observation: .timestamp(1_000_000_000), sourceEpoch: 2,
       levelsEnabled: false, receivedAt: nil)
@@ -1629,10 +1818,10 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     XCTAssertEqual(writer.stats.frames, 160)
     XCTAssertEqual(writer.stats.callbackCount, 1)
     XCTAssertEqual(writer.stats.appendFailures, 0)
-    XCTAssertTrue(raw.snapshot().producerClosed)
+    XCTAssertTrue(raw.producerClosed)
   }
 
-  func testChangedSourceFormatBlocksRetriesWithoutOverwritingExistingCAF() async throws {
+  func testNewSourceWithAnotherFormatKeepsRecordingWithoutOverwritingSavedAudio() async throws {
     let directory = try directory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let old = SilentSystemSource()
@@ -1641,26 +1830,30 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     let time = SystemTestTime()
     let recorder = try recorder(directory, factory, time)
     try await recorder.start(targetPID: nil)
-    recorder.receive(from: old, sampleBuffer: try sample(), observation: .timestamp(1_000_000_000))
+    recorder.receive(
+      from: old, sampleBuffer: try sample(rightValue: 0.25),
+      observation: .timestamp(1_000_000_000))
     recorder.sourceEnded(old)
     time.set(2_000_000_000)
     recorder.maintain()
     try await wait { !recorder.acquisitionPending }
     recorder.receive(
-      from: current, sampleBuffer: try sample(rate: 44100), observation: .timestamp(1_030_000_000))
-    XCTAssertEqual(recorder.snapshot().systemRecovery?.reason, "format_changed")
+      from: current,
+      sampleBuffer: try sample(frames: 441, value: 0.5, rate: 44100, rightValue: 0.5),
+      observation: .timestamp(1_030_000_000))
+    XCTAssertEqual(recorder.snapshot().systemRecovery?.state, "connected")
+    XCTAssertNil(recorder.snapshot().systemRecovery?.reason)
     time.set(10_000_000_000)
     for _ in 0..<10 { recorder.maintain() }
     try await wait { !recorder.acquisitionPending }
     XCTAssertEqual(factory.calls, 2)
-    XCTAssertEqual(current.counts.1, 1)
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    XCTAssertEqual(current.counts.1, 0)
     XCTAssertEqual(recorder.snapshot().appendFailures, 0)
-    do {
-      try await recorder.stop()
-      XCTFail("format change must retain unresolved audio")
-    } catch {}
-    XCTAssertEqual(
-      try AVAudioFile(forReading: directory.appendingPathComponent("system.caf")).length, 480)
+    try await recorder.stop()
+    XCTAssertEqual(recorder.snapshot().frames, 320)
+    let samples = try XCTUnwrap(storage).savedSamples()
+    XCTAssertEqual(samples.count, 640)
+    XCTAssertEqual(Int(samples[80]), 8192, accuracy: 66)
+    XCTAssertEqual(Int(samples[560]), 16384, accuracy: 66)
   }
 }

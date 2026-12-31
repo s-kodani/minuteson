@@ -15,7 +15,7 @@ final class MicrophoneRecoveryTests: XCTestCase {
   func testUnboundInitialUnavailableInputRetainsHistoryAndValidRecoveredCounters() throws {
     var recovery = try MicrophoneRecovery(uid: nil)
     XCTAssertThrowsError(try recovery.device(from: []))
-    recovery.interrupt("metadata_unavailable", unavailable: true)
+    recovery.interrupt(.metadataUnavailable, unavailable: true)
     XCTAssertTrue(InputStatusReport.validStatus(recovery.status, input: "microphone"))
     try recovery.retarget(first.uid)
     let token = try recovery.begin(first)
@@ -34,7 +34,7 @@ final class MicrophoneRecoveryTests: XCTestCase {
     XCTAssertThrowsError(try recovery.begin(other))
     let original = try recovery.begin(first)
     try recovery.activate(original)
-    recovery.interrupt("device_disconnected")
+    recovery.interrupt(.deviceDisconnected)
     let returned = CaptureInputDevice(
       uid: first.uid, name: "changed display name", isDefault: false, objectID: 99)
     let current = try recovery.begin(recovery.device(from: [other, returned]))
@@ -51,7 +51,7 @@ final class MicrophoneRecoveryTests: XCTestCase {
     let old = try recovery.begin(first)
     try recovery.activate(old)
     XCTAssertThrowsError(try recovery.retarget(other.uid))
-    recovery.interrupt("device_changed")
+    recovery.interrupt(.deviceChanged)
     try recovery.retarget(other.uid)
     XCTAssertEqual(recovery.uid, other.uid)
     XCTAssertThrowsError(try recovery.begin(first))
@@ -73,7 +73,7 @@ final class MicrophoneRecoveryTests: XCTestCase {
     XCTAssertThrowsError(try recovery.begin(first))
     try recovery.activate(firstToken)
     XCTAssertThrowsError(try recovery.begin(first))
-    recovery.interrupt("engine_changed")
+    recovery.interrupt(.engineChanged)
     XCTAssertFalse(recovery.owns(firstToken))
     let current = try recovery.begin(first)
     XCTAssertThrowsError(try recovery.activate(firstToken))
@@ -89,18 +89,18 @@ final class MicrophoneRecoveryTests: XCTestCase {
     let token = try recovery.begin(first)
     try recovery.activate(token)
     for _ in 0..<100 {
-      recovery.interrupt("device_disconnected")
-      recovery.interrupt("restart_failed", unavailable: true)
+      recovery.interrupt(.deviceDisconnected)
+      recovery.interrupt(.restartFailed, unavailable: true)
     }
     XCTAssertEqual(recovery.status.interruptions, 1)
     let second = try recovery.begin(first)
     try recovery.activate(second)
     XCTAssertNil(recovery.status.reason)
-    recovery.interrupt("engine_changed")
+    recovery.interrupt(.engineChanged)
     XCTAssertEqual(recovery.status.interruptions, 2)
     recovery.stop()
     let stopped = recovery.status
-    recovery.interrupt("device_disconnected")
+    recovery.interrupt(.deviceDisconnected)
     XCTAssertEqual(recovery.status, stopped)
     XCTAssertFalse(recovery.accepts(second))
     XCTAssertThrowsError(try recovery.device(from: [first]))
@@ -109,11 +109,11 @@ final class MicrophoneRecoveryTests: XCTestCase {
   }
 
   func testRetryRetainsFormatAndClockDiagnosisUntilAProvenNewBindingActivates() throws {
-    for reason in ["format_changed", "clock_changed"] {
+    for reason: MicrophoneInterruption in [.formatChanged, .clockChanged] {
       var recovery = try MicrophoneRecovery(uid: first.uid)
       let old = try recovery.begin(first)
       try recovery.activate(old)
-      recovery.interrupt(reason, unavailable: reason == "format_changed")
+      recovery.interrupt(reason, unavailable: reason == .formatChanged)
       let interrupted = recovery.status
       for _ in 0..<100 {
         recovery.interruptForRetry()
@@ -123,16 +123,16 @@ final class MicrophoneRecoveryTests: XCTestCase {
       XCTAssertFalse(recovery.accepts(old))
       XCTAssertEqual(recovery.history.events.count, 1)
       let unproven = try recovery.begin(first)
-      XCTAssertEqual(recovery.status.reason, reason)
+      XCTAssertEqual(recovery.status.reason, reason.rawValue)
       XCTAssertFalse(recovery.accepts(unproven))
       recovery.interruptForRetry()
-      XCTAssertEqual(recovery.status.reason, reason)
+      XCTAssertEqual(recovery.status.reason, reason.rawValue)
       XCTAssertEqual(recovery.status.state, interrupted.state)
       XCTAssertEqual(recovery.status.interruptions, 1)
       XCTAssertEqual(recovery.history.events.count, 1)
       XCTAssertThrowsError(try recovery.activate(unproven))
       let current = try recovery.begin(first)
-      XCTAssertEqual(recovery.status.reason, reason)
+      XCTAssertEqual(recovery.status.reason, reason.rawValue)
       XCTAssertFalse(recovery.accepts(current))
       XCTAssertThrowsError(try recovery.activate(old))
       try recovery.activate(current)
@@ -155,10 +155,10 @@ final class MicrophoneRecoveryTests: XCTestCase {
     XCTAssertEqual(recovery.status.state, "disconnected")
     XCTAssertEqual(recovery.status.interruptions, 1)
     XCTAssertFalse(recovery.accepts(old))
-    recovery.interrupt("format_changed", unavailable: true)
+    recovery.interrupt(.formatChanged, unavailable: true)
     recovery.interruptForRetry()
     XCTAssertEqual(recovery.status.reason, "format_changed")
-    recovery.interrupt("permission_unavailable", unavailable: true)
+    recovery.interrupt(.permissionUnavailable, unavailable: true)
     XCTAssertEqual(recovery.status.reason, "permission_unavailable")
     XCTAssertEqual(recovery.status.interruptions, 1)
   }
@@ -279,16 +279,9 @@ final class MicrophoneRecoveryTests: XCTestCase {
       .appendingPathComponent("mon-microphone-format-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
-    let canonical = try XCTUnwrap(realpath(root.path, nil))
-    defer { free(canonical) }
-    let directory = URL(fileURLWithPath: String(cString: canonical), isDirectory: true)
-    let url = directory.appendingPathComponent("source-format-fixture.caf")
+    let storage = try SharedWavInput(root, lane: "microphone")
+    let raw = storage.raw
     let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 2))
-    var file: AVAudioFile? = try AVAudioFile(
-      forWriting: url, settings: format.settings, commonFormat: .pcmFormatFloat32,
-      interleaved: false)
-    let raw = try RawRecordingSegments(
-      output: directory, owner: UUID().uuidString.lowercased(), lane: "microphone")
     var stats = TrackStats(sampleRate: 8000, channels: 2)
     var recovery = try MicrophoneRecovery(uid: first.uid)
     var token = try recovery.begin(first)
@@ -298,7 +291,7 @@ final class MicrophoneRecoveryTests: XCTestCase {
       buffer.frameLength = 2000
       if let data = buffer.floatChannelData, !format.isInterleaved {
         for channel in 0..<Int(format.channelCount) {
-          for frame in 0..<2000 { data[channel][frame] = channel == 0 ? value : -value }
+          for frame in 0..<2000 { data[channel][frame] = value }
         }
       }
       return buffer
@@ -310,17 +303,13 @@ final class MicrophoneRecoveryTests: XCTestCase {
       at timestamp: Int64
     ) throws -> Bool {
       guard recovery.accepts(token) else { return false }
-      let file = try XCTUnwrap(file)
       let when = AVAudioTime(sampleTime: sourceFrame, atRate: 8000)
-      guard stats.acceptsMicrophonePCM(buffer, at: when, processingFormat: file.processingFormat)
+      guard stats.acceptsMicrophonePCM(buffer, at: when, processingFormat: format)
       else {
-        recovery.interrupt("format_changed", unavailable: true)
+        recovery.interrupt(.invalidAudioData, unavailable: true)
         stats.inputLevel.invalidate()
         return false
       }
-      try stats.prepareSavedClock(
-        .timestamp(timestamp), frames: 2000, sourceFrame: sourceFrame, sourceEpoch: token.epoch)
-      try file.write(from: buffer)
       stats.callbackCount += 1
       stats.frames += 2000
       try raw.enqueue(
@@ -336,13 +325,6 @@ final class MicrophoneRecoveryTests: XCTestCase {
           normal, token: token, sourceFrame: Int64(index) * 2000,
           at: 1_000_000_000 + Int64(index) * 250_000_000))
     }
-    XCTAssertEqual(raw.snapshot().sealedFrames, 64000)
-    let prefixURL = directory.appendingPathComponent("raw-microphone-00000001.caf")
-    let entryURL = directory.appendingPathComponent("raw-microphone-00000001.json")
-    let tipURL = directory.appendingPathComponent("raw-microphone.json")
-    let prefix = try Data(contentsOf: prefixURL)
-    let entry = try Data(contentsOf: entryURL)
-    let tip = try Data(contentsOf: tipURL)
     for (index, changed) in [
       AVAudioFormat(
         commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 2, interleaved: false),
@@ -360,20 +342,16 @@ final class MicrophoneRecoveryTests: XCTestCase {
         try receive(
           pcm(try XCTUnwrap(changed)), token: retired, sourceFrame: 34000,
           at: 5_000_000_000 + Int64(index) * 1_000_000_000))
-      XCTAssertEqual(recovery.status.reason, "format_changed")
+      XCTAssertEqual(recovery.status.reason, "invalid_audio_data")
       XCTAssertEqual(recovery.status.state, "unavailable")
       recovery.interruptForRetry()
-      XCTAssertEqual(recovery.status.reason, "format_changed")
+      XCTAssertEqual(recovery.status.reason, "invalid_audio_data")
       XCTAssertEqual(recovery.status.state, "unavailable")
       XCTAssertEqual(stats.frames, before)
       XCTAssertEqual(stats.callbackCount, callbacks)
       XCTAssertEqual(stats.appendFailures, 0)
       XCTAssertNil(stats.clockFailure)
-      XCTAssertNil(raw.snapshot().failure)
-      XCTAssertEqual(try XCTUnwrap(file).length, before)
-      XCTAssertEqual(try Data(contentsOf: prefixURL), prefix)
-      XCTAssertEqual(try Data(contentsOf: entryURL), entry)
-      XCTAssertEqual(try Data(contentsOf: tipURL), tip)
+      XCTAssertNil(raw.failureDetail)
       token = try recovery.begin(first)
       try recovery.activate(token)
       XCTAssertFalse(
@@ -384,30 +362,14 @@ final class MicrophoneRecoveryTests: XCTestCase {
           at: 6_000_000_000 + Int64(index) * 1_000_000_000))
     }
     try raw.finish()
-    file = nil
-    try stats.finishClock(originNanoseconds: 1_000_000_000)
     XCTAssertEqual(stats.frames, 42000)
-    XCTAssertEqual(stats.clockSegments?.count, 5)
-    XCTAssertEqual(stats.clockSegments?[0].timelineEndUs, 4_250_000)
-    XCTAssertEqual(stats.clockSegments?[1].timelineStartUs, 5_000_000)
-    XCTAssertEqual(stats.clockSegments?[2].timelineStartUs, 6_000_000)
-    XCTAssertEqual(stats.clockSegments?[4].timelineStartUs, 8_000_000)
-    XCTAssertEqual(raw.snapshot().sealedFrames, 84000)
-    XCTAssertTrue(raw.snapshot().producerClosed)
-    XCTAssertEqual(try Data(contentsOf: prefixURL), prefix)
-    XCTAssertEqual(try Data(contentsOf: entryURL), entry)
-    let reader = try AVAudioFile(forReading: url)
-    XCTAssertEqual(reader.length, 42000)
-    let read = try XCTUnwrap(
-      AVAudioPCMBuffer(pcmFormat: reader.processingFormat, frameCapacity: 42000))
-    try reader.read(into: read)
-    XCTAssertEqual(read.frameLength, 42000)
-    for channel in 0..<2 {
-      for frame in 0..<42000 {
-        let value: Float = frame < 34000 ? 0.25 : 0.5
-        XCTAssertEqual(read.floatChannelData![channel][frame], channel == 0 ? value : -value)
-      }
-    }
+    XCTAssertTrue(raw.producerClosed)
+    // 8 kHz の 42000 フレームは 16 kHz で 84000。拒んだ入力は入らず、再開分は時刻どおりに並ぶ。
+    let samples = try storage.savedSamples()
+    XCTAssertEqual(samples.count, 132_000)
+    XCTAssertEqual(samples.filter { $0 != 0 }.count, 84_000)
+    XCTAssertEqual(Int(samples[34_000]), 8192, accuracy: 66)
+    XCTAssertEqual(Int(samples[82_000]), 16384, accuracy: 66)
   }
 
   func testSyntheticCAFAppendsAcrossVerifiedBindingsWithoutOverwritingOrPadding() throws {
@@ -448,7 +410,7 @@ final class MicrophoneRecoveryTests: XCTestCase {
     let original = try recovery.begin(first)
     try recovery.activate(original)
     try append(original, at: 1_000_000_000, value: 0.25)
-    recovery.interrupt("device_disconnected")
+    recovery.interrupt(.deviceDisconnected)
     try append(original, at: 1_010_000_000, value: 9)
     let returned = try recovery.begin(first)
     try recovery.activate(returned)

@@ -242,7 +242,9 @@ final class CaptureTestWindowTests: XCTestCase, @unchecked Sendable {
     let controls = [
       "--stop-on-file", "--parent-pid", "1234", "--microphone-uid", "USB input/名前 with spaces",
     ]
-    let flag = ["--five-second-test", owner]
+    let flag = ["--five-second-test", owner, "--capture-format", "wav-v1"]
+    XCTAssertThrowsError(
+      try Options.parse(output + controls + ["--five-second-test", owner]))
     let options = try Options.parse(output + controls + flag)
     XCTAssertEqual(options.duration, 5)
     XCTAssertEqual(options.captureTestOwner, owner)
@@ -373,9 +375,9 @@ final class CaptureTestWindowTests: XCTestCase, @unchecked Sendable {
       "--microphone-uid", "USB mic", "--mode", "application", "--pid", "1234",
     ]
     XCTAssertNoThrow(try Options.parse(selected))
-    XCTAssertThrowsError(try Options.parse(selected + ["--five-second-test", owner]))
-    let options = try Options.parse(
-      selected + ["--five-second-test", owner, "--application-identity", json])
+    let flag = ["--five-second-test", owner, "--capture-format", "wav-v1"]
+    XCTAssertThrowsError(try Options.parse(selected + flag))
+    let options = try Options.parse(selected + flag + ["--application-identity", json])
     XCTAssertEqual(options.duration, 5)
     XCTAssertEqual(options.applicationIdentity, identity)
     XCTAssertEqual(options.targetPIDs, [1234])
@@ -383,7 +385,7 @@ final class CaptureTestWindowTests: XCTestCase, @unchecked Sendable {
       pid: 1235, bundleIdentifier: identity.bundleIdentifier, launchTimeUs: identity.launchTimeUs)
     let wrong = String(decoding: try JSONEncoder().encode(different), as: UTF8.self)
     XCTAssertThrowsError(
-      try Options.parse(selected + ["--five-second-test", owner, "--application-identity", wrong]))
+      try Options.parse(selected + flag + ["--application-identity", wrong]))
   }
 
   func testSwiftFiveSecondWindowWritesOnlySelectedFramesAndExportsPrivateManifest() async throws {

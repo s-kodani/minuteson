@@ -82,12 +82,6 @@ final class RawSegmentCommitWorker: @unchecked Sendable {
     compactBytes += Self.controlReserveBytes
   }
 
-  func validateSegmentBytes(current: Int, next: Int) throws {
-    guard current >= 68, next >= 0, current <= Self.segmentAudioReserveBytes - next else {
-      throw ProbeError.capture("compact segment exceeded its reserved byte capacity")
-    }
-  }
-
   func submit(lane: String, bytes: Int, run: @escaping @Sendable () -> Void) {
     condition.lock()
     defer { condition.unlock() }

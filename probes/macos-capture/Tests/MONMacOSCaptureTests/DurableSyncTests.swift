@@ -168,14 +168,14 @@ final class DurableSyncTests: XCTestCase {
     buffer.frameLength = 8000
     for index in 0..<8000 { buffer.floatChannelData![0][index] = 0.25 }
     try DurableSync.withOperations(operations) {
-      let raw = try RawRecordingSegments(
-        output: root, owner: UUID().uuidString.lowercased(), lane: "microphone")
+      let storage = try SharedWavInput(root, lane: "microphone")
+      let raw = storage.raw
       try raw.enqueue(
         buffer, observation: .timestamp(1_000_000_000), sourceFrame: 0, sourceEpoch: 1)
       try raw.finish()
-      XCTAssertEqual(raw.snapshot().sealedSegments, 1)
+      XCTAssertEqual(try storage.savedSamples().count, 8000)
     }
-    // 音声ファイル・受領・ディレクトリ・ポインタ（初期化・確定・終了）。
+    // 音声ファイル・受領・ディレクトリ・先頭位置の記録（初期化・確定・終了）。
     XCTAssertGreaterThanOrEqual(calls.full, 6)
     XCTAssertEqual(calls.plain, 0)
   }

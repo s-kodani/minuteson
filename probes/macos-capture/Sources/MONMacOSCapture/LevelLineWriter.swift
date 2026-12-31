@@ -8,7 +8,7 @@ import Foundation
 /// 書いた場合は、行を壊さないよう残りだけを先に書き終える。
 final class LevelLineWriter: @unchecked Sendable {
   /// 1 行は改行を含めてこの値未満。受信側（`LevelFeed`）の上限と同じ。
-  static let lineLimit = 16 * 1024
+  static let lineLimit = CaptureCore.maximumLevelLineBytes
   struct Oversized: Error {}
 
   private let descriptor: Int32

@@ -56,12 +56,14 @@ final class VoicePCM {
   /// 入力レートで `frames` フレームの無音を、キャプチャ時刻 [start, end) として流す。
   /// 変換器のフィルター状態と時計は途切れない。無音だけで決まる出力は `write` に渡らないため、
   /// 呼び出し側はその時間を欠落または quiet として扱う。
-  static let maximumSilenceFrames = 768_000
+  var maximumSilenceFrames: Int {
+    Int(rate) * Int(CaptureCore.maximumSilenceNanoseconds / 1_000_000_000)
+  }
   func pushSilence(
     frames: Int, start: Int64, end: Int64,
     write: @escaping ([Int16], Int64, Int64) throws -> Void
   ) throws {
-    guard (1...Self.maximumSilenceFrames).contains(frames), end > start else {
+    guard (1...maximumSilenceFrames).contains(frames), end > start else {
       throw ProbeError.capture("voice PCM silence range is invalid")
     }
     try perform(write) { context, callback in
@@ -70,15 +72,6 @@ final class VoicePCM {
   }
   func finish(write: @escaping ([Int16], Int64, Int64) throws -> Void) throws {
     try perform(write) { mon_voice_finish(value, $0, $1) }
-  }
-  static func header(frames: Int64) throws -> Data {
-    guard frames >= 0 else { throw ProbeError.capture("invalid compact CAF length") }
-    var bytes = [UInt8](repeating: 0, count: 68)
-    let count = bytes.withUnsafeMutableBufferPointer {
-      mon_voice_caf_header(UInt64(frames), $0.baseAddress, $0.count)
-    }
-    guard count == 68 else { throw ProbeError.capture("invalid compact CAF geometry") }
-    return Data(bytes)
   }
   static func wavHeader(frames: Int64) throws -> Data {
     guard frames >= 0 else { throw ProbeError.capture("invalid WAV length") }

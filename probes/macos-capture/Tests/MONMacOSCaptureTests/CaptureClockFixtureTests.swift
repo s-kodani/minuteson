@@ -21,21 +21,18 @@ final class CaptureClockFixtureTests: XCTestCase, @unchecked Sendable {
     let owner =
       ProcessInfo.processInfo.environment["MON_PC_ONLY_FIXTURE_OWNER"]
       ?? UUID().uuidString.lowercased()
-    let empty = try RawRecordingSegments(output: root, owner: owner, lane: "microphone")
-    let raw = try RawRecordingSegments(output: root, owner: owner, lane: "system")
     let box = ReadingBox(
       CaptureClockReading(
         hostBeforeNs: 1_000_000_000, continuousNs: 1_000_000_010,
         utcMs: 1_700_000_000_000, hostAfterNs: 1_000_000_020))
     let clock = try CaptureClockDomain(
       units: MachTimeUnits(numerator: 1, denominator: 1), read: box.read)
-    let writer = SystemPCMWriter(
-      outputURL: root.appendingPathComponent("system.caf"), rawSegments: raw)
+    let writer = LegacySegmentedTrack(root: root, owner: owner, lane: "system")
     try writer.append(
       sample(frames: 480, value: 0.25, presentation: .zero),
-      observation: .timestamp(1_000_000_010), sourceEpoch: 1, levelsEnabled: false, receivedAt: nil)
-    try await writer.finish()
-    try empty.finish()
+      observation: .timestamp(1_000_000_010))
+    let system = try writer.finish()
+    let empty = try LegacySegmentedTrack(root: root, owner: owner, lane: "microphone").finish()
     box.set(
       CaptureClockReading(
         hostBeforeNs: 1_100_000_000, continuousNs: 1_100_000_010,
@@ -43,54 +40,23 @@ final class CaptureClockFixtureTests: XCTestCase, @unchecked Sendable {
     let microphoneClosure = try clock.close(.microphone)
     let systemClosure = try clock.close(.system)
     var microphone = TrackStats()
-    microphone.rawSegments = empty.snapshot()
     microphone.microphoneRecovery = .init(
       state: "stopped", sourceEpoch: 0, interruptions: 1, reason: "permission_unavailable")
     var manifest = Manifest(
       schemaVersion: 4, scenario: "synthetic-pc-only", captureMode: "system",
       backend: "screencapturekit", targetPID: nil, targetPIDs: [], startedAtUTC: "synthetic",
       requestedDurationSeconds: nil, osVersion: "synthetic", architecture: "arm64", state: "saved",
-      microphone: microphone, system: writer.stats, errors: [], recordingOwnerId: owner)
+      microphone: microphone, system: system.stats, errors: [], recordingOwnerId: owner)
     try manifest.finalizeStoppedClock(
       clock, microphoneClosure: microphoneClosure, systemClosure: systemClosure)
     XCTAssertEqual(manifest.microphoneAudioUnreceived, true)
     XCTAssertEqual(manifest.system.frames, 160)
     XCTAssertFalse(
       FileManager.default.fileExists(atPath: root.appendingPathComponent("microphone.caf").path))
-    try manifest.encodedData().write(to: root.appendingPathComponent("manifest.json"))
+    try legacyManifestData(manifest, microphone: empty.raw, system: system.raw)
+      .write(to: root.appendingPathComponent("manifest.json"))
   }
 
-  func testSegmentedManifestCapacityCoversBothMaximumTracksAtSafeIntegerEndpoints() throws {
-    let owner = "735027d4-a03e-43d3-830a-21e767dfaf88"
-    let maximum: Int64 = 9_007_199_254_740_991
-    let maps: [CapturedClockSegment] = (Int64(0)..<Int64(65_536)).map { index in
-      let from = Int64(65_536) - index
-      let to = from - 1
-      return CapturedClockSegment(
-        sourceFrameStart: maximum - from * 8, sourceFrameEnd: maximum - to * 8,
-        timelineStartUs: maximum - from * 1000, timelineEndUs: maximum - to * 1000)
-    }
-    let track = { (lane: String) in
-      TrackStats(
-        frames: maximum, sampleRate: 8000, channels: 2, clockSegments: maps,
-        rawSegments: RawSegmentStatus(
-          ownerId: owner, lane: lane, sealedSegments: 0, sealedFrames: 0,
-          lastEntrySHA256: nil, producerClosed: false, failure: nil))
-    }
-    var manifest = Manifest(
-      schemaVersion: 4, scenario: "capacity-only-not-saved", captureMode: "system",
-      backend: "screencapturekit", targetPID: nil, targetPIDs: [], startedAtUTC: "synthetic",
-      requestedDurationSeconds: nil, osVersion: "synthetic", architecture: "arm64", state: "failed",
-      microphone: track("microphone"), system: track("system"), errors: [], recordingOwnerId: owner)
-    let data = try manifest.encodedData()
-    XCTAssertGreaterThan(data.count, 256 * 1024)
-    XCTAssertLessThanOrEqual(data.count, 32 * 1024 * 1024)
-    // Serialization capacity only, not frame coverage, PCM or closure.
-    manifest.system.rawSegments = nil
-    XCTAssertThrowsError(try manifest.encodedData())
-    manifest.system = track("microphone")
-    XCTAssertThrowsError(try manifest.encodedData())
-  }
   func sample(frames: Int, value: Float, presentation: CMTime, rightValue: Float? = nil) throws
     -> CMSampleBuffer
   {

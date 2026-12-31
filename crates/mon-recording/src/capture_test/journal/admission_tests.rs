@@ -1,4 +1,6 @@
+use super::records::encode;
 use super::*;
+use rusqlite::params;
 
 fn fixture(
     completed: bool,
@@ -59,7 +61,7 @@ fn fixture(
     let run_proof = encode(&pending).unwrap();
     let db = Connection::open(root.join("ownership.sqlite3")).unwrap();
     // 保護トリガーを有効にしたまま初回書き込みで過去の割当てを再現する。
-    db.execute_batch(SCHEMA).unwrap();
+    db.execute_batch(&records::create_sql()).unwrap();
     db.execute(
         "INSERT INTO metadata VALUES(1,?1,?2)",
         params![root_proof.0, root_proof.1],

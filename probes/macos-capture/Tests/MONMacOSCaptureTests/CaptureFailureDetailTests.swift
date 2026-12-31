@@ -10,15 +10,19 @@ final class CaptureFailureDetailTests: XCTestCase {
       "--output", "/tmp/unused-synthetic-startup", "--stop-on-file", "--parent-pid", "123",
       "--microphone-uid", "frozen-mic", "--backend", "coreaudio",
     ]
-    let test = try Options.parse(base + ["--five-second-test", owner])
+    let flags = ["--five-second-test", owner, "--capture-format", "wav-v1"]
+    let test = try Options.parse(base + flags)
     XCTAssertTrue(test.startsSystemBeforeMicrophone)
-    let normal = try Options.parse(base + ["--until-stopped", "--input-level-owner", owner])
+    let normal = try Options.parse(
+      base + [
+        "--until-stopped", "--input-level-owner", owner, "--capture-format", "wav-v1",
+      ])
     XCTAssertFalse(normal.startsSystemBeforeMicrophone)
     let measurement = try Options.parse([
       "--output", "/tmp/unused-synthetic-startup", "--duration", "5", "--backend", "coreaudio",
     ])
     XCTAssertFalse(measurement.startsSystemBeforeMicrophone)
-    let screenTest = try Options.parse(base.dropLast(2) + ["--five-second-test", owner])
+    let screenTest = try Options.parse(base.dropLast(2) + flags)
     XCTAssertFalse(screenTest.startsSystemBeforeMicrophone)
   }
 
@@ -45,8 +49,8 @@ final class CaptureFailureDetailTests: XCTestCase {
   }
 
   func testWriterRetainsReasonWithoutDoubleCountingAndRejectsFurtherPCM() throws {
-    let writer = SystemPCMWriter(
-      outputURL: FileManager.default.temporaryDirectory.appendingPathComponent(
+    let writer = ContinuousSystemFile(
+      FileManager.default.temporaryDirectory.appendingPathComponent(
         "unused-synthetic-\(UUID()).caf"))
     writer.recordFailure(ProbeError.capture("synthetic first callback failure"))
     writer.retainFailure(ProbeError.capture("secondary write failure"))

@@ -162,7 +162,8 @@ bool mon_voice_push(struct VoiceConverter *value,
  * `[start_ns, end_ns)` into the converter, keeping its filter state and clock
  * continuous across a capture gap or a verified silent stretch. Output that
  * only the silence determines is not passed to `write`; the caller records
- * that time as missing or quiet. `frames` is at most 768000.
+ * that time as missing or quiet. `frames` is at most 16 s of the input rate
+ * (`mon_capture_limit(14)`).
  */
 bool mon_voice_push_silence(struct VoiceConverter *value,
                             size_t frames,
@@ -245,6 +246,19 @@ bool mon_wav_mixer_advance_quiet(struct LiveMixer *value,
                                  uint64_t sequence,
                                  int64_t through_ns,
                                  bool quiet);
+
+/**
+ * 無音と確かめた位置の直後に PC 音声（lane 1）が再開するとき、`mon_wav_mixer_push_recording`
+ * の前に、無音をその開始まで延ばす。同じ取得が接続し続けていて受け付けなかった音声がないと
+ * 確かめた場合だけ呼ぶ。`sequence` は lane 1 で直前に受け付けた番号。延ばしたら 1、延ばす
+ * 条件を満たさなければ 0、順序が壊れていれば -1。
+ */
+int32_t mon_wav_mixer_extend_quiet(struct LiveMixer *value,
+                                   uint64_t sequence,
+                                   size_t samples,
+                                   int64_t start_ns,
+                                   int64_t end_ns,
+                                   int64_t observed_ns);
 
 /**
  * 波形区間を写し取る。合成処理を変更する呼び出しと同じスレッドかロックの中で呼ぶ。

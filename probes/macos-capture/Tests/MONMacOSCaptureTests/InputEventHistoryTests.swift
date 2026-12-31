@@ -31,8 +31,8 @@ final class InputEventHistoryTests: XCTestCase {
     XCTAssertTrue(sys.history.events.isEmpty)
     // Neither mutation is sampled by a heartbeat or UI poll. The recovery
     // policies themselves must retain the real interruption and return.
-    mic.interrupt("device_disconnected")
-    sys.interrupt("stream_stopped")
+    mic.interrupt(.deviceDisconnected)
+    sys.interrupt(.streamStopped)
     let micReturned = try mic.begin(device)
     try mic.activate(micReturned)
     let sysReturned = try sys.begin(at: 1_000_000_001)
@@ -77,10 +77,10 @@ final class InputEventHistoryTests: XCTestCase {
 
   func testRepeatedFailurePendingRetryAndObsoleteResultsDoNotCreateTransitions() throws {
     var mic = try microphone()
-    mic.interrupt("device_disconnected")
+    mic.interrupt(.deviceDisconnected)
     let first = mic.history
     let retry = try mic.begin(device)
-    for _ in 0..<100 { mic.interrupt("restart_failed", unavailable: true) }
+    for _ in 0..<100 { mic.interrupt(.restartFailed, unavailable: true) }
     XCTAssertEqual(mic.history, first)
     XCTAssertTrue(mic.history.matches(mic.status))
     XCTAssertThrowsError(try mic.activate(retry))
@@ -91,12 +91,12 @@ final class InputEventHistoryTests: XCTestCase {
     XCTAssertThrowsError(try mic.activate(current))
     let beforeStop = mic.history
     mic.stop()
-    mic.interrupt("engine_changed")
+    mic.interrupt(.engineChanged)
     XCTAssertEqual(mic.history, beforeStop)
     XCTAssertTrue(mic.history.matches(mic.status))
 
     var sys = try system()
-    sys.interrupt("stream_stopped")
+    sys.interrupt(.streamStopped)
     let pending = try sys.begin(at: 1_000_000_001)
     XCTAssertTrue(sys.expire(at: 6_000_000_001))
     XCTAssertTrue(sys.expire(at: 7_000_000_001))
@@ -109,9 +109,9 @@ final class InputEventHistoryTests: XCTestCase {
     sys.operationFinished(returned)
     XCTAssertEqual(sys.history.events.map(\.kind), ["interrupted", "recovered"])
     XCTAssertTrue(sys.history.matches(sys.status, input: "system"))
-    sys.interrupt("format_changed", unavailable: true)
+    sys.interrupt(.formatChanged, unavailable: true)
     let blocked = sys.history
-    sys.interrupt("stream_stopped")
+    sys.interrupt(.streamStopped)
     sys.stop()
     XCTAssertEqual(sys.history, blocked)
     XCTAssertTrue(sys.history.matches(sys.status, input: "system"))
@@ -121,10 +121,10 @@ final class InputEventHistoryTests: XCTestCase {
     var mic = try microphone()
     var sys = try system()
     for index in 1...100 {
-      mic.interrupt("engine_changed")
+      mic.interrupt(.engineChanged)
       let token = try mic.begin(device)
       try mic.activate(token)
-      sys.interrupt("stream_stopped")
+      sys.interrupt(.streamStopped)
       let sysToken = try sys.begin(at: Int64(index) * 1_000_000_000 + 1)
       try sys.activate(sysToken)
       sys.operationFinished(sysToken)
@@ -149,7 +149,7 @@ final class InputEventHistoryTests: XCTestCase {
   func testHistoryAndCurrentStateMustMatchBeforeAtomicPublication() throws {
     var mic = try microphone()
     let initial = mic.status
-    mic.interrupt("device_disconnected")
+    mic.interrupt(.deviceDisconnected)
     let token = try mic.begin(device)
     try mic.activate(token)
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
