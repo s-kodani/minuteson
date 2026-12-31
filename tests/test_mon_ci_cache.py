@@ -1,5 +1,6 @@
 import ast
 import importlib.util
+import os
 from pathlib import Path
 import re
 import tempfile
@@ -47,8 +48,10 @@ class NativeCacheTests(unittest.TestCase):
                 elif isinstance(node, ast.Constant) and isinstance(node.value, str):
                     imported = [node.value[:-3]] if re.fullmatch(r'mon_\w+\.py', node.value) else []
                     # .github paths name the workflows the verifier trusts; they are not compiler inputs.
+                    # Docstrings contain "/" too. Before Python 3.14 Path.exists() raises on such a
+                    # long name (CI uses 3.12); os.path.exists() returns False.
                     if '/' in node.value and not node.value.startswith(('/', '.cache', 'output', '.github')) \
-                            and not Path(node.value).is_absolute() and (ROOT / node.value).exists():
+                            and not Path(node.value).is_absolute() and os.path.exists(ROOT / node.value):
                         references.add(node.value)
                 else:
                     continue
