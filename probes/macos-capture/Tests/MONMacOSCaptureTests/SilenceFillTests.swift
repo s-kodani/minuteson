@@ -139,6 +139,19 @@ final class SilenceFillTests: XCTestCase {
     }
   }
 
+  func testOneSilentRunIsLimitedToSixteenSecondsAtEveryInputRate() throws {
+    let discard: ([Int16], Int64, Int64) throws -> Void = { _, _, _ in }
+    for rate: UInt32 in [16_000, 48_000, 96_000] {
+      let limit = Int(rate) * 16
+      XCTAssertNoThrow(
+        try VoicePCM(rate: rate, channels: 1).pushSilence(
+          frames: limit, start: 0, end: 16 * second, write: discard), "\(rate) Hz")
+      XCTAssertThrowsError(
+        try VoicePCM(rate: rate, channels: 1).pushSilence(
+          frames: limit + 1, start: 0, end: 16 * second, write: discard), "\(rate) Hz")
+    }
+  }
+
   /// 無音の確証で位置を進めた区間のあとに、同じ区間の PCM が遅れて届く。
   /// 参照は、同じ入力を 1 つの変換器へ（無音を入れて）通した出力。
   func testLateAudioAfterASilentStretchIsBitExactAndKeepsItsOriginalTime() throws {

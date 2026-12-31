@@ -35,7 +35,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
     var deadline: ContinuousClock.Instant
   }
   private var pcmFlow: PCMFlow?
-  static let pcmTimeout: Duration = .seconds(3)
+  static let pcmTimeout: Duration = .nanoseconds(CaptureCore.pcmTimeoutNanoseconds)
   /// 通知されない変化（会議アプリが使うマイクの切り替え・通知の取りこぼし）を確かめる間隔。
   /// Windows のマイクの再判定と同じ共通の値。
   static let recheckInterval: Duration = .nanoseconds(CaptureCore.retryNanoseconds)
@@ -58,6 +58,8 @@ final class MicrophoneRecorder: @unchecked Sendable {
   private let clock: CaptureClockDomain?
   private let levelsEnabled: Bool
   private let testWindow: CaptureTestWindow?
+  /// 入力を取り直すのは製品の録音だけ。PC 音声（`SystemAudioRecorder`）と同じ条件。
+  private let retries: Bool
 
   private var requestedUID: String?
   private let applicationIdentity: CaptureApplicationIdentity?
@@ -89,7 +91,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
     outputURL: URL, clock: CaptureClockDomain? = nil, microphoneUID: String? = nil,
     applicationIdentity: CaptureApplicationIdentity? = nil,
     processFamily: CaptureProcessFamily? = nil,
-    levelsEnabled: Bool = false, testWindow: CaptureTestWindow? = nil,
+    levelsEnabled: Bool = false, testWindow: CaptureTestWindow? = nil, retries: Bool = true,
     inputEventObserver: InputEventJournal.Observer? = nil,
     rawSegments: RawRecordingSegments? = nil,
     mayContinue: @escaping @Sendable () -> Bool = { true },
@@ -115,6 +117,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
     self.processFamily = processFamily
     self.levelsEnabled = levelsEnabled
     self.testWindow = testWindow
+    self.retries = retries && clock != nil && testWindow == nil
     self.inputEventObserver = inputEventObserver
     self.rawSegments = rawSegments
     self.mayContinue = mayContinue
@@ -186,13 +189,13 @@ final class MicrophoneRecorder: @unchecked Sendable {
       try configure(selected)
     } catch {
       lock.withLock {
-        if clock != nil, testWindow == nil, initialNativePending, !stopped, mayContinue() {
+        if retries, initialNativePending, !stopped, mayContinue() {
           inputRetry.acquisitionFailed(at: retryNow())
         }
       }
       reportPreparationFailure(error, stage: "initial")
       suspend(.restartFailed, unavailable: true)
-      if clock == nil || testWindow != nil || !mayContinue() {
+      if !retries || !mayContinue() {
         lock.withLock { recovery?.stop() }
       }
       throw ProbeError.capture(CaptureFailureGuide.microphoneInitialization(error))
@@ -414,7 +417,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
         return
       }
       if let identityError {
-        if self.clock == nil || self.testWindow != nil {
+        if !self.retries {
           self.stats.appendFailures += 1
           self.stats.retainCaptureFailure(identityError)
         }
@@ -492,7 +495,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
           self.recovery?.interrupt(.formatChanged, unavailable: true)
           self.configurationChanged = true
           self.stats.inputLevel.invalidate()
-          if self.clock == nil || self.testWindow != nil {
+          if !self.retries {
             self.stats.appendFailures += 1
             self.stats.retainCaptureFailure(
               ProbeError.capture(
@@ -530,7 +533,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
         }
         self.receivedPCM(token)
       } catch let fault as CaptureInputFault {
-        if self.clock != nil, self.testWindow == nil, self.rawSegments != nil {
+        if self.retries, self.rawSegments != nil {
           self.inputRetry.fault(fault, at: self.retryNow(), input: "microphone")
           self.retireBinding(.invalidAudioData, unavailable: true)
         } else {
@@ -583,7 +586,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
         }
         guard configurationRevision == revision else { return false }
         configurationChanged = false
-        if clock != nil, testWindow == nil {
+        if retries {
           let now = controlNow()
           normalPreparation = NormalPreparation(
             token: token, format: format,
@@ -879,7 +882,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
   func maintain() {
     // Formal bounded probes and a private 5-second test retain their existing
     // fail/verify contract; only an active production recording retries inputs.
-    if lock.withLock({ recovery?.uid == nil }), mayContinue(), clock != nil, testWindow == nil,
+    if lock.withLock({ recovery?.uid == nil }), mayContinue(), retries,
       lock.withLock({ !stopped && !initialPreparationCancelled && !initialPreparationPending }),
       heartbeatPermission() == .authorized
     {
@@ -899,7 +902,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
         }
       } catch { return }
     }
-    guard mayContinue(), clock != nil, testWindow == nil,
+    guard mayContinue(), retries,
       lock.withLock({
         !stopped && !initialPreparationCancelled && !initialPreparationPending
           && recovery?.status.state != "stopped"

@@ -202,7 +202,7 @@ final class CaptureOptionsTests: XCTestCase {
         base + selection + ["--until-stopped", "--input-level-owner", owner])
       XCTAssertEqual(recording.backend, "coreaudio")
       XCTAssertFalse(recording.usesStandaloneTapProbe)
-      XCTAssertTrue(recording.recoversSystemAudio)
+      XCTAssertTrue(recording.recoversInputs)
       XCTAssertTrue(recording.recoversCaptureClock)
       let test = try Options.parse(
         base + selection + ["--microphone-uid", "fixed-mic", "--five-second-test", owner])

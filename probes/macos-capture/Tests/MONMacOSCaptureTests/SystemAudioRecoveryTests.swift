@@ -830,13 +830,13 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
     let output = ["--output", "/tmp/mon-system-option-test"]
     let controlled = ["--stop-on-file", "--parent-pid", "1234", "--until-stopped"]
     let json = String(decoding: try JSONEncoder().encode(identity), as: UTF8.self)
-    XCTAssertTrue(try Options.parse(output + controlled).recoversSystemAudio)
+    XCTAssertTrue(try Options.parse(output + controlled).recoversInputs)
     XCTAssertTrue(
       try Options.parse(
         output + controlled + [
           "--mode", "application", "--pid", "321", "--application-identity", json,
         ]
-      ).recoversSystemAudio)
+      ).recoversInputs)
     for args in [
       [], ["--duration", "14400"], controlled + ["--mode", "application", "--pid", "321"],
       controlled + ["--backend", "coreaudio", "--mode", "application", "--pid", "321"],
@@ -845,7 +845,7 @@ final class SystemAudioRecoveryTests: XCTestCase, @unchecked Sendable {
         "--five-second-test", "12345678-1234-4234-8234-123456789abc",
       ],
     ] {
-      XCTAssertFalse(try Options.parse(output + args).recoversSystemAudio)
+      XCTAssertFalse(try Options.parse(output + args).recoversInputs)
     }
   }
 

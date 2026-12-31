@@ -26,11 +26,11 @@ struct Options {
   var usesStandaloneTapProbe: Bool {
     backend == "coreaudio" && !targetPIDs.isEmpty && applicationIdentity == nil
   }
-  var recoversSystemAudio: Bool {
+  var recoversInputs: Bool {
     duration == nil && captureTestOwner == nil && !usesStandaloneTapProbe
       && (targetPIDs.isEmpty || applicationIdentity != nil)
   }
-  var recoversCaptureClock: Bool { publishesInputStatus && recoversSystemAudio }
+  var recoversCaptureClock: Bool { publishesInputStatus && recoversInputs }
   // Creating the tap aggregate may notify existing microphone engines. A
   // private test opens no save window until both explicitly requested inputs
   // are ready, so prepare its tap before activating the microphone.

@@ -1,4 +1,5 @@
 #pragma once
+#include "../../crates/mon-capture-ffi/include/mon_capture.h"
 #include <algorithm>
 #include <cstdint>
 #include <optional>
@@ -28,7 +29,7 @@ class SilenceEvidence {
   // treated as silence anyway. A meter that is stuck or noisy must not stall
   // the recording; the cost is that audio delayed this long is dropped
   // (counted in overrides()).
-  static constexpr std::uint64_t override_ticks=50000000;
+  static inline const std::uint64_t override_ticks=mon_capture_limit(17)/100;
 
   // `opened_at`: from when this endpoint's capture was running; nothing before
   // it was captured, so there is nothing to wait for.

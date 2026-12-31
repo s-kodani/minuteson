@@ -132,7 +132,6 @@ final class RawRecordingSegments: @unchecked Sendable {
   /// 整数の補間で数 ns 手前になりうる。
   private static let creditSlackNanoseconds: Int64 = 63_500
   /// 再生中と示されているのに受付が途絶え続けた場合に、無音とみなすまでの時間。
-  private static let playingOverrideNanoseconds: Int64 = 5_000_000_000
 
   private let owner: String
   private let lane: String
@@ -454,7 +453,7 @@ final class RawRecordingSegments: @unchecked Sendable {
     guard let wavSession else { return false }
     return lock.withLock {
       guard accepting, failure == nil, admissionFailure == nil, !unreceivedObservationQueued,
-        lastAdmissionNanoseconds.map({ now - $0 > 750_000_000 }) ?? true
+        lastAdmissionNanoseconds.map({ now - $0 > CaptureCore.inputStallNanoseconds }) ?? true
       else { return false }
       // 何も受け付けていない間は、変換器も保護する PCM もない。
       let idleSince = lastAdmissionNanoseconds ?? createdNanoseconds ?? now
@@ -465,14 +464,14 @@ final class RawRecordingSegments: @unchecked Sendable {
         guard lastAdmissionNanoseconds == nil else { return false }
         kind = .absent
       case .playing:
-        guard now - idleSince >= Self.playingOverrideNanoseconds else { return false }
+        guard now - idleSince >= CaptureCore.playingOverrideNanoseconds else { return false }
         silenceDiagnostics.playingOverrides += 1
         kind = .silent
       case .absent, .silent:
         kind = evidence
       }
       let frontier = admittedSequence
-      let through = max(0, now - 250_000_000)
+      let through = max(0, now - CaptureCore.mixLatencyNanoseconds)
       let quiet = kind == .silent && refusedThrough == nil
       if refusedThrough.map({ through >= $0 }) ?? false { refusedThrough = nil }
       unreceivedObservationQueued = true
@@ -506,7 +505,7 @@ final class RawRecordingSegments: @unchecked Sendable {
   private func fillSilence(_ converter: VoicePCM, until end: Int64) throws -> Bool {
     guard let start = sourceCaptureEnd, end > start else { return true }
     let frames = ((end - start) * Int64(converter.rate) + 500_000_000) / 1_000_000_000
-    guard frames <= VoicePCM.maximumSilenceFrames else { return false }
+    guard frames <= converter.maximumSilenceFrames else { return false }
     guard frames >= 1 else { return true }
     try converter.pushSilence(frames: Int(frames), start: start, end: end) {
       [self] pcm, start, end in
@@ -740,7 +739,7 @@ final class RawRecordingSegments: @unchecked Sendable {
       let filled: Bool
       if wavSession != nil, let end = sourceCaptureEnd, start > end {
         let missing = ((start - end) * Int64(rate) + 500_000_000) / 1_000_000_000
-        filled = missing >= 1 && missing <= VoicePCM.maximumSilenceFrames
+        filled = missing >= 1 && missing <= converter.maximumSilenceFrames
         if filled {
           try converter.pushSilence(frames: Int(missing), start: end, end: start) {
             [self] pcm, start, end in
@@ -823,7 +822,9 @@ final class RawRecordingSegments: @unchecked Sendable {
       while let first = sourceCredits.first, released(first) { sourceCredits.removeFirst() }
       return
     }
-    if let active, active.frames + frames > 64_000 || active.timing.needsSegmentRollover {
+    if let active,
+      active.frames + frames > CaptureCore.checkpointFrames || active.timing.needsSegmentRollover
+    {
       let maps = try active.timing.finishBeforeNext(
         frames: frames, observation: .timestamp(start),
         sourceFrame: nil, sourceEpoch: outputEpoch, originNanoseconds: active.origin,

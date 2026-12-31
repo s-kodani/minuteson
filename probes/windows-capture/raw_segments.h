@@ -30,6 +30,7 @@ void verify_raw_pcm(HANDLE file,const std::vector<BYTE>& expected){
 }
 #include "raw_commit_worker.h"
 struct RawSegments {
+  static inline const std::size_t checkpoint_frames=mon_capture_limit(19);
   fs::path directory;std::string owner,lane;UINT32 channels;unsigned lane_index;
   std::uint64_t frames=0,saved_frames=0;
   MonRawPrefix prefix=mon_capture_prefix_empty(); // Planned, never advertised.
@@ -41,7 +42,7 @@ struct RawSegments {
   RawSegments(fs::path path,std::string id,std::string input,UINT32 count,std::shared_ptr<RawCommitWorker> disk)
     :directory(std::move(path)),owner(std::move(id)),lane(std::move(input)),channels(count),
      lane_index(lane=="microphone"?0:1),writer(std::move(disk)){
-    writer->pending()->active();pcm.reserve(64000*2+68);pcm.resize(68);
+    writer->pending()->active();pcm.reserve(checkpoint_frames*2+68);pcm.resize(68);
     // The session constructs both initial tips before native acquisition starts.
     atomic_json(directory/wide("raw-"+lane+".json"),prefix_tip(prefix,false));
   }
@@ -84,8 +85,8 @@ struct RawSegments {
   void converted(const std::int16_t* samples,std::size_t count,std::int64_t start_ns,std::int64_t end_ns){
     const auto total=count;std::size_t offset=0;
     while(count){
-      if(clock.parts.size()>=126||frames==64000)seal();
-      const auto n=std::min<std::size_t>(count,64000-frames);
+      if(clock.parts.size()>=126||frames==checkpoint_frames)seal();
+      const auto n=std::min<std::size_t>(count,checkpoint_frames-frames);
       const auto start=std::uint64_t(start_ns+(end_ns-start_ns)*offset/total)/100;
       const auto end=std::uint64_t(start_ns+(end_ns-start_ns)*(offset+n)/total)/100;
       clock.append(frames,static_cast<std::uint32_t>(n),start,output_boundary,end);output_boundary=false;
@@ -93,7 +94,7 @@ struct RawSegments {
       frames+=n;saved_frames+=n;offset+=n;count-=n;samples+=n;
       converter_output_frames+=n;
       source_end=std::max(source_end,std::min(submitted_source_end,converter_source_base+converter_output_frames*3));
-      if(frames==64000)seal();
+      if(frames==checkpoint_frames)seal();
     }
   }
   void drain(){

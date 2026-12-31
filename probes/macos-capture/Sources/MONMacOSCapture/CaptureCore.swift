@@ -14,6 +14,13 @@ enum CaptureCore {
   static let maximumStoragePendingBytes = Int(mon_capture_limit(11))
   static let maximumStoragePendingNanoseconds = Int64(mon_capture_limit(12))
   static let maximumStoragePendingJobs = Int(mon_capture_limit(13))
+  static let maximumSilenceNanoseconds = Int64(mon_capture_limit(14))
+  static let inputStallNanoseconds = Int64(mon_capture_limit(15))
+  static let mixLatencyNanoseconds = Int64(mon_capture_limit(16))
+  static let playingOverrideNanoseconds = Int64(mon_capture_limit(17))
+  static let pcmTimeoutNanoseconds = Int64(mon_capture_limit(18))
+  static let checkpointFrames = Int(mon_capture_limit(19))
+  static let maximumLevelLineBytes = Int(mon_capture_limit(20))
 
   static func validOwner(_ value: String) -> Bool {
     Array(value.utf8).withUnsafeBufferPointer { bytes in

@@ -150,7 +150,8 @@ enum CaptureSession {
       applicationIdentity: options.applicationIdentity,
       processFamily: processFamily,
       levelsEnabled: options.inputLevelOwner != nil,
-      testWindow: testWindow, inputEventObserver: inputEvents?.observer(.microphone),
+      testWindow: testWindow, retries: options.recoversInputs,
+      inputEventObserver: inputEvents?.observer(.microphone),
       rawSegments: rawMic,
       mayContinue: { stopMonitor.mayContinue() },
       // 機器一覧と権限は、HAL の変更通知と 1 秒の heartbeat で更新する（100 ms ごとに TCC を読まない）。
@@ -159,7 +160,7 @@ enum CaptureSession {
     let system = SystemAudioRecorder(
       outputURL: options.output.appendingPathComponent("system." + trackExtension), clock: clock,
       levelsEnabled: options.inputLevelOwner != nil, testWindow: testWindow,
-      retries: options.recoversSystemAudio, backend: options.backend,
+      retries: options.recoversInputs, backend: options.backend,
       mayContinue: { stopMonitor.mayContinue() },
       inputEventObserver: inputEvents?.observer(.system), rawSegments: rawSystem,
       processFamily: processFamily)

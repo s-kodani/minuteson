@@ -375,6 +375,28 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     XCTAssertFalse(old.isRunning)
   }
 
+  /// PC 音声が再取得しない経路（計測用の probe）では、マイクも再取得しない。
+  func testARecorderThatDoesNotRetryInputsKeepsItsFirstAcquisition() async throws {
+    let dir = try directory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let old = SilentMicrophoneEngine()
+    let next = SilentMicrophoneEngine()
+    let control = StartupControlClock()
+    let time = StartupClock()
+    let factory = StartupFactory([old, next])
+    let recorder = recorder(
+      dir, old, clock: try time.domain(), factory: factory, control: control, retries: false)
+    defer { recorder.stop() }
+    try await recorder.start()
+    control.settle(recorder)
+    try old.emit(host: 1_000_000_000)
+    recorder.maintain()
+    old.setFormat(AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)!)
+    control.advance(1000)
+    recorder.maintain()
+    XCTAssertEqual(factory.calls, 1)
+  }
+
   func testInvalidMicrophonePCMReacquiresWithoutPoisoningWriterOrAcceptingOldCallbacks()
     async throws
   {
@@ -638,11 +660,13 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     testWindow: CaptureTestWindow? = nil, factory: StartupFactory? = nil,
     control: StartupControlClock? = nil,
     request: (@Sendable () async -> Bool)? = nil,
-    devices: (@Sendable () throws -> CaptureInputDevices)? = nil
+    devices: (@Sendable () throws -> CaptureInputDevices)? = nil,
+    retries: Bool = true
   ) -> MicrophoneRecorder {
     MicrophoneRecorder(
       outputURL: directory.appendingPathComponent("microphone.caf"), clock: clock,
-      microphoneUID: "frozen-mic", testWindow: testWindow, mayContinue: conditions.mayContinue,
+      microphoneUID: "frozen-mic", testWindow: testWindow, retries: retries,
+      mayContinue: conditions.mayContinue,
       controlNow: { control?.read() ?? .now },
       makeEngine: { try factory?.make() ?? engine }, devices: devices ?? Self.devices,
       permission: conditions.permission,

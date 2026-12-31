@@ -17,7 +17,7 @@ class TelemetryWriter {
   // The reader accepts a line of at most this many bytes including the
   // newline (LINE_LIMIT in crates/mon-media/src/input_levels.rs). A line this
   // long is a bug of the publisher, so it is dropped rather than truncated.
-  static constexpr std::size_t max_line_bytes=16384;
+  static inline const std::size_t max_line_bytes=static_cast<std::size_t>(mon_capture_limit(20));
   // How long finish() lets a write that the reader is not draining continue
   // before the blocked write is cancelled and the value dropped.
   static constexpr DWORD shutdown_grace_ms=1000;
