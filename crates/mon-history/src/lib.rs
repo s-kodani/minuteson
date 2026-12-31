@@ -3,7 +3,7 @@
 //! worker owns the separate database and retention, outside source DB locks.
 //! The application hears of changes and failures through `Callbacks`.
 use mon_models::compatibility::{CheckState, CheckSummary};
-use mon_storage::storage::job_history::{KINDS, OUTCOMES};
+use mon_storage::storage::job_history::{known_kind, outcome};
 use mon_storage::storage::Storage;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -296,11 +296,8 @@ fn query(
     meetings: &BTreeMap<String, String>,
     time: i64,
 ) -> Result<Page, String> {
-    if query.kind.as_deref().is_some_and(|k| !KINDS.contains(&k))
-        || query
-            .state
-            .as_deref()
-            .is_some_and(|s| !OUTCOMES.contains(&s))
+    if query.kind.as_deref().is_some_and(|k| !known_kind(k))
+        || query.state.as_deref().is_some_and(|s| !outcome(s))
         || query.limit.is_some_and(|n| n == 0 || n > 100)
         || query
             .cursor
@@ -677,7 +674,7 @@ pub fn analysis(job: &mon_core::job::JobSnapshot) {
     );
     entry.accepted_at = Some(job.created_at);
     entry.observed_at = job.updated_at;
-    if ["succeeded", "failed", "cancelled"].contains(&job.state.as_str()) {
+    if job.state.ended() {
         entry.finished_at = Some(job.updated_at);
     }
     entry.detail = job.error_code.clone();

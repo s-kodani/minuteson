@@ -3,6 +3,7 @@
 // 公開範囲が pub(crate)・pub(in …) の関数が、同じモジュール階層の内側だけで使う、より狭い可視性の型を受け渡す。
 // 型は呼び出し側の階層でしか構築できないため、可視性は広げずにこの警告だけ対象外にする。
 #![allow(private_interfaces)]
+use super::super::work_states::{sql_list, unfinished_jobs};
 use super::*;
 use serde::Deserialize;
 
@@ -369,7 +370,7 @@ impl Storage {
                     .into(),
             );
         }
-        let active: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE meeting_id=?1 AND kind IN ('transcription','diarization') AND state NOT IN ('succeeded','failed','cancelled'))", params![intent.meeting_id], |r|r.get(0)).map_err(|e|e.to_string())?;
+        let active: bool = tx.query_row(&format!("SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE meeting_id=?1 AND kind IN ({}) AND state IN ({}))", sql_list(JobKind::ALL, JobKind::revises_transcript), unfinished_jobs()), params![intent.meeting_id], |r|r.get(0)).map_err(|e|e.to_string())?;
         if active {
             return Err("進行中の文字起こし・話者分離が終了してから実行してください".into());
         }

@@ -6,6 +6,7 @@ use crate::current_formats::{
     continuous_transcription, ContinuousMode, CONTINUOUS_TRANSCRIPTION, WHISPER_WHOLE_MODE,
 };
 use crate::storage::transcription::whisper_whole;
+use crate::storage::work_states::{executing_jobs, sql_list, unfinished_jobs};
 use mon_core::job::fixed_spec_hash;
 use rusqlite::{params, Connection, OptionalExtension, Row, Statement, Transaction};
 use serde_json::Value;
@@ -262,7 +263,7 @@ impl JobStore {
         mut job: JobSnapshot,
         value: ExecutionProgress,
     ) -> Result<JobSnapshot, String> {
-        if !supports_execution_progress(job.kind) || job.state != "running" {
+        if !job.kind.reports_execution_progress() || job.state != "running" {
             return Ok(job);
         }
         let mut map = self
@@ -287,7 +288,7 @@ impl JobStore {
     }
 
     pub(super) fn decorate_execution_progress(&self, job: &mut JobSnapshot) {
-        if supports_execution_progress(job.kind) && job.state == "running" {
+        if job.kind.reports_execution_progress() && job.state == "running" {
             job.execution_progress = self
                 .execution_progress
                 .lock()
@@ -343,7 +344,7 @@ impl JobStore {
             }
             return Ok(RetryEnqueue::Existing(existing));
         }
-        let unfinished: bool = transaction.query_row("SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE retry_of_job_id = ?1 AND state IN ('queued', 'running', 'pausing', 'paused', 'interrupted'))", params![original.id], |row| row.get(0)).map_err(|e| e.to_string())?;
+        let unfinished: bool = transaction.query_row(&format!("SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE retry_of_job_id = ?1 AND state IN ({}))", unfinished_jobs()), params![original.id], |row| row.get(0)).map_err(|e| e.to_string())?;
         if unfinished {
             return Err(
                 "このジョブの再試行が既に存在します。再試行先の状態を確認してください".into(),
@@ -411,7 +412,10 @@ impl JobStore {
 
     pub(super) fn has_unstopped_jobs(db: &Connection) -> Result<bool, String> {
         db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE state IN ('running','pausing'))",
+            &format!(
+                "SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE state IN ({}))",
+                executing_jobs()
+            ),
             [],
             |r| r.get(0),
         )
@@ -432,11 +436,7 @@ impl JobStore {
         unreserved: &str,
         audio_jobs: &str,
     ) -> Result<Statement<'a>, String> {
-        let executable = JobKind::ALL
-            .iter()
-            .map(|kind| format!("'{}'", kind.as_str()))
-            .collect::<Vec<_>>()
-            .join(",");
+        let executable = sql_list(JobKind::ALL, |_| true);
         transaction.prepare(&format!("SELECT id, meeting_id, input_analysis_id, input_hash,kind FROM processing_jobs WHERE state='queued' AND kind IN ({executable}) AND (?1 IS NULL OR kind=?1){unreserved}{audio_jobs} ORDER BY created_at,rowid LIMIT 4097")).map_err(|e|e.to_string())
     }
 
@@ -466,17 +466,6 @@ impl JobStore {
     pub(in crate::storage) fn execution_progress_is_empty(&self) -> bool {
         self.execution_progress.lock().unwrap().is_empty()
     }
-}
-
-fn supports_execution_progress(kind: JobKind) -> bool {
-    matches!(
-        kind,
-        JobKind::SpeakerCompletion
-            | JobKind::VoiceMatching
-            | JobKind::VoiceRegistration
-            | JobKind::Transcription
-            | JobKind::Diarization
-    )
 }
 
 fn decode_enum_value<T: serde::de::DeserializeOwned>(
@@ -535,12 +524,7 @@ pub(super) fn require_audio_source(
 }
 
 pub(in crate::storage) fn audio_job_kinds() -> String {
-    JobKind::ALL
-        .iter()
-        .filter(|kind| kind.needs_audio())
-        .map(|kind| format!("'{}'", kind.as_str()))
-        .collect::<Vec<_>>()
-        .join(",")
+    sql_list(JobKind::ALL, JobKind::needs_audio)
 }
 
 pub(in crate::storage) fn unreserved_audio_job_sql(

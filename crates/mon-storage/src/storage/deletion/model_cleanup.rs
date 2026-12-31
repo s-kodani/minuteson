@@ -5,7 +5,7 @@ use super::{Directory, Entry, Observation, Proof, Snapshot};
 use crate::storage::Storage;
 use mon_core::operation::MaintenanceAdmission;
 use mon_models::{compatibility::CheckState, placement::CatalogEntry};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
 #[allow(unused_imports)]
@@ -180,11 +180,9 @@ fn digest(value: &str) -> String {
     mon_core::hash::sha256_hex(value.as_bytes())
 }
 fn read(db: &Connection, package: &str) -> Result<Option<Journal>, String> {
-    let row: Option<(Option<String>, String)> = db.query_row(
-        "SELECT CASE WHEN length(CAST(value_json AS BLOB))<=1048576 THEN value_json END,content_hash FROM app_settings WHERE key=?1",
-        [format!("{PREFIX}{package}")], |r| Ok((r.get(0)?, r.get(1)?)))
-        .optional().map_err(|e| e.to_string())?;
-    let Some((json, hash)) = row else {
+    let key = format!("{PREFIX}{package}");
+    let Some((json, hash, _)) = crate::storage::app_settings::read_limited(db, &key, 1_048_576)?
+    else {
         return Ok(None);
     };
     let json = json.ok_or("モデル整理記録の容量が不正です")?;
@@ -262,7 +260,8 @@ fn protected(db: &Connection, package: &str) -> Result<bool, String> {
     if super::super::super::model_profiles::current_packages(db)?.contains(package) {
         return Ok(true);
     }
-    db.query_row("SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE state IN ('queued','running','pausing','paused','interrupted') AND json_extract(profile_snapshot_json,'$.managedModel.package.packageId')=?1)",
+    let unfinished = crate::storage::work_states::unfinished_jobs();
+    db.query_row(&format!("SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE state IN ({unfinished}) AND json_extract(profile_snapshot_json,'$.managedModel.package.packageId')=?1)"),
         [package], |r| r.get(0)).map_err(|e| e.to_string())
 }
 fn scope(

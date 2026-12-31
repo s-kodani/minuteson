@@ -457,7 +457,7 @@ impl Storage {
         let unreserved = super::meeting_access::unreserved_sql(&transaction, "meeting_id")?;
         let audio = super::jobs::unreserved_audio_job_sql(&transaction, "processing_jobs")?;
         let busy: bool = transaction.query_row(
-            &format!("SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE state IN ('running', 'pausing'){unreserved}{audio})"),
+            &format!("SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE state IN ({}){unreserved}{audio})", super::work_states::executing_jobs()),
             [], |row| row.get(0),
         ).map_err(|error| error.to_string())?;
         if busy {

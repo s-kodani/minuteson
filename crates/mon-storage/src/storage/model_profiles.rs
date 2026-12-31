@@ -353,7 +353,7 @@ pub struct ApplyPreview {
     pub review_digest: String,
 }
 fn heads(db: &Connection) -> Result<(Heads, i64), String> {
-    let row:Option<(String,String,i64)>=db.query_row("SELECT value_json,content_hash,lock_version FROM app_settings WHERE key='managed_profile_heads'",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(|e|e.to_string())?;
+    let row = super::app_settings::read(db, "managed_profile_heads")?;
     let Some((text, h, version)) = row else {
         if db
             .query_row("SELECT EXISTS(SELECT 1 FROM model_profiles)", [], |r| {
@@ -695,8 +695,7 @@ fn persist<T: Serialize>(
     if text.len() > 192 * 1024 {
         return Err("モデル適用後の設定が大きすぎます".into());
     }
-    let hash = mon_core::hash::sha256_hex(text.as_bytes());
-    db.execute("INSERT INTO app_settings(key,value_json,content_hash,lock_version,updated_at) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,content_hash=excluded.content_hash,lock_version=excluded.lock_version,updated_at=excluded.updated_at",params![key,text,hash,version,now_ms()?]).map_err(|e|e.to_string())?;
+    super::app_settings::write(db, key, &text, version)?;
     Ok(())
 }
 fn save_selected(db: &Connection, preview: &ApplyPreview) -> Result<(), String> {

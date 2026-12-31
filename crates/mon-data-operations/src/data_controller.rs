@@ -66,6 +66,16 @@ pub enum Kind {
     ModelDeletion,
 }
 
+impl Kind {
+    /// 何かを削除する操作か。
+    fn deletes(self) -> bool {
+        match self {
+            Kind::Backup | Kind::Restore => false,
+            Kind::Deletion | Kind::AudioDeletion | Kind::ModelDeletion => true,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
@@ -195,14 +205,13 @@ struct HistoryOperation {
 }
 
 fn history_target(kind: Option<Kind>) -> Option<(&'static str, &'static str)> {
-    match kind {
-        Some(Kind::Backup) => Some(("backup", "すべての会議")),
-        Some(Kind::Restore) => Some(("restore", "バックアップから復元")),
-        Some(Kind::Deletion) => Some(("deletion", "会議 1件")),
-        Some(Kind::AudioDeletion) => Some(("audio_deletion", "会議の音声 1件")),
-        Some(Kind::ModelDeletion) => Some(("model_deletion", "モデル 1件")),
-        _ => None,
-    }
+    Some(match kind? {
+        Kind::Backup => ("backup", "すべての会議"),
+        Kind::Restore => ("restore", "バックアップから復元"),
+        Kind::Deletion => ("deletion", "会議 1件"),
+        Kind::AudioDeletion => ("audio_deletion", "会議の音声 1件"),
+        Kind::ModelDeletion => ("model_deletion", "モデル 1件"),
+    })
 }
 
 /// 確認画面が持つ、操作のIDと対象の会議。バックアップは確認済みのtokenで見分ける。
@@ -275,7 +284,7 @@ fn history_entry(state: &State, snapshot: &Snapshot) -> Option<crate::storage::j
         outcome,
     );
     entry.accepted_at = Some(operation.accepted_at);
-    entry.detail = if ["deletion", "audio_deletion", "model_deletion"].contains(&kind) {
+    entry.detail = if snapshot.kind.is_some_and(Kind::deletes) {
         (outcome == "failed" || outcome == "attention")
             .then(|| "削除結果の確認が必要です。設定から現在の状態を確認してください。".into())
     } else {
@@ -577,13 +586,12 @@ impl DataController {
         if !allowed {
             return Err("確認した対象と実行する操作が一致しません".into());
         }
-        if matches!(
-            s.snapshot.kind,
-            Some(Kind::Deletion | Kind::AudioDeletion | Kind::ModelDeletion)
-        ) && matches!(
-            request.action,
-            Action::Publish | Action::DeleteIncludingUnregistered
-        ) && s.snapshot.phase != "ready"
+        if s.snapshot.kind.is_some_and(Kind::deletes)
+            && matches!(
+                request.action,
+                Action::Publish | Action::DeleteIncludingUnregistered
+            )
+            && s.snapshot.phase != "ready"
         {
             return Err("削除確認が失効しています。残りの状態を再検査してください".into());
         }

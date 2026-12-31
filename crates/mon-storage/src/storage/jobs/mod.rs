@@ -1,6 +1,7 @@
 // 公開範囲が pub(crate)・pub(in …) の関数が、同じモジュール階層の内側だけで使う、より狭い可視性の型を受け渡す。
 // 型は呼び出し側の階層でしか構築できないため、可視性は広げずにこの警告だけ対象外にする。
 #![allow(private_interfaces)]
+use super::work_states::{executing_jobs, sql_list, unfinished_jobs, RECORDING_ACTIVE};
 use super::*;
 use rusqlite::TransactionBehavior;
 use serde_json::Value;
@@ -226,11 +227,11 @@ impl Storage {
         )?;
         let audio_jobs = unreserved_audio_job_sql(&transaction, "processing_jobs")?;
         let recording_active: bool = transaction.query_row(
-            &format!("SELECT EXISTS(SELECT 1 FROM recording_sessions WHERE state IN ('preparing', 'recording', 'stopping'){unreserved} AND {recording_allowed})"),
+            &format!("SELECT EXISTS(SELECT 1 FROM recording_sessions WHERE state IN ({RECORDING_ACTIVE}){unreserved} AND {recording_allowed})"),
             [], |row| row.get(0),
         ).map_err(|error| error.to_string())?;
         let job_active: bool = transaction.query_row(
-            &format!("SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE state IN ('running', 'pausing'){unreserved}{audio_jobs})"),
+            &format!("SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE state IN ({}){unreserved}{audio_jobs})", executing_jobs()),
             [], |row| row.get(0),
         ).map_err(|error| error.to_string())?;
         if recording_active || job_active {
@@ -445,10 +446,12 @@ impl Storage {
             .connection
             .lock()
             .map_err(|_| "DBロックを取得できません")?;
-        let mut query = connection.prepare(
+        let kinds = sql_list(JobKind::ALL, |_| true);
+        let unfinished = unfinished_jobs();
+        let mut query = connection.prepare(&format!(
             "WITH ranked AS (
                 SELECT id, ROW_NUMBER() OVER (PARTITION BY meeting_id, kind ORDER BY created_at DESC, rowid DESC) AS position
-                FROM processing_jobs WHERE kind IN ('transcription', 'diarization', 'minutes_generation', 'voice_registration', 'voice_matching', 'speaker_completion')
+                FROM processing_jobs WHERE kind IN ({kinds})
             )
             SELECT j.id, j.meeting_id, j.kind, j.state, j.operation_id, j.input_hash, j.spec_hash,
                 j.completed_units, j.total_units, j.error_code, j.created_at, j.updated_at,
@@ -456,12 +459,12 @@ impl Storage {
                 j.kind='transcription' AND json_extract(j.parameters_json, '$.mode') IS 'whisperWholeInput', m.title,
                 j.parameters_json
             FROM processing_jobs j JOIN meetings m ON m.id = j.meeting_id
-            WHERE j.kind IN ('transcription', 'diarization', 'minutes_generation', 'voice_registration', 'voice_matching', 'speaker_completion') AND (
-                j.state IN ('queued', 'running', 'pausing', 'paused', 'interrupted')
+            WHERE j.kind IN ({kinds}) AND (
+                j.state IN ({unfinished})
                 OR j.id IN (SELECT id FROM ranked WHERE position = 1)
                 OR j.id IN (SELECT value FROM json_each(?1))
             ) ORDER BY j.created_at DESC, j.rowid DESC"
-        ).map_err(|error| error.to_string())?;
+        )).map_err(|error| error.to_string())?;
         let rows = query
             .query_map(params![watched], |row| {
                 Ok((
