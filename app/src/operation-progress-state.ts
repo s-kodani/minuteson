@@ -1,5 +1,5 @@
 import type { AnalysisJob, ExecutionProgress } from "./analysis-state.ts";
-import type { RecordingSnapshot } from "./session.ts";
+import type { RecordingStatus } from "./session.ts";
 import { stageLabel, stageDetail } from "./stage-progress.ts";
 import type { DataSnapshot, DataJob } from "./data-operation-state.ts";
 import { displayNativePath } from "./native-path.ts";
@@ -84,7 +84,7 @@ export function importProgress(snapshot: ImportSnapshot | null): OperationProgre
   };
 }
 
-export function recordingSaveProgress(snapshot: RecordingSnapshot | null, title?: string): OperationProgress | null {
+export function recordingSaveProgress(snapshot: RecordingStatus | null, title?: string): OperationProgress | null {
   if (!snapshot || !["stopping", "saving"].includes(snapshot.phase) || !snapshot.sessionId || !snapshot.meetingId) return null;
   return {
     id: `recording_save:${snapshot.sessionId}`, target: title || "録音した会議",

@@ -28,6 +28,7 @@ async (page, _capturePath, detailUI) => {
       if (cmd === "get_analysis_flow") return { id: "flow", meetingId: args.meetingId, stage: "review", lockVersion: 1, errorMessage: null, diarizationJob: null,
         transcriptionJob: { id: "job", state: "succeeded", outputAnalysisId: window.monFlowOutput } };
       if (cmd === "get_recording_recovery" && window.monRecovered) return structuredClone(window.monRecovered);
+      if (cmd === "get_recording_snapshot" && window.monRecording) return structuredClone(window.monRecording);
       if (cmd === "get_meeting_list_diagnostics") window.monDiagnosticReads++;
       if (cmd === "list_meeting_tags") window.monTagReads++;
       if (cmd !== "list_meetings") return previous(cmd, args);
@@ -67,6 +68,34 @@ async (page, _capturePath, detailUI) => {
   await detailUI.returnToWindow();
   await page.getByRole("button", { name: "会議 2 改", exact: true }).waitFor();
   results.push("an unchanged reread renders no rows; a changed one is shown");
+
+  // 録音中、経過時間と通し番号だけが変わる毎秒の通知では、一覧の行を描き直さない。
+  const record = (revision, phase = "recording") => page.evaluate(({ revision, phase }) => {
+    const idle = phase === "idle";
+    window.monRecording = { revision, phase, elapsedMs: idle ? 0 : revision * 1000, microphoneConnected: !idle, systemAudioConnected: !idle,
+      meetingId: idle ? null : "m1", sessionId: idle ? null : "430d3e77-22f6-4b96-96fb-5bf3b4b1fd65", errorMessage: null };
+    window.__mon.emitPlain("session-changed", structuredClone(window.monRecording));
+  }, { revision, phase });
+  const timer = page.locator(".header-timer");
+  await record(1);
+  await timer.filter({ hasText: "00:00:01" }).waitFor();
+  const ticking = await renders(async () => {
+    for (let revision = 2; revision <= 6; revision++) { await record(revision); await page.clock.runFor(1000); }
+  });
+  check(ticking === 0, `five seconds of recording rendered ${ticking} rows`);
+  check(await timer.textContent() === "00:00:06", `the header timer shows ${await timer.textContent()}`);
+  // 画面を開くときは、その時点の通し番号と照合する。
+  await page.getByRole("button", { name: "録音画面へ", exact: true }).click();
+  const clock = page.getByLabel("録音経過時間", { exact: true });
+  await clock.filter({ hasText: "00:00:06" }).waitFor();
+  await record(7);
+  await clock.filter({ hasText: "00:00:07" }).waitFor();
+  await record(8, "stopping");
+  await page.getByRole("region", { name: "録音状態", exact: true }).getByText("録音を停止しています").waitFor();
+  await record(9, "idle");
+  await page.locator(".sidebar").getByRole("button", { name: "会議一覧", exact: true }).click();
+  await last.waitFor();
+  results.push("elapsed-time updates render no rows; the header and recording clocks advance");
 
   // 会議を開いている間は、裏の一覧の行を描き直さない。
   await last.click();

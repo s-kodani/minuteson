@@ -1,7 +1,8 @@
 import { invoke, isTauri } from "./ipc.ts";
 import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
-import { SnapshotResource } from "./snapshot-resource";
+import { SnapshotResource, type SnapshotResourceState } from "./snapshot-resource";
+import { sameData } from "./same-data.ts";
 import { browserRecoveryFocus, browserSchedule } from "./snapshot-browser";
 import type { StageProgress } from "./stage-progress";
 
@@ -19,11 +20,14 @@ export interface RecordingSnapshot {
   errorMessage: string | null;
 }
 
-export type BridgeState =
+/** 経過時間と通し番号を除いた録音の状態。この2つは録音中に毎秒変わる。 */
+export type RecordingStatus = Omit<RecordingSnapshot, "elapsedMs" | "revision">;
+
+export type BridgeState<T extends RecordingStatus = RecordingSnapshot> =
   | { kind: "loading" }
   | { kind: "unavailable" }
   | { kind: "error"; message: string }
-  | { kind: "ready"; snapshot: RecordingSnapshot };
+  | { kind: "ready"; snapshot: T };
 
 const recordingResource = new SnapshotResource<RecordingSnapshot>({
   read: () => invoke<RecordingSnapshot>("get_recording_snapshot"),
@@ -42,13 +46,38 @@ const recordingResource = new SnapshotResource<RecordingSnapshot>({
   schedule: browserSchedule, focus: browserRecoveryFocus,
 });
 const unavailableSubscription = () => () => {};
-export function useRecordingSession(): BridgeState {
-  const native = isTauri();
-  const state = useSyncExternalStore(native ? recordingResource.subscribe : unavailableSubscription, recordingResource.getSnapshot);
-  if (!native) return { kind: "unavailable" };
+function useRecordingResource<T>(read: () => T): T {
+  return useSyncExternalStore(isTauri() ? recordingResource.subscribe : unavailableSubscription, read);
+}
+function bridgeState<T extends RecordingStatus>(state: SnapshotResourceState<T>): BridgeState<T> {
+  if (!isTauri()) return { kind: "unavailable" };
   if (state.error) return { kind: "error", message: state.error };
   return state.connected && state.snapshot ? { kind: "ready", snapshot: state.snapshot } : { kind: "loading" };
 }
+export function useRecordingSession(): BridgeState {
+  return bridgeState(useRecordingResource(recordingResource.getSnapshot));
+}
+
+let status: SnapshotResourceState<RecordingStatus> = recordingResource.getSnapshot();
+function readStatus() {
+  const state = recordingResource.getSnapshot();
+  const next = { ...state, snapshot: state.snapshot && { ...state.snapshot, elapsedMs: 0, revision: 0 } };
+  if (!sameData(status, next)) status = next;
+  return status;
+}
+/** メイン画面用。経過時間と通し番号だけの変化では描き直さない。 */
+export function useRecordingStatus(): BridgeState<RecordingStatus> {
+  return bridgeState(useRecordingResource(readStatus));
+}
+
+const readElapsed = () => recordingResource.getSnapshot().snapshot?.elapsedMs ?? 0;
+/** 録音の経過時間の表示。毎秒の更新はこの部品だけを描き直す。 */
+export function RecordingElapsed() {
+  return formatElapsed(useRecordingResource(readElapsed));
+}
+
+/** 画面の操作で照合する、いま受け取っている通し番号。 */
+export const recordingRevision = () => recordingResource.getSnapshot().snapshot?.revision ?? 0;
 
 export function formatElapsed(elapsedMs: number): string {
   const total = Math.floor(elapsedMs / 1000);

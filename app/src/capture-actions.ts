@@ -6,7 +6,7 @@ import { cleanupBlocksRecording } from "./operation-progress-state";
 import type { useCaptureInputs } from "./capture-inputs";
 import type { useCaptureScope } from "./capture-applications";
 import type { useCaptureTest } from "./capture-test";
-import type { useRecordingSession, RecordingSnapshot } from "./session";
+import type { useRecordingStatus, RecordingSnapshot } from "./session";
 import type { useRecordingConfirmation } from "./recording-confirmation";
 import type { useRecordingMicrophoneSelection } from "./microphone-selection-status";
 import type { useActionConfirmation } from "./confirmation-service";
@@ -53,7 +53,7 @@ interface CaptureContext {
   captureInputs: ReturnType<typeof useCaptureInputs>;
   captureScope: ReturnType<typeof useCaptureScope>;
   captureTest: ReturnType<typeof useCaptureTest>;
-  state: ReturnType<typeof useRecordingSession>;
+  state: ReturnType<typeof useRecordingStatus>;
 }
 interface CaptureDependencies {
   context: CaptureContext;
