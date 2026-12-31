@@ -280,6 +280,7 @@ mockIPC(async (command, args) => {
       if (fixture.holdAnalysisRead) await new Promise(resolve => { fixture.releaseAnalysisRead = resolve; });
       return result;
     }
+    case "get_speakers_separated": return currentAnalysis().speakersSeparated !== false;
     case "record_transcript_review": return null;
     case "get_transcript_draft":
       if (fixture.failDraftRead) throw Error("模擬下書き読込失敗");

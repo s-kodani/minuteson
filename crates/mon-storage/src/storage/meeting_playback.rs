@@ -226,10 +226,20 @@ impl Storage {
         let before = self.resolve_meeting_playback_start(request, track.end_us)?;
         let audio =
             self.prepare_meeting_track_audio_cancellable(&request.meeting_id, track, cancelled)?;
-        if self.canonical_audio_plan(&request.meeting_id)? != plan
-            || self.resolve_meeting_playback_start(request, track.end_us)? != before
-        {
-            return Err("再生準備中に会議音声の参照が変わりました".into());
+        const CHANGED: &str = "再生準備中に会議音声の参照が変わりました";
+        if self.canonical_audio_plan(&request.meeting_id)? != plan {
+            return Err(CHANGED.into());
+        }
+        match &request.start_reference {
+            // 分割した発言の解決は解析版の全部を読むため、版の番号の比較で足りる。
+            Some(MeetingPlaybackStartReference::DraftUtterance { request: draft }) => {
+                self.check_draft_utterance_audio_unchanged(draft)?
+            }
+            _ => {
+                if self.resolve_meeting_playback_start(request, track.end_us)? != before {
+                    return Err(CHANGED.into());
+                }
+            }
         }
         MeetingAudio::with_rate(vec![audio], track.end_us, vec![], 16000)
     }

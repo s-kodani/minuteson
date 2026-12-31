@@ -57,6 +57,50 @@ pub struct NotificationOutput {
     pub follow_up: Option<String>,
 }
 
+/// 処理の ID ごとに、その処理を含む解析工程を返す。再実行の元をたどるか、自動の後続処理の印で結び付ける。
+/// 近い時刻や同じ会議というだけでは結び付けない。
+fn analysis_operations(
+    connection: &Connection,
+    job_ids: &str,
+) -> Result<std::collections::HashMap<String, AnalysisOperation>, String> {
+    let mut query = connection
+        .prepare(
+            "WITH RECURSIVE targets(id) AS (SELECT value FROM json_each(?1)),
+             parents(job,id,depth) AS (
+               SELECT id,id,0 FROM targets
+               UNION ALL
+               SELECT p.job,j.retry_of_job_id,p.depth+1 FROM processing_jobs j JOIN parents p ON j.id=p.id WHERE j.retry_of_job_id IS NOT NULL AND p.depth<64)
+             SELECT p.job,f.id,f.created_at FROM parents p
+               JOIN processing_jobs j ON j.id=p.job
+               JOIN analysis_flows f ON f.meeting_id=j.meeting_id AND (f.transcription_job_id=p.id OR f.diarization_job_id=p.id)
+             UNION
+             SELECT j.id,f.id,f.created_at FROM targets t
+               JOIN processing_jobs j ON j.id=t.id
+               JOIN analysis_flows f ON f.meeting_id=j.meeting_id
+               JOIN processing_jobs d ON d.id=f.diarization_job_id
+               WHERE json_extract(j.parameters_json,'$.automaticAnalysisProgress')=1 AND (j.input_analysis_id=d.output_analysis_id OR EXISTS(
+                 SELECT 1 FROM analysis_revisions m WHERE m.id=j.input_analysis_id AND m.meeting_id=j.meeting_id AND json_extract(m.config_json,'$.jobId')=d.id) OR EXISTS(
+                 SELECT 1 FROM analysis_revisions r JOIN processing_jobs c ON c.id=json_extract(r.config_json,'$.speakerCompletion.jobId')
+                 WHERE r.id=j.input_analysis_id AND r.meeting_id=j.meeting_id AND c.meeting_id=j.meeting_id AND c.kind='speaker_completion' AND c.state='succeeded'
+                 AND json_extract(c.parameters_json,'$.automaticAnalysisProgress')=1 AND c.input_analysis_id=d.output_analysis_id))",
+        )
+        .map_err(|e| e.to_string())?;
+    let operations = query
+        .query_map([job_ids], |row| {
+            Ok((
+                row.get(0)?,
+                AnalysisOperation {
+                    id: row.get(1)?,
+                    started_at_ms: row.get(2)?,
+                },
+            ))
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(operations)
+}
+
 impl Storage {
     // Read the exact output, not the UI's bounded candidate history. One
     // transaction binds the immutable job, meeting ownership and stored hash.
@@ -409,7 +453,8 @@ impl Storage {
             SELECT j.id, j.meeting_id, j.kind, j.state, j.operation_id, j.input_hash, j.spec_hash,
                 j.completed_units, j.total_units, j.error_code, j.created_at, j.updated_at,
                 j.output_analysis_id, j.pause_reason, j.retry_of_job_id, j.attempt,
-                j.kind='transcription' AND json_extract(j.parameters_json, '$.mode') IS 'whisperWholeInput', m.title
+                j.kind='transcription' AND json_extract(j.parameters_json, '$.mode') IS 'whisperWholeInput', m.title,
+                j.parameters_json
             FROM processing_jobs j JOIN meetings m ON m.id = j.meeting_id
             WHERE j.kind IN ('transcription', 'diarization', 'minutes_generation', 'voice_registration', 'voice_matching', 'speaker_completion') AND (
                 j.state IN ('queued', 'running', 'pausing', 'paused', 'interrupted')
@@ -419,42 +464,34 @@ impl Storage {
         ).map_err(|error| error.to_string())?;
         let rows = query
             .query_map(params![watched], |row| {
-                Ok(NotificationJob {
-                    job: job_from_row(row)?,
-                    meeting_title: row.get(17)?,
-                    analysis_operation: None,
-                    follow_up_of: None,
-                })
+                Ok((
+                    NotificationJob {
+                        job: job_from_row(row)?,
+                        meeting_title: row.get(17)?,
+                        analysis_operation: None,
+                        follow_up_of: None,
+                    },
+                    row.get::<_, String>(18)?,
+                ))
             })
             .map_err(|error| error.to_string())?;
-        let mut jobs = rows
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())?;
-        for job in &mut jobs {
-            let parameters: String = connection
-                .query_row(
-                    "SELECT parameters_json FROM processing_jobs WHERE id=?1",
-                    [&job.job.id],
-                    |r| r.get(0),
-                )
-                .map_err(|e| e.to_string())?;
+        let mut jobs = Vec::new();
+        for row in rows {
+            let (job, parameters) = row.map_err(|e| e.to_string())?;
             crate::current_formats::job(
                 &job.job.kind,
                 &serde_json::from_str(&parameters).map_err(|e| e.to_string())?,
             )?;
-            // Follow immutable retry ancestry and explicit automatic-stage tags;
-            // a nearby timestamp or the same meeting never proves ownership.
-            job.analysis_operation=connection.query_row(
-                "WITH RECURSIVE parents(id,depth) AS (SELECT ?1,0 UNION ALL SELECT j.retry_of_job_id,p.depth+1 FROM processing_jobs j JOIN parents p ON j.id=p.id WHERE j.retry_of_job_id IS NOT NULL AND p.depth<64)
-                 SELECT f.id,f.created_at FROM analysis_flows f WHERE f.meeting_id=?2 AND (
-                   f.transcription_job_id IN (SELECT id FROM parents) OR f.diarization_job_id IN (SELECT id FROM parents)
-                   OR EXISTS(SELECT 1 FROM processing_jobs j JOIN processing_jobs d ON d.id=f.diarization_job_id WHERE j.id=?1 AND json_extract(j.parameters_json,'$.automaticAnalysisProgress')=1 AND (j.input_analysis_id=d.output_analysis_id OR EXISTS(
-                     SELECT 1 FROM analysis_revisions m WHERE m.id=j.input_analysis_id AND m.meeting_id=j.meeting_id AND json_extract(m.config_json,'$.jobId')=d.id) OR EXISTS(
-                     SELECT 1 FROM analysis_revisions r JOIN processing_jobs c ON c.id=json_extract(r.config_json,'$.speakerCompletion.jobId')
-                     WHERE r.id=j.input_analysis_id AND r.meeting_id=j.meeting_id AND c.meeting_id=j.meeting_id AND c.kind='speaker_completion' AND c.state='succeeded'
-                     AND json_extract(c.parameters_json,'$.automaticAnalysisProgress')=1 AND c.input_analysis_id=d.output_analysis_id)))) LIMIT 1",
-                params![job.job.id,job.job.meeting_id],|r|Ok(AnalysisOperation{id:r.get(0)?,started_at_ms:r.get(1)?})).optional().map_err(|e|e.to_string())?;
-            job.follow_up_of = follow_up::follow_up_of(&connection, &job.job)?;
+            jobs.push(job);
+        }
+        // 対応の問い合わせは、処理の ID をまとめて渡して1回ずつにする。
+        let ids = serde_json::to_string(&jobs.iter().map(|job| &job.job.id).collect::<Vec<_>>())
+            .map_err(|error| error.to_string())?;
+        let mut operations = analysis_operations(&connection, &ids)?;
+        let mut owners = follow_up::follow_up_owners(&connection, &ids)?;
+        for job in &mut jobs {
+            job.analysis_operation = operations.remove(&job.job.id);
+            job.follow_up_of = owners.remove(&job.job.id);
             self.job_store.decorate_execution_progress(&mut job.job);
         }
         Ok(jobs)

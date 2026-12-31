@@ -2882,6 +2882,30 @@
       }
     },
     {
+      "name": "get_speakers_separated",
+      "handler": "get_speakers_separated",
+      "roles": [
+        "main"
+      ],
+      "access": "read",
+      "signature": {
+        "async": true,
+        "arguments": [
+          {
+            "name": "meeting_id",
+            "wireName": "meetingId",
+            "type": "String",
+            "optional": false
+          }
+        ],
+        "response": {
+          "type": "Result<bool,mon_contracts::AppError>",
+          "ok": "bool",
+          "error": "mon_contracts::AppError"
+        }
+      }
+    },
+    {
       "name": "consolidate_transcript",
       "handler": "consolidate_transcript",
       "roles": [

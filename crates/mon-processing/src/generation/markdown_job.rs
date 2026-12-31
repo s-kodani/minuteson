@@ -1379,9 +1379,6 @@ pub(super) fn run(
         )?;
         tokens.check(Ok(()))?;
         optimization.finish(&cancelled)?;
-        if context.minutes_inputs().load()? != input {
-            return Err("議事録の固定入力が変更されています".into());
-        }
         final_verification_ms = Some(verification_started.elapsed().as_millis());
         let publication_started = Instant::now();
         let completed_units = outputs.len() as i64;

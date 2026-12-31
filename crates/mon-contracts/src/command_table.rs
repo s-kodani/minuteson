@@ -117,6 +117,7 @@ pub fn command_policy(command: &str) -> Option<CommandPolicy> {
         "add_meeting_tag" => CommandPolicy { roles: &["main"], read: false, while_read_only: false, during_reset: false, during_salvage: false },
         "remove_meeting_tag" => CommandPolicy { roles: &["main"], read: false, while_read_only: false, during_reset: false, during_salvage: false },
         "get_current_analysis" => CommandPolicy { roles: &["main"], read: true, while_read_only: true, during_reset: false, during_salvage: false },
+        "get_speakers_separated" => CommandPolicy { roles: &["main"], read: true, while_read_only: true, during_reset: false, during_salvage: false },
         "consolidate_transcript" => CommandPolicy { roles: &["main"], read: false, while_read_only: false, during_reset: false, during_salvage: false },
         "get_voice_matching_preferences" => CommandPolicy { roles: &["main"], read: true, while_read_only: true, during_reset: false, during_salvage: false },
         "get_speaker_completion_preferences" => CommandPolicy { roles: &["main"], read: true, while_read_only: true, during_reset: false, during_salvage: false },

@@ -458,3 +458,94 @@ fn minutes_job_requires_matching_committed_analysis() {
         .finish_job(&cancelled.id, 0, "failed", Some("retry"))
         .is_err());
 }
+
+// 通知の読み出しの問い合わせは、会議の数に比例しない。
+#[test]
+fn notification_jobs_query_count_does_not_grow_with_meetings() {
+    let prepared = |meetings: usize| {
+        let temp = tempfile::tempdir().unwrap();
+        let storage = Storage::open(temp.path().to_owned()).unwrap();
+        for index in 0..meetings {
+            let meeting = storage.create_meeting(&format!("会議{index}")).unwrap();
+            let mut spec = audio_job(&meeting.id, &format!("transcription-{index}"));
+            storage.enqueue_job(spec.clone()).unwrap();
+            // 後続処理かどうかを調べる種類の処理も含める。
+            let input = format!("input-{index}");
+            storage.connection.lock().unwrap().execute(
+                "INSERT INTO analysis_revisions (id, meeting_id, revision_no, origin, publication_state, audio_manifest_hash, profile_snapshot_json, config_json, content_hash, schema_version, created_at) VALUES (?1, ?2, 1, 'engine', 'candidate', ?3, '{}', '{}', ?4, 1, 0)",
+                params![input, meeting.id, "a".repeat(64), "0".repeat(64)],
+            ).unwrap();
+            let committed = storage
+                .commit_analysis_candidate(&meeting.id, &input, 0, false)
+                .unwrap();
+            spec.kind = JobKind::VoiceMatching;
+            spec.input_analysis_id = Some(input);
+            spec.input_hash = committed.content_hash;
+            spec.operation_id = format!("matching-{index}");
+            spec.parameters = json!({"voice":{"schemaVersion":crate::current_formats::VOICE}});
+            storage.enqueue_job(spec).unwrap();
+        }
+        let (rows, statements) =
+            crate::storage::test_support::prepared_statements(&storage, || {
+                storage.notification_jobs(&[]).unwrap()
+            });
+        assert_eq!(rows.len(), meetings * 2);
+        statements
+    };
+    assert_eq!(prepared(300), prepared(10));
+}
+
+// 解析工程との対応は、工程のジョブ、その再実行、自動の後続処理の印だけで決まる。
+#[test]
+fn analysis_operations_follow_only_retries_and_automatic_stage_tags() {
+    // 問い合わせが読む列だけを持つ表で、対応の条件を確かめる。
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    db.execute_batch(r#"
+        CREATE TABLE processing_jobs(id TEXT PRIMARY KEY, meeting_id TEXT, kind TEXT, state TEXT,
+            retry_of_job_id TEXT, parameters_json TEXT, input_analysis_id TEXT, output_analysis_id TEXT);
+        CREATE TABLE analysis_flows(id TEXT, meeting_id TEXT UNIQUE, transcription_job_id TEXT,
+            diarization_job_id TEXT, created_at INTEGER);
+        CREATE TABLE analysis_revisions(id TEXT PRIMARY KEY, meeting_id TEXT, config_json TEXT);
+        INSERT INTO analysis_flows VALUES('flow','m','transcription','diarization',7);
+        INSERT INTO analysis_revisions VALUES('separated','m','{"jobId":"diarization"}'),
+            ('completed','m','{"speakerCompletion":{"jobId":"completion"}}'),
+            ('unfinished','m','{"speakerCompletion":{"jobId":"failed-completion"}}');
+        INSERT INTO processing_jobs VALUES
+            ('transcription','m','transcription','succeeded',NULL,'{}',NULL,'text'),
+            ('retry','m','transcription','failed','transcription','{}',NULL,NULL),
+            ('retry-again','m','transcription','queued','retry','{}',NULL,NULL),
+            ('diarization','m','diarization','succeeded',NULL,'{}','text','published'),
+            ('completion','m','speaker_completion','succeeded',NULL,'{"automaticAnalysisProgress":true}','published',NULL),
+            ('failed-completion','m','speaker_completion','failed',NULL,'{"automaticAnalysisProgress":true}','published',NULL),
+            ('after-revision','m','voice_matching','queued',NULL,'{"automaticAnalysisProgress":true}','separated',NULL),
+            ('after-completion','m','voice_matching','queued',NULL,'{"automaticAnalysisProgress":true}','completed',NULL),
+            ('after-failure','m','voice_matching','queued',NULL,'{"automaticAnalysisProgress":true}','unfinished',NULL),
+            ('manual','m','voice_matching','queued',NULL,'{"automaticAnalysisProgress":false}','published',NULL),
+            ('other-meeting','n','transcription','queued',NULL,'{}',NULL,NULL);
+    "#).unwrap();
+    let mut ids: Vec<String> = db
+        .prepare("SELECT id FROM processing_jobs ORDER BY id")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let found = analysis_operations(&db, &serde_json::to_string(&ids).unwrap()).unwrap();
+    assert!(found
+        .values()
+        .all(|operation| operation.id == "flow" && operation.started_at_ms == 7));
+    ids.retain(|id| found.contains_key(id));
+    assert_eq!(
+        ids,
+        [
+            "after-completion",
+            "after-revision",
+            "completion",
+            "diarization",
+            "failed-completion",
+            "retry",
+            "retry-again",
+            "transcription",
+        ]
+    );
+}

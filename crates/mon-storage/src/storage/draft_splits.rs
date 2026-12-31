@@ -2,6 +2,8 @@ use super::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
+const CHANGED: &str = "再生前に現在版または分割下書きが変化しています。保存後に確認してください";
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct DraftUtteranceAudioRequest {
@@ -12,6 +14,11 @@ pub struct DraftUtteranceAudioRequest {
     pub utterance_id: String,
     pub expected_start_us: i64,
     pub expected_end_us: i64,
+}
+
+#[cfg(test)]
+thread_local! {
+    static SPLIT_RESOLUTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl Storage {
@@ -29,6 +36,8 @@ impl Storage {
         &self,
         request: &DraftUtteranceAudioRequest,
     ) -> Result<String, String> {
+        #[cfg(test)]
+        SPLIT_RESOLUTIONS.set(SPLIT_RESOLUTIONS.get() + 1);
         let mut db = self
             .connection
             .lock()
@@ -65,9 +74,7 @@ impl Storage {
             || draft.id != request.expected_draft.id
             || draft.lock_version != request.expected_draft.lock_version
         {
-            return Err(
-                "再生前に現在版または分割下書きが変化しています。保存後に確認してください".into(),
-            );
+            return Err(CHANGED.into());
         }
         super::minutes_input::apply_edits(&mut view, &draft.payload);
         let u = view
@@ -81,6 +88,36 @@ impl Storage {
         Ok(u.track_id.clone())
     }
 
+    /// 準備の後に、分割元が変わっていないことを確かめる。確定した版の行は変えられないため、
+    /// 解析版は読み直さず、現在版と下書きの版の番号を比べる。
+    pub(in crate::storage) fn check_draft_utterance_audio_unchanged(
+        &self,
+        request: &DraftUtteranceAudioRequest,
+    ) -> Result<(), String> {
+        let unchanged: bool = self
+            .connection
+            .lock()
+            .map_err(|_| "DBロックを取得できません")?
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM meetings m JOIN working_drafts d ON d.meeting_id=m.id
+                 WHERE m.id=?1 AND m.current_analysis_id=?2 AND d.target_kind='transcript'
+                   AND d.base_analysis_id=?2 AND d.id=?3 AND d.lock_version=?4)",
+                params![
+                    request.meeting_id,
+                    request.analysis_id,
+                    request.expected_draft.id,
+                    request.expected_draft.lock_version
+                ],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if unchanged {
+            Ok(())
+        } else {
+            Err(CHANGED.into())
+        }
+    }
+
     pub fn prepare_draft_utterance_audio_cancellable(
         &self,
         request: &DraftUtteranceAudioRequest,
@@ -89,8 +126,7 @@ impl Storage {
         if cancelled() {
             return Err("音声の再生準備を取り消しました".into());
         }
-        let resolve = || self.resolve_draft_utterance_audio_reference(request);
-        let track = resolve()?;
+        let track = self.resolve_draft_utterance_audio_reference(request)?;
         let audio = self.prepare_preview_track_audio_cancellable(
             &request.meeting_id,
             &track,
@@ -101,9 +137,7 @@ impl Storage {
         if cancelled() {
             return Err("音声の再生準備を取り消しました".into());
         }
-        if resolve()? != track {
-            return Err("音声準備中に分割元トラックが変化しました".into());
-        }
+        self.check_draft_utterance_audio_unchanged(request)?;
         Ok(audio)
     }
 }
@@ -305,7 +339,10 @@ mod tests {
             expected_end_us: part.end_us,
         };
         let before = content_hashes();
+        let resolved = SPLIT_RESOLUTIONS.get();
         storage.prepare_draft_utterance_audio(&request).unwrap();
+        // 解析版の全読みと下書きの検査は、再生の準備1回につき1回。
+        assert_eq!(SPLIT_RESOLUTIONS.get() - resolved, 1);
         request.expected_content_hash = "0".repeat(64);
         assert!(storage.prepare_draft_utterance_audio(&request).is_err());
         assert_eq!(content_hashes(), before);
@@ -483,6 +520,7 @@ mod tests {
                 ),
             };
             let count = Cell::new(0);
+            let resolved = SPLIT_RESOLUTIONS.get();
             let audio = storage.prepare_meeting_audio_cancellable(&request, &|| {
                 count.set(count.get() + 1);
                 if mutate && count.get() == 3 {
@@ -492,6 +530,7 @@ mod tests {
                 }
                 false
             });
+            assert_eq!(SPLIT_RESOLUTIONS.get() - resolved, 1);
             if mutate {
                 assert!(audio.is_err());
             } else {

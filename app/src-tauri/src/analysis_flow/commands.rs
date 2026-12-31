@@ -33,13 +33,16 @@ pub(crate) async fn get_analysis_preparations(
                 } else {
                     current.started_at_ms
                 };
+                let title = std::mem::take(&mut saved.meeting_title);
                 *saved = current;
                 saved.started_at_ms = started;
+                saved.meeting_title = title;
             } else {
                 entries.push(current);
             }
         }
-        for p in &mut entries {
+        // 保存済みの工程は会議名と一緒に読んでいる。受付中だけの準備の分を読む。
+        for p in entries.iter_mut().filter(|p| p.meeting_title.is_empty()) {
             p.meeting_title = app
                 .state::<Storage>()
                 .get_meeting(&p.meeting_id)?
@@ -114,6 +117,19 @@ pub(crate) async fn get_current_analysis(
     crate::command::blocking("get_current_analysis", move || {
         app.state::<Storage>()
             .load_current_analysis_presentation(&meeting_id)
+    })
+    .await
+}
+
+/// 「再生成」「話者分離」の確認画面に使う。発言は読まない。
+#[tauri::command]
+pub(crate) async fn get_speakers_separated(
+    window: WebviewWindow,
+    meeting_id: String,
+) -> Result<bool, mon_contracts::AppError> {
+    let app = window.app_handle().clone();
+    crate::command::blocking("get_speakers_separated", move || {
+        app.state::<Storage>().speakers_separated(&meeting_id)
     })
     .await
 }

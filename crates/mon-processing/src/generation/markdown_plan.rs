@@ -239,76 +239,108 @@ pub(super) fn build_with_system(
     if !(2048..=262144).contains(&limit) {
         return Err("議事録の入力上限が不正です".into());
     }
+    // 数えて詰める計画に件数の上限はない。バイト数で見積もる計画は、固定した100件を保つ。
+    let max_slices = if super::optimization::packing() {
+        usize::MAX
+    } else {
+        100
+    };
+    partition(input, version, max_slices, |prompt| {
+        task_fits(system, prompt, limit, version)
+    })
+}
+
+// 発言を先頭から入るだけ詰めて区切る。`fits` は発言を足すほど収まりにくいものとして、
+// 区切りの位置を探す。全文が収まれば1回、区切る場合は区切り1つにつき件数の対数回で済む。
+fn partition(
+    input: &MinutesInput,
+    version: PromptVersion,
+    max_slices: usize,
+    mut fits: impl FnMut(&str) -> bool,
+) -> Result<Plan, String> {
+    let mut rest: Vec<_> = input
+        .analysis
+        .utterances
+        .iter()
+        .enumerate()
+        .filter(|(_, utterance)| !utterance.effective_text.trim().is_empty())
+        .map(|(utterance_index, utterance)| Slice {
+            utterance_index,
+            first_byte: 0,
+            end_byte: utterance.effective_text.len(),
+        })
+        .collect();
+    let mut fits_slices = |slices: &[Slice]| {
+        Ok::<_, String>(fits(&extract_prompt_with_version(input, slices, version)?))
+    };
     let mut groups = Vec::new();
-    let mut current = Vec::new();
-    for (index, utterance) in input.analysis.utterances.iter().enumerate() {
-        if utterance.effective_text.trim().is_empty() {
+    let mut start = 0;
+    while start < rest.len() {
+        let max = (rest.len() - start).min(max_slices);
+        // 全文が収まるかは最初に1回だけ確かめる。
+        let count = if groups.is_empty() && fits_slices(&rest[..max])? {
+            max
+        } else {
+            longest_fit(max, |count| fits_slices(&rest[start..start + count]))?
+        };
+        if count > 0 {
+            groups.push(rest[start..start + count].to_vec());
+            start += count;
+            if groups.len() > MAX_UNITS / 2 {
+                return Err("議事録の分割数が上限を超えています".into());
+            }
             continue;
         }
-        let mut first = 0;
-        while first < utterance.effective_text.len() {
-            let slice = Slice {
-                utterance_index: index,
-                first_byte: first,
-                end_byte: utterance.effective_text.len(),
-            };
-            current.push(slice.clone());
-            if (super::optimization::packing() || current.len() <= 100)
-                && task_fits(
-                    system,
-                    &extract_prompt_with_version(input, &current, version)?,
-                    limit,
-                    version,
-                )
-            {
-                first = slice.end_byte;
-                continue;
-            }
-            current.pop();
-            if !current.is_empty() {
-                groups.push(std::mem::take(&mut current));
-                if groups.len() > MAX_UNITS / 2 {
-                    return Err("議事録の分割数が上限を超えています".into());
-                }
-                continue;
-            }
-            let count = prefix(&utterance.effective_text[first..], |text| {
-                Ok(task_fits(
-                    system,
-                    &extract_prompt_with_version(
-                        input,
-                        &[Slice {
-                            end_byte: first + text.len(),
-                            ..slice.clone()
-                        }],
-                        version,
-                    )?,
-                    limit,
-                    version,
-                ))
+        let slice = rest[start].clone();
+        let text = &input.analysis.utterances[slice.utterance_index].effective_text;
+        let end = slice.first_byte
+            + prefix(&text[slice.first_byte..], |part| {
+                fits_slices(&[Slice {
+                    end_byte: slice.first_byte + part.len(),
+                    ..slice.clone()
+                }])
             })?;
-            groups.push(vec![Slice {
-                end_byte: first + count,
-                ..slice
-            }]);
-            first += count;
-            if groups.len() > MAX_UNITS / 2 {
-                return Err(
-                    "議事録の分割数が上限を超えています。入力を省略せず停止しました".into(),
-                );
-            }
+        if end == slice.end_byte {
+            start += 1;
+        } else {
+            rest[start].first_byte = end;
         }
-    }
-    if !current.is_empty() {
-        groups.push(current);
+        groups.push(vec![Slice {
+            end_byte: end,
+            ..slice
+        }]);
+        if groups.len() > MAX_UNITS / 2 {
+            return Err("議事録の分割数が上限を超えています。入力を省略せず停止しました".into());
+        }
     }
     if groups.is_empty() {
         return Err("議事録を生成できる文字起こしがありません".into());
     }
-    if groups.len() > MAX_UNITS / 2 {
-        return Err("議事録の分割数が上限を超えています".into());
-    }
     finish(groups)
+}
+
+// `fits(n)` が真になる最大の n（なければ0）。小さな区切りを探すのに残り全体を
+// 数えないように、1件から倍に広げてから二分する。
+fn longest_fit(
+    max: usize,
+    mut fits: impl FnMut(usize) -> Result<bool, String>,
+) -> Result<usize, String> {
+    let (mut low, mut high) = (0, max);
+    let mut widening = true;
+    while low < high {
+        let count = if widening {
+            low.saturating_mul(2).clamp(1, high)
+        } else {
+            (low + high).div_ceil(2)
+        };
+        if fits(count)? {
+            low = count;
+        } else {
+            high = count - 1;
+            widening = false;
+        }
+    }
+    Ok(low)
 }
 fn finish(groups: Vec<Vec<Slice>>) -> Result<Plan, String> {
     let mut nodes: Vec<_> = groups

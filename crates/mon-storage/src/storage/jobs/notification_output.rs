@@ -197,6 +197,6 @@ fn follow_up(
         Link::NotPublished => Ok("pending"),
         Link::Stopped => Ok("failed"),
         Link::None => Ok("completed"),
-        Link::Intent(intent) => follow_up_state(&intent.phase),
+        Link::Intent(phase) => follow_up_state(&phase),
     }
 }

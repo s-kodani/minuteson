@@ -342,8 +342,9 @@ impl Storage {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
+        // 統合しない場合は表示するだけなので、中身は写す直前に照合する。
         let (source, draft, title, created, started) =
-            super::minutes_input::current_working(&tx, &request.meeting_id)?;
+            super::minutes_input::stored_working(&tx, &request.meeting_id)?;
         let stamp = draft.as_ref().map(|d| DraftStamp {
             id: d.id.clone(),
             lock_version: d.lock_version,
@@ -416,6 +417,12 @@ impl Storage {
                 changed: false,
             });
         }
+        super::revisions::verify_revision(
+            &tx,
+            &source.id,
+            &source.content_hash,
+            "現在版の内容が変更されています",
+        )?;
         let working = super::minutes_input::working_hash(
             &tx,
             working_view,
@@ -424,7 +431,10 @@ impl Storage {
             started,
             Some(payload),
         )?;
-        let id = super::minutes_input::copy_snapshot_with_consolidation(
+        let update = |tx: &Transaction<'_>, id: &str| {
+            consolidate_copied_rows(tx, working_view, payload, id, request, &groups)
+        };
+        let copied = super::minutes_input::copy_snapshot_as(
             &tx,
             working_view,
             payload,
@@ -433,8 +443,9 @@ impl Storage {
             started,
             &working,
             None,
-            Some((request, &groups)),
+            super::minutes_input::SnapshotUse::Published(&update),
         )?;
+        let id = copied.id().to_owned();
         copy_voice_matches(&tx, &source, &id)?;
         tx.execute(
             "DELETE FROM working_drafts WHERE meeting_id=?1 AND target_kind='transcript'",
@@ -443,16 +454,8 @@ impl Storage {
         .map_err(|e| e.to_string())?;
         tx.execute("UPDATE meetings SET current_analysis_id=?1,lock_version=lock_version+1,updated_at=?3 WHERE id=?4 AND current_analysis_id=?2",params![id,source.id,now_ms()?,request.meeting_id]).map_err(|e|e.to_string())?;
         super::post_analysis::handoff_after_consolidation(&tx, &source, draft.as_ref())?;
-        // The snapshot writer finalized this hash in the same transaction.
-        let hash: String = tx
-            .query_row(
-                "SELECT content_hash FROM analysis_revisions WHERE id=?1 AND publication_state='committed'",
-                [&id],
-                |row| row.get(0),
-            )
-            .map_err(|error| error.to_string())?;
         let analysis =
-            super::analysis::read_analysis_content(&tx, &request.meeting_id, &id, &hash)?;
+            super::analysis::read_analysis_content(&tx, &request.meeting_id, &id, copied.hash())?;
         let speaker_id_map = speaker_id_map(&tx, &source.id, &id)?;
         let speaker_color_keys = super::minutes_input::lineage_map(&tx, "speakers", &id)?;
         let speaker_shares = super::speaker_shares::presentation_shares(&tx, &analysis)?;

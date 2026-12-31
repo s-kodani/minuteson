@@ -174,8 +174,8 @@ impl Storage {
             .map(|e| (&e.utterance_id, e))
             .collect();
         for utterance in &source.utterances {
-            let manual: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM utterance_speakers WHERE utterance_id=?1 AND analysis_revision_id=?2 AND assignment_source='manual')",params![utterance.id,source.id],|r|r.get(0)).map_err(|e|e.to_string())?;
-            let manual = manual || fixed_lineages.contains(&lineages[&utterance.id]);
+            // 手で割り当てた発言の由来は manual_lineages に入っている。
+            let manual = fixed_lineages.contains(&lineages[&utterance.id]);
             // A text-only edit of an unknown ASR speaker does not prevent its
             // first inference. Changing an assignment (including to unknown)
             // does, and remains explicit through subsequent reanalyses.
@@ -201,22 +201,19 @@ impl Storage {
         let provenance = draft
             .as_ref()
             .map(|d| json!({"id":d.id,"lockVersion":d.lock_version,"contentHash":d.content_hash}));
-        let id = copy_snapshot(
+        let copied = copy_snapshot(
             &tx, &source, &payload, &title, created, started, &working, provenance,
         )?;
+        let id = copied.id().to_owned();
         let fixed_lineages = lineage_map(&tx, "utterances", &id)?;
         for (utterance, lineage) in &fixed_lineages {
             if manual_lineages.contains(lineage) {
-                tx.execute("INSERT INTO diarization_manual_assignments (analysis_id,utterance_id) VALUES (?1,?2)",params![id,utterance]).map_err(|e|e.to_string())?;
+                tx.prepare_cached("INSERT INTO diarization_manual_assignments (analysis_id,utterance_id) VALUES (?1,?2)")
+                    .and_then(|mut insert| insert.execute(params![id, utterance]))
+                    .map_err(|e| e.to_string())?;
             }
         }
-        let hash: String = tx
-            .query_row(
-                "SELECT content_hash FROM analysis_revisions WHERE id=?1",
-                params![id],
-                |r| r.get(0),
-            )
-            .map_err(|e| e.to_string())?;
+        let hash = copied.hash().to_owned();
         let mut spec = JobSpec {
             meeting_id: request.meeting_id.clone(),
             kind: JobKind::Diarization,
@@ -227,7 +224,7 @@ impl Storage {
             parameters: json!({"schemaVersion":schema_version,"request":request}),
             total_units: None,
         };
-        let input = read_input(&tx, &spec)?;
+        let input = read_copied_input(&tx, &spec, Some(&copied))?;
         let (parameters, total) = configure(&input)?;
         if !parameters.is_object()
             || parameters["manualAssignmentHash"] != input.manual_assignment_hash
@@ -263,6 +260,14 @@ impl Storage {
 }
 
 pub(super) fn read_input(tx: &Transaction<'_>, spec: &JobSpec) -> Result<DiarizationInput, String> {
+    read_copied_input(tx, spec, None)
+}
+
+fn read_copied_input(
+    tx: &Transaction<'_>,
+    spec: &JobSpec,
+    copied: Option<&super::revisions::VerifiedRevision>,
+) -> Result<DiarizationInput, String> {
     if spec.kind != JobKind::Diarization {
         return Err("話者分離ジョブではありません".into());
     }
@@ -271,7 +276,7 @@ pub(super) fn read_input(tx: &Transaction<'_>, spec: &JobSpec) -> Result<Diariza
         .input_analysis_id
         .as_deref()
         .ok_or("固定入力版がありません")?;
-    let snapshot = read_snapshot(tx, &spec.meeting_id, id, &spec.input_hash)?;
+    let snapshot = read_snapshot(tx, &spec.meeting_id, id, &spec.input_hash, copied)?;
     let request: MinutesJobRequest =
         serde_json::from_value(spec.parameters["request"].clone()).map_err(|e| e.to_string())?;
     let (audio,parent_id,parent_hash): (String,String,String) = tx.query_row("SELECT a.audio_manifest_hash,s.source_analysis_id,s.source_content_hash FROM analysis_revisions a JOIN analysis_input_snapshots s ON s.analysis_id=a.id WHERE a.id=?1 AND a.meeting_id=?2",params![id,spec.meeting_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|e|e.to_string())?;
@@ -319,4 +324,44 @@ pub(super) fn read_input(tx: &Transaction<'_>, spec: &JobSpec) -> Result<Diariza
 
 pub(super) fn manual_assignment_hash(lineages: &BTreeSet<String>) -> Result<String, String> {
     plan::manual_assignment_hash(lineages)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::analysis::tests::{input_with_utterances, saved_meeting};
+    use super::super::test_support::prepared_statements;
+    use super::*;
+
+    // 話者分離の受付の SQL は、発言の数だけ準備し直さない。
+    #[test]
+    fn accepting_separation_prepares_each_statement_once() {
+        let prepared = |count| {
+            let temp = tempfile::tempdir().unwrap();
+            let storage = Storage::open(temp.path().to_owned()).unwrap();
+            let meeting = saved_meeting(&storage);
+            let analysis = storage
+                .create_analysis_candidate(&meeting.id, input_with_utterances(count))
+                .unwrap();
+            let current = storage
+                .commit_analysis_candidate(&meeting.id, &analysis, 0, false)
+                .unwrap();
+            let request = MinutesJobRequest {
+                meeting_id: meeting.id,
+                operation_id: Uuid::new_v4().to_string(),
+                expected_analysis_id: analysis,
+                expected_content_hash: current.content_hash,
+                expected_meeting_lock_version: current.meeting_lock_version,
+                expected_draft: None,
+            };
+            // 固定する条件の組み立てで止め、発言を読んで写すところまでを数える。
+            let (result, statements) = prepared_statements(&storage, || {
+                storage.enqueue_diarization_job(request, json!({"engine": "test"}), |_| {
+                    Err("条件の組み立て前で停止".into())
+                })
+            });
+            assert_eq!(result.unwrap_err(), "条件の組み立て前で停止");
+            statements
+        };
+        assert_eq!(prepared(40), prepared(2));
+    }
 }

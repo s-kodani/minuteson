@@ -578,9 +578,6 @@ pub(super) fn save_in_transaction(
         return Err("保存済み下書きの内容が変化しています".into());
     }
     ensure_committed_analysis(transaction, &meeting_id, &base_analysis_id)?;
-    let existing_payload =
-        serde_json::from_str(&old_json).map_err(|_| "保存済み下書きの形式が不正です")?;
-    validate_payload(transaction, &base_analysis_id, existing_payload)?;
     let payload = validate_payload(transaction, &base_analysis_id, payload)?;
     let serialized = serde_json::to_string(&payload).map_err(|error| error.to_string())?;
     if serialized.len() > MAX_DRAFT_BYTES {
@@ -920,6 +917,51 @@ mod tests {
                 params![json, draft_hash(&json), draft.id],
             )
             .unwrap();
+    }
+
+    // 置き換える古い下書きは、ハッシュと版の番号だけを比べる。保存する内容は検査する。
+    #[test]
+    fn saving_checks_the_new_draft_and_only_compares_the_replaced_one() {
+        let temp = tempfile::tempdir().unwrap();
+        let storage = Storage::open(temp.path().to_owned()).unwrap();
+        let meeting = storage.create_meeting("編集").unwrap();
+        committed_analysis_with_utterance(&storage, &meeting.id);
+        let draft = storage
+            .create_transcript_draft(&meeting.id, "analysis")
+            .unwrap();
+        assign_invalid_reference(&storage, &draft);
+        let mut invalid = draft.payload.clone();
+        invalid.utterances.push(UtteranceEdit {
+            utterance_id: "another-unknown".into(),
+            effective_text: "存在しない発言の編集".into(),
+            speaker_ids: vec![],
+        });
+        assert!(storage
+            .save_transcript_draft(&draft.id, 1, draft.payload.clone())
+            .is_err());
+        assert!(storage
+            .save_transcript_draft(&draft.id, 0, invalid)
+            .is_err());
+        let saved = storage
+            .save_transcript_draft(&draft.id, 0, draft.payload.clone())
+            .unwrap();
+        assert_eq!(saved.lock_version, 1);
+        assert_eq!(
+            storage.load_transcript_draft(&meeting.id).unwrap(),
+            Some(saved)
+        );
+        {
+            let db = storage.connection.lock().unwrap();
+            db.execute(
+                "UPDATE working_drafts SET payload_json='{}' WHERE id=?1",
+                params![draft.id],
+            )
+            .unwrap();
+        }
+        // ハッシュが合わない古い下書きは、置き換えない。
+        assert!(storage
+            .save_transcript_draft(&draft.id, 1, draft.payload.clone())
+            .is_err());
     }
 
     #[test]
