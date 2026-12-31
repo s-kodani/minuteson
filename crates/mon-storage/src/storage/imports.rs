@@ -791,8 +791,13 @@ fn import_steps(
     let result = (|| -> Result<ImportSnapshot, String> {
         // Only the file hashed at the selection is copied: the same size,
         // modification time and file ID before and after, on the handle and the path.
-        let require_source = |file: &File| source.verify().and_then(|()| source.verify_open(file));
-        require_source(&file)?;
+        let require_source = |file: &File, error: &str| {
+            source
+                .verify()
+                .and_then(|()| source.verify_open(file))
+                .map_err(|_| error.to_owned())
+        };
+        require_source(&file, "選んだ後に元音声が変更または移動されました")?;
         file.rewind().map_err(|e| e.to_string())?;
         let mut output = File::options()
             .write(true)
@@ -818,7 +823,7 @@ fn import_steps(
         }
         output.sync_all().map_err(|e| e.to_string())?;
         drop(output);
-        require_source(&file)?;
+        require_source(&file, "コピー中に元音声が変更されました")?;
         if size != proof.size {
             return Err("コピー中に元音声が変更されました".into());
         }

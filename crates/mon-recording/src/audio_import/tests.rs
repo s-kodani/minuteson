@@ -227,10 +227,12 @@ fn a_source_changed_after_the_selection_is_not_saved() {
             }
         });
 
-        assert!(
-            matches!(result, Err(ImportError::Failed(_))),
-            "{change}: {result:?}"
-        );
+        let error = if change == "changed while copying" {
+            "コピー中に元音声が変更されました"
+        } else {
+            "選んだ後に元音声が変更または移動されました"
+        };
+        assert_eq!(result, Err(ImportError::Failed(error.into())), "{change}");
         assert_eq!(fixture.meeting_files(), Vec::<PathBuf>::new(), "{change}");
         assert_eq!(
             &std::fs::read(&fixture.input).unwrap(),
