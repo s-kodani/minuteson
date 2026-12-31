@@ -66,6 +66,12 @@ async page => {
   }
   results.push("each native event re-reads its target");
 
+  // 同じ処理の変化は2つの合図で続けて届くため、通知の読み出しは1回にまとめる。
+  await reset();await emit("analysis-job-changed");await page.clock.runFor(200);
+  await emit("analysis-records-changed");await page.clock.runFor(1000);
+  check(await count("get_analysis_notification_jobs")===1,`同じ変化の合図で通知を読み直す回数が1回でない (${await count("get_analysis_notification_jobs")})`);
+  results.push("a job change and its record change re-read notifications once");
+
   await reset();
   await focus();
   await page.clock.runFor(300);

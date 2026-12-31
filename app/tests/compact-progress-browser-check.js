@@ -49,6 +49,8 @@ async (page, capturePath, detailUI) => {
     f.notificationJobs = [{ id: crypto.randomUUID(), meetingId: 'meeting-0', meetingTitle: '週次ミーティング', operationId: crypto.randomUUID(), kind: 'transcription', state: 'running', completedUnits: 2, totalUnits: 4, errorCode: null, outputAnalysisId: null, pauseReason: null, specHash: 'a'.repeat(64), inputHash: 'b'.repeat(64), retryOfJobId: null, attempt: 1, createdAt: now - 134000, updatedAt: now }];
     await f.emitNotification();
   });
+  // 通知の合図は250msまとめてから読む。
+  await page.clock.runFor(250);
   await state(true);
   check(await banner.getByRole('progressbar').getAttribute('value') === '50', 'new progress did not show initial details');
   await unchanged(baseline);
@@ -61,7 +63,7 @@ async (page, capturePath, detailUI) => {
   await page.clock.runFor(1);
   await state(false);
   const introElapsed = await page.evaluate(() => Date.now()) - introStarted;
-  check(introElapsed === 5000, 'initial details did not collapse after five seconds or updates restarted the timer');
+  check(introElapsed === 5250, 'initial details did not collapse after five seconds or updates restarted the timer');
   await page.clock.resume();
   results.push('new progress starts expanded and collapses after five seconds without resetting on updates');
   check(await ring.getAttribute('data-value') === '50%' && (await trigger().getAttribute('aria-description')).includes('50%'), 'ring lost measured progress');

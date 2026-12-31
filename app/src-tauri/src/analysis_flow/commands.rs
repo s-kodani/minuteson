@@ -42,13 +42,16 @@ pub(crate) fn get_analysis_preparations(
                 } else {
                     current.started_at_ms
                 };
+                let title = std::mem::take(&mut saved.meeting_title);
                 *saved = current;
                 saved.started_at_ms = started;
+                saved.meeting_title = title;
             } else {
                 entries.push(current);
             }
         }
-        for p in &mut entries {
+        // 保存済みの工程は会議名と一緒に読んでいる。受付中だけの準備の分を読む。
+        for p in entries.iter_mut().filter(|p| p.meeting_title.is_empty()) {
             p.meeting_title = window
                 .state::<Storage>()
                 .get_meeting(&p.meeting_id)?
