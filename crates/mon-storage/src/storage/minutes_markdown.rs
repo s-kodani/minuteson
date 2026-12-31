@@ -236,7 +236,6 @@ impl Storage {
         {
             return Err("議事録生成の状態・完了位置が一致しません".into());
         }
-        super::jobs::verify_latest_checkpoint(&tx, job_id)?;
         let target: GenerationTarget =
             serde_json::from_value(spec.parameters["generation"]["markdownTarget"].clone())
                 .map_err(|_| "議事録生成の固定保存条件がありません")?;

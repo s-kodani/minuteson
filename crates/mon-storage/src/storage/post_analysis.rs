@@ -78,7 +78,8 @@ fn record_fixed(
     enabled: bool,
     result: Result<Execution, String>,
 ) -> Result<(), String> {
-    let (_, _, working_hash) = voice::working(tx, meeting)?;
+    // 反映した版は、同じトランザクションで照合または作成している。
+    let (_, _, working_hash) = voice::stored_working(tx, meeting)?;
     let any_voice: bool = tx
         .query_row("SELECT EXISTS(SELECT 1 FROM voice_samples)", [], |r| {
             r.get(0)
@@ -124,7 +125,7 @@ pub(super) fn handoff_after_consolidation(
         return Ok(());
     }
     let previous = voice::working_hash(source, draft)?;
-    let (current, _, working) = voice::working(tx, &source.meeting_id)?;
+    let (current, _, working) = voice::stored_working(tx, &source.meeting_id)?;
     // 統合前の確定版と下書きが固定条件に一致する場合だけ、統合後の版を引き継ぐ。
     tx.execute(
         "UPDATE post_analysis_intents SET current_analysis_id=?1,working_hash=?2,updated_at=?3
@@ -418,7 +419,8 @@ impl Storage {
             .lock()
             .map_err(|_| "DBロックを取得できません")?;
         let tx = db.transaction().map_err(|e| e.to_string())?;
-        let (view, _, hash) = voice::working(&tx, &intent.meeting_id)?;
+        // 後続の受付が中身を照合する。ここは固定条件との比較だけにする。
+        let (view, _, hash) = voice::stored_working(&tx, &intent.meeting_id)?;
         intent.check(&tx, &view.id, &hash)
     }
 
@@ -458,7 +460,7 @@ impl Storage {
                 .lock()
                 .map_err(|_| "DBロックを取得できません")?;
             let tx = db.transaction().map_err(|e| e.to_string())?;
-            let (view, _, hash) = voice::working(&tx, &intent.meeting_id)?;
+            let (view, _, hash) = voice::stored_working(&tx, &intent.meeting_id)?;
             let expected = job
                 .output_analysis_id
                 .as_deref()

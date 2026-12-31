@@ -9,6 +9,11 @@ use super::{with_test_database, Storage};
 
 /// Reuse one function item across cancellation-free test calls so generic
 /// storage paths do not specialize for every `|| false` closure.
+/// このスレッドで解析版の内容全体のハッシュを計算した回数。
+pub fn content_hashes() -> usize {
+    super::revisions::content_hashes()
+}
+
 pub fn never_cancelled() -> bool {
     false
 }

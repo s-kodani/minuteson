@@ -1,7 +1,7 @@
 //! 工程の結果を現在の本文へ公開する版の作成。文字起こしと話者分離は別々の工程で、
 //! 話者分離を反映した会議の文字起こしは、保存済みの話者の区間と名前を引き継ぐ。
 use super::super::minutes_input::{
-    apply_edits, copy_snapshot_with_update, current_working, lineage_map, working_hash,
+    apply_edits, copy_snapshot_as, current_working, lineage_map, working_hash, SnapshotUse,
 };
 use super::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -258,7 +258,7 @@ pub(super) fn reassign_saved_speakers(
         super::super::speaker_split::apply(tx, id, &BTreeSet::new())?;
         save_config(tx, id, config(tx, id)?)
     };
-    let id = copy_snapshot_with_update(
+    let copied = copy_snapshot_as(
         tx,
         &source,
         &Default::default(),
@@ -267,9 +267,9 @@ pub(super) fn reassign_saved_speakers(
         started,
         &working,
         None,
-        None,
-        Some(&update),
+        SnapshotUse::Published(&update),
     )?;
+    let id = copied.id().to_owned();
     super::super::transcript_consolidation::copy_voice_matches(tx, &previous, &id)?;
     Ok(id)
 }
@@ -404,12 +404,7 @@ pub(super) fn merge_separated_speakers(
         }
         let current = config(tx, id)?;
         let mut value = config(tx, &result.id)?;
-        for key in [
-            "sourceRecognitionLineages",
-            "reviewRanges",
-            "completionStatus",
-            "transcriptionMode",
-        ] {
+        for key in super::super::analysis::BODY_CONFIG_KEYS {
             if let Some(saved) = current.get(key) {
                 value[key] = saved.clone();
             }
@@ -424,7 +419,7 @@ pub(super) fn merge_separated_speakers(
             serde_json::json!(manual.intersection(&existing).collect::<Vec<_>>());
         save_config(tx, id, value)
     };
-    let id = copy_snapshot_with_update(
+    let copied = copy_snapshot_as(
         tx,
         &source,
         &payload,
@@ -433,9 +428,9 @@ pub(super) fn merge_separated_speakers(
         started,
         &working,
         None,
-        None,
-        Some(&update),
+        SnapshotUse::Published(&update),
     )?;
+    let id = copied.id().to_owned();
     super::super::transcript_consolidation::copy_voice_matches(tx, &base, &id)?;
     Ok(id)
 }

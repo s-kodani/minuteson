@@ -307,11 +307,27 @@ pub(super) fn working_hash(
     ))
 }
 
-pub(super) fn working(
-    tx: &Transaction<'_>,
-    meeting: &str,
-) -> Result<(AnalysisView, Option<TranscriptDraft>, String), String> {
-    let (mut view, draft, _, _, _) = minutes_input::current_working(tx, meeting)?;
+type Working = (AnalysisView, Option<TranscriptDraft>, String);
+
+/// 中身を照合した現在版と、声の処理の編集状態のハッシュ。受付と確定に使う。
+pub(super) fn working(tx: &Transaction<'_>, meeting: &str) -> Result<Working, String> {
+    with_hash(minutes_input::current_working(tx, meeting)?)
+}
+
+/// 中身を照合せずに読む。表示、下調べ、同じトランザクションで照合した後に使う。
+pub(super) fn stored_working(tx: &Transaction<'_>, meeting: &str) -> Result<Working, String> {
+    with_hash(minutes_input::stored_working(tx, meeting)?)
+}
+
+fn with_hash(
+    (mut view, draft, _, _, _): (
+        AnalysisView,
+        Option<TranscriptDraft>,
+        String,
+        i64,
+        Option<i64>,
+    ),
+) -> Result<Working, String> {
     let hash = working_hash(&view, draft.as_ref())?;
     if let Some(d) = &draft {
         minutes_input::apply_edits(&mut view, &d.payload);
@@ -483,7 +499,7 @@ impl Storage {
             .lock()
             .map_err(|_| "DBロックを取得できません")?;
         let tx = db.transaction().map_err(|e| e.to_string())?;
-        let (view, _, working_hash) = working(&tx, meeting)?;
+        let (view, _, working_hash) = stored_working(&tx, meeting)?;
         Ok(Context {
             supported: cfg!(any(target_os = "macos", windows)),
             analysis_id: view.id.clone(),
@@ -1130,7 +1146,8 @@ fn publish_matches_observed(
     features: Vec<(Window, Vec<f32>)>,
     observe: &impl Fn(usize, usize),
 ) -> Result<(), String> {
-    let (view, _, _) = working(tx, &spec.meeting_id)?;
+    // 呼び出し元が同じトランザクションの check_plan で照合している。
+    let (view, _, _) = stored_working(tx, &spec.meeting_id)?;
     let old = matches(tx, &view.id)?;
     let mut q=tx.prepare("SELECT person_id,dimension,vector FROM voice_samples WHERE model_hash=?1 AND extractor_version=?2 ORDER BY person_id,id").map_err(|e|e.to_string())?;
     let mut rows = q

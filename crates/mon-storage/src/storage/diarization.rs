@@ -201,22 +201,17 @@ impl Storage {
         let provenance = draft
             .as_ref()
             .map(|d| json!({"id":d.id,"lockVersion":d.lock_version,"contentHash":d.content_hash}));
-        let id = copy_snapshot(
+        let copied = copy_snapshot(
             &tx, &source, &payload, &title, created, started, &working, provenance,
         )?;
+        let id = copied.id().to_owned();
         let fixed_lineages = lineage_map(&tx, "utterances", &id)?;
         for (utterance, lineage) in &fixed_lineages {
             if manual_lineages.contains(lineage) {
                 tx.execute("INSERT INTO diarization_manual_assignments (analysis_id,utterance_id) VALUES (?1,?2)",params![id,utterance]).map_err(|e|e.to_string())?;
             }
         }
-        let hash: String = tx
-            .query_row(
-                "SELECT content_hash FROM analysis_revisions WHERE id=?1",
-                params![id],
-                |r| r.get(0),
-            )
-            .map_err(|e| e.to_string())?;
+        let hash = copied.hash().to_owned();
         let mut spec = JobSpec {
             meeting_id: request.meeting_id.clone(),
             kind: JobKind::Diarization,
@@ -227,7 +222,7 @@ impl Storage {
             parameters: json!({"schemaVersion":schema_version,"request":request}),
             total_units: None,
         };
-        let input = read_input(&tx, &spec)?;
+        let input = read_copied_input(&tx, &spec, Some(&copied))?;
         let (parameters, total) = configure(&input)?;
         if !parameters.is_object()
             || parameters["manualAssignmentHash"] != input.manual_assignment_hash
@@ -263,6 +258,14 @@ impl Storage {
 }
 
 pub(super) fn read_input(tx: &Transaction<'_>, spec: &JobSpec) -> Result<DiarizationInput, String> {
+    read_copied_input(tx, spec, None)
+}
+
+fn read_copied_input(
+    tx: &Transaction<'_>,
+    spec: &JobSpec,
+    copied: Option<&super::revisions::VerifiedRevision>,
+) -> Result<DiarizationInput, String> {
     if spec.kind != JobKind::Diarization {
         return Err("話者分離ジョブではありません".into());
     }
@@ -271,7 +274,7 @@ pub(super) fn read_input(tx: &Transaction<'_>, spec: &JobSpec) -> Result<Diariza
         .input_analysis_id
         .as_deref()
         .ok_or("固定入力版がありません")?;
-    let snapshot = read_snapshot(tx, &spec.meeting_id, id, &spec.input_hash)?;
+    let snapshot = read_snapshot(tx, &spec.meeting_id, id, &spec.input_hash, copied)?;
     let request: MinutesJobRequest =
         serde_json::from_value(spec.parameters["request"].clone()).map_err(|e| e.to_string())?;
     let (audio,parent_id,parent_hash): (String,String,String) = tx.query_row("SELECT a.audio_manifest_hash,s.source_analysis_id,s.source_content_hash FROM analysis_revisions a JOIN analysis_input_snapshots s ON s.analysis_id=a.id WHERE a.id=?1 AND a.meeting_id=?2",params![id,spec.meeting_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|e|e.to_string())?;

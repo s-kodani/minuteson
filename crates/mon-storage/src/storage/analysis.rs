@@ -106,6 +106,15 @@ pub struct AnalysisPresentation {
     pub speakers_separated: bool,
 }
 
+/// `config_json` のうち本文の側の項目。話者分離の結果を使う版にも、そのまま引き継ぐ。
+/// 手で設定した割り当て（`manualAssignmentLineages`）は、版ごとに別に求める。
+pub(super) const BODY_CONFIG_KEYS: [&str; 4] = [
+    "sourceRecognitionLineages",
+    "reviewRanges",
+    "completionStatus",
+    "transcriptionMode",
+];
+
 pub(super) fn read_analysis_content(
     connection: &Connection,
     meeting_id: &str,
@@ -694,13 +703,7 @@ impl Storage {
                 )
                 .map_err(|e| e.to_string())?;
             let original: Value = serde_json::from_str(&original).map_err(|e| e.to_string())?;
-            for key in [
-                "manualAssignmentLineages",
-                "sourceRecognitionLineages",
-                "reviewRanges",
-                "completionStatus",
-                "transcriptionMode",
-            ] {
+            for key in BODY_CONFIG_KEYS.iter().chain(&["manualAssignmentLineages"]) {
                 if let Some(value) = original.get(key) {
                     stored[key] = value.clone();
                 }
