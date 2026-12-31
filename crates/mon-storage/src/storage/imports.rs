@@ -22,7 +22,7 @@ pub struct ImportSnapshot {
     pub error_code: Option<String>,
     pub error_message: Option<String>,
 }
-/// How an import that did not save the audio ended.
+/// How an import that did not finish ended.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ImportError {
     /// Stopped on request.
@@ -30,7 +30,7 @@ pub enum ImportError {
     Failed(String),
 }
 impl ImportError {
-    /// For the error of a step that left nothing saved. A checkpoint that saw
+    /// Sorts the error that ended an import. A checkpoint that saw
     /// the request returns one of the cancellation messages; the request alone
     /// cannot tell it from a failure that happened at the same time.
     pub fn of_unsaved(error: String, cancel_requested: bool) -> Self {
@@ -40,6 +40,10 @@ impl ImportError {
             Self::Failed(error)
         }
     }
+}
+
+fn unfinished(error: &str) -> String {
+    format!("取り込み音声の保存を完了できませんでした。元音声は保持しています: {error}")
 }
 
 fn read(db: &Connection, id: &str) -> Result<ImportSnapshot, String> {
@@ -246,21 +250,17 @@ impl Storage {
         tx.commit().map_err(|e| e.to_string())?;
         Ok(())
     }
-    /// What is saved decides how an import ended. Once it is ready, a later step
-    /// that failed or was stopped does not undo it, and the next start finishes
-    /// the WAV publication.
-    fn keep_saved(
-        &self,
-        id: &str,
-        result: Result<ImportSnapshot, String>,
-    ) -> Result<ImportSnapshot, String> {
-        result.or_else(|error| match self.audio_import(id) {
-            Ok(saved) if saved.state == "ready" => {
-                mon_core::observation::report_error("audio_save", &error);
-                Ok(saved)
-            }
-            _ => Err(error),
-        })
+    /// An import that is already ready stays ready: only the publication of its
+    /// WAV is left, which the next start finishes. The failure is still reported.
+    fn unfinished_if_ready(&self, id: &str, error: String) -> String {
+        if self
+            .audio_import(id)
+            .is_ok_and(|import| import.state == "ready")
+        {
+            unfinished(&error)
+        } else {
+            error
+        }
     }
     /// Reconcile a crashed worker by its existing operation, never create or
     /// decode another import. A complete manifest is the recovery boundary.
@@ -292,11 +292,10 @@ impl Storage {
             self.fail_audio_import(&id, "interrupted", error)?;
             return Err(error.into());
         }
-        let result = crate::audio_finalization::complete(
-            &|| cancelled() || self.data_write_blocked(),
-            || self.recover_audio_import_cancellable(&id, cancelled),
-        );
-        self.keep_saved(&id, result)
+        crate::audio_finalization::complete(&|| cancelled() || self.data_write_blocked(), || {
+            self.recover_audio_import_cancellable(&id, cancelled)
+        })
+        .map_err(|error| self.unfinished_if_ready(&id, error))
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn finalize_audio_import(&self, id: &str) -> Result<ImportSnapshot, String> {
@@ -323,7 +322,7 @@ impl Storage {
         let before = self.audio_import(id)?;
         let _owner = self.begin_meeting_work(&before.meeting_id, "import", None)?;
         if before.state == "ready" {
-            self.publish_import_wav(&before.meeting_id, cancelled)?;
+            self.publish_import_wav(&before.meeting_id)?;
             return Ok(before);
         }
         if before.state != "converting"
@@ -453,18 +452,20 @@ impl Storage {
         let result = read(&tx, id)?;
         tx.commit().map_err(|e| e.to_string())?;
         drop(db);
-        self.publish_import_wav(&before.meeting_id, cancelled)?;
+        self.publish_import_wav(&before.meeting_id)?;
         Ok(result)
     }
-    fn publish_import_wav(
-        &self,
-        meeting: &str,
-        cancelled: &impl Fn() -> bool,
-    ) -> Result<(), String> {
+    /// The audio is saved from the commit on, so a request to stop no longer
+    /// applies here. Only a block on writing stops the publication.
+    fn publish_import_wav(&self, meeting: &str) -> Result<(), String> {
         mon_core::observation::stage("import_creating_wav", None, "frames");
-        self.publish_single_wav(meeting, cancelled, &|completed, total| {
-            mon_core::observation::report("import_creating_wav", completed, total, "frames");
-        })
+        self.publish_single_wav(
+            meeting,
+            &|| self.data_write_blocked(),
+            &|completed, total| {
+                mon_core::observation::report("import_creating_wav", completed, total, "frames");
+            },
+        )
     }
     fn checked_import_file(
         &self,
@@ -603,10 +604,10 @@ impl Storage {
                         &|| cancelled() || self.data_write_blocked(),
                         || self.recover_audio_import_cancellable(&id, cancelled),
                     );
-                    match self.keep_saved(&id, result) {
+                    match result {
                         Ok(saved) => Ok(Some(saved)),
                         Err(error) => {
-                            if !cancelled() {
+                            if !cancelled() && self.audio_import(&id)?.state != "ready" {
                                 self.fail_audio_import(&id, "interrupted", &error)?;
                             }
                             Err(error)
@@ -805,16 +806,17 @@ fn import_steps(
             storage.finalize_audio_import_cancellable(&snapshot.id, cancelled)
         })
     })();
-    match storage.keep_saved(&snapshot.id, result) {
+    match result {
         Ok(saved) => Ok(saved),
         Err(error) => {
+            if storage.audio_import(&snapshot.id)?.state == "ready" {
+                return Err(unfinished(&error));
+            }
             let cancellation =
                 ImportError::of_unsaved(error.clone(), cancelled()) == ImportError::Cancelled;
             if base.join("manifest.json").exists() && !cancellation {
                 storage.audio_import_pending_finalization(&snapshot.id, &error)?;
-                Err(format!(
-                    "取り込み音声の保存を完了できませんでした。元音声は保持しています: {error}"
-                ))
+                Err(unfinished(&error))
             } else {
                 storage.fail_audio_import(
                     &snapshot.id,
