@@ -616,21 +616,33 @@ class DesktopWorkflowTests(unittest.TestCase):
         mac_steps = self.native_steps(event='push', full=True, build_release=True, workflow='Main build', operating_system='macOS')
         self.assertTrue(any('mon_macos_release.py --prepare' in step.get('run', '') for step in mac_steps))
 
-    def test_installer_dpi_uses_the_selected_build_output_and_store_keeps_its_own(self):
+    def test_packaging_dpi_checks_read_the_folder_that_was_built(self):
         for build_release, target in ((False, 'target'), (True, 'target-unsigned')):
             with self.subTest(build_release=build_release):
                 steps = self.native_steps(full=True, build_release=build_release, package_qa=not build_release)
-                installer = next(s for s in steps if s.get('name') == 'Verify DPI declarations in the linked Windows installer executable')
-                selected = self.expression(installer['env']['MON_WINDOWS_DPI_TARGET'], {
-                    'env.MON_BUILD_RELEASE': str(build_release).lower(),
-                })
-                self.assertEqual(selected, target)
+                named = {s.get('name'): s for s in steps}
+                selection = {'env.MON_BUILD_RELEASE': str(build_release).lower()}
+                installer = named['Verify DPI declarations in the linked Windows installer executable']
+                self.assertEqual(self.expression(installer['env']['MON_WINDOWS_DPI_TARGET'], selection), target)
                 self.assertIn('app/src-tauri/$env:MON_WINDOWS_DPI_TARGET/', installer['run'])
-                self.assertIn('MON_WINDOWS_DPI_BINARY', installer['run'])
-                self.assertIn('test_mon_windows_dpi.py', installer['run'])
-                store = next(s for s in steps if s.get('name') == 'Verify DPI declarations in the linked Windows Store executable')
-                self.assertIn('app/src-tauri/target/x86_64-pc-windows-msvc/release/mon-desktop.exe', store['run'])
-                self.assertNotIn('MON_WINDOWS_DPI_TARGET', store.get('env', {}))
+                # The candidate's Store build shares the folder of its unsigned installer.
+                store_build = named['Build and verify Microsoft Store MSIX']
+                store = named['Verify DPI declarations in the linked Windows Store executable']
+                for step in (store_build, store):
+                    self.assertEqual(self.expression(step['env']['MON_WINDOWS_STORE_TARGET'], selection), target)
+                self.assertIn('app/src-tauri/$env:MON_WINDOWS_STORE_TARGET/', store['run'])
+                for step in (installer, store):
+                    self.assertIn('MON_WINDOWS_DPI_BINARY', step['run'])
+                    self.assertIn('test_mon_windows_dpi.py', step['run'])
+
+    def test_every_packaging_path_runs_capture_tests_through_the_job_record(self):
+        steps = self.native_steps(full=True, build_release=True)
+        native = next(s for s in steps if s.get('name') == 'Validate Windows capture and model catalog')
+        self.assertIn('mon_windows_preparation.py capture-tests --ctest ctest', native['run'])
+        self.assertNotIn('ctest --test-dir', native['run'])
+        script = (release.ROOT / 'app/build-windows.ps1').read_text(encoding='utf-8')
+        self.assertIn('capture-tests --ctest $ctest.Source', script)
+        self.assertNotIn('--test-dir', script)
 
     def test_final_packaging_requires_main_and_full_validation(self):
         step = next(s for s in self.workflow['jobs']['changes']['steps'] if s.get('name') == 'Validate main packaging request')
@@ -772,7 +784,7 @@ class DesktopWorkflowTests(unittest.TestCase):
             windows = self.native_commands(event, full, suite, "Windows")
             self.assertIn("tauri:windows:qa:build", windows)
             self.assertIn("tauri:windows:store:build", windows)
-            self.assertIn("ctest --test-dir", windows)
+            self.assertIn("mon_windows_preparation.py capture-tests", windows)
             self.assertIn("test_mon_windows_dpi.py", windows)
             self.assertIn("--suite full", windows)
             macos = self.native_commands(event, full, suite, "macOS")

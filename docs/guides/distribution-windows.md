@@ -43,11 +43,11 @@ $env:MON_WINDOWS_TIMESTAMP_URL = '<HTTPSのRFC3161 URL>'
 npm.cmd --prefix app run tauri:windows:build
 ```
 
-証明書・秘密鍵、署名・タイムスタンプ・署名検証のどれかが欠ければ失敗します。未署名版は専用`target-unsigned`で構築し、自作バイナリのAuthenticodeとPE証明書テーブルが未署名であることを照合します。第三者DLLの署名を除去しません。
+証明書・秘密鍵、署名・タイムスタンプ・署名検証のどれかが欠ければ失敗します。未署名版は専用`target-unsigned`で構築し、自作バイナリのAuthenticodeとPE証明書テーブルが未署名であることを照合します。第三者DLLの署名を除去しません。リリース候補のjobは、未署名のStore版も同じ`target-unsigned`で構築し、同じコードを2回コンパイルしません。
 
 ## ソースとインストール先の照合
 
-各経路の`output/windows-<flavor>-work/`に、ソースと本体・ヘルパー・インストーラーのSHA-256を含む証跡を残します。CTestと配布直前の照合が成功した後だけ配布先を更新します。`installedVerification: pending`はインストール先が未照合であることを表します。
+各経路の`output/windows-<flavor>-work/`に、ソースと本体・ヘルパー・インストーラーのSHA-256を含む証跡を残します。CTestと配布直前の照合が成功した後だけ配布先を更新します（CIの同じjobで成功したCTestは[繰り返しません](build-windows.md#ciでの準備済み資材の再利用)）。`installedVerification: pending`はインストール先が未照合であることを表します。
 
 QAのインストール後の例です。パスは確認する実体へ置き換えます。
 

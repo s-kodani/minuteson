@@ -593,7 +593,8 @@ jobs:
         # capture/storage tests without microphones or real model downloads.
         if: env.MON_CI_FULL == 'true' && runner.os == 'Windows'
         run: |
-          ctest --test-dir probes/windows-capture/build -C Release --output-on-failure --no-tests=error
+          # The packaging scripts below skip these tests while the build stays the same.
+          python tools/mon_windows_preparation.py capture-tests --ctest ctest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:MON_WINDOWS_MODEL_OPTIONS = Join-Path $env:RUNNER_TEMP 'mon-windows-model-options.json'
           python tools/mon_ci_native_tests.py --suite full --timings-json output/rust-tests/${{ runner.os }}.json
@@ -636,11 +637,16 @@ jobs:
           python -m unittest discover -s tests -p test_mon_windows_dpi.py -v
       - name: Build and verify Microsoft Store MSIX
         if: env.MON_CI_FULL == 'true' && runner.os == 'Windows' && (env.MON_BUILD_RELEASE == 'true' || env.MON_PACKAGE_QA == 'true')
+        env:
+          # The candidate shares the folder of its unsigned installer.
+          MON_WINDOWS_STORE_TARGET: ${{ env.MON_BUILD_RELEASE == 'true' && 'target-unsigned' || 'target' }}
         run: python tools/mon_windows_preparation.py run --phase windows-store-packaging --report output/rust-tests/Windows-phases.json -- npm.cmd --prefix app run tauri:windows:store:build
       - name: Verify DPI declarations in the linked Windows Store executable
         if: env.MON_CI_FULL == 'true' && runner.os == 'Windows' && (env.MON_BUILD_RELEASE == 'true' || env.MON_PACKAGE_QA == 'true')
+        env:
+          MON_WINDOWS_STORE_TARGET: ${{ env.MON_BUILD_RELEASE == 'true' && 'target-unsigned' || 'target' }}
         run: |
-          $env:MON_WINDOWS_DPI_BINARY = Join-Path $env:GITHUB_WORKSPACE 'app/src-tauri/target/x86_64-pc-windows-msvc/release/mon-desktop.exe'
+          $env:MON_WINDOWS_DPI_BINARY = Join-Path $env:GITHUB_WORKSPACE "app/src-tauri/$env:MON_WINDOWS_STORE_TARGET/x86_64-pc-windows-msvc/release/mon-desktop.exe"
           python -m unittest discover -s tests -p test_mon_windows_dpi.py -v
       - name: Collect final Microsoft Store MSIX
         if: env.MON_CI_FULL == 'true' && runner.os == 'Windows' && env.MON_BUILD_RELEASE == 'true'
