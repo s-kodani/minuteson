@@ -1,7 +1,7 @@
 //! Chooses the engine adapter that a fixed configuration names.
 use super::nemo;
 use super::sherpa::{self, Segment, SherpaConfig, SpeakerMerge};
-use mon_models::engine::diarization::NEMO_SPEECH;
+use mon_models::engine::diarization::DiarizationBackend;
 use std::path::Path;
 use std::time::Duration;
 
@@ -12,29 +12,21 @@ pub struct Completed {
     pub execution: Option<nemo::Provenance>,
 }
 
-enum Adapter {
-    Sherpa,
-    Nemo,
-}
-fn adapter(config: &SherpaConfig) -> Result<Adapter, String> {
-    match config.backend.as_deref() {
-        None => Ok(Adapter::Sherpa),
-        Some(NEMO_SPEECH) => Ok(Adapter::Nemo),
-        Some(_) => Err("未対応の話者分離バックエンドです".into()),
-    }
-}
-
 pub fn parse_with_merges(
     bytes: &[u8],
     config: &SherpaConfig,
     num_speakers: Option<u32>,
     duration_us: i64,
 ) -> Result<(Vec<Segment>, Vec<SpeakerMerge>), String> {
-    match adapter(config)? {
-        Adapter::Sherpa => sherpa::parse_with_merges(bytes, config, num_speakers, duration_us),
+    match config.backend_kind()? {
+        DiarizationBackend::SherpaOnnx => {
+            sherpa::parse_with_merges(bytes, config, num_speakers, duration_us)
+        }
         // The model decides the speakers itself, so nothing is merged here.
-        Adapter::Nemo => nemo::parse_output(bytes, config, num_speakers, duration_us)
-            .map(|segments| (segments, vec![])),
+        DiarizationBackend::NemoSpeech => {
+            nemo::parse_output(bytes, config, num_speakers, duration_us)
+                .map(|segments| (segments, vec![]))
+        }
     }
 }
 
@@ -47,12 +39,12 @@ pub fn logical_output(
     num_speakers: Option<u32>,
     duration_us: i64,
 ) -> Result<Vec<u8>, String> {
-    match adapter(logical)? {
-        Adapter::Sherpa => {
+    match logical.backend_kind()? {
+        DiarizationBackend::SherpaOnnx => {
             sherpa::logical_output(bytes, runtime, logical, num_speakers, duration_us)
         }
         // RTTM names no host path.
-        Adapter::Nemo => {
+        DiarizationBackend::NemoSpeech => {
             nemo::parse_output(bytes, logical, num_speakers, duration_us)?;
             Ok(bytes.to_vec())
         }
@@ -68,8 +60,8 @@ pub fn run_meeting(
     cancelled: &impl Fn() -> bool,
     progress: &impl Fn(u32),
 ) -> Result<Option<Completed>, String> {
-    match adapter(config)? {
-        Adapter::Sherpa => Ok(sherpa::run_track_observed(
+    match config.backend_kind()? {
+        DiarizationBackend::SherpaOnnx => Ok(sherpa::run_track_observed(
             config,
             num_speakers,
             directory,
@@ -82,7 +74,7 @@ pub fn run_meeting(
             segments,
             execution: None,
         })),
-        Adapter::Nemo => {
+        DiarizationBackend::NemoSpeech => {
             config.validate_settings(num_speakers)?;
             progress(0);
             Ok(nemo::run_track(
@@ -110,8 +102,8 @@ pub fn run_installation_check(
     timeout: Duration,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Option<Vec<Segment>>, String> {
-    match adapter(config)? {
-        Adapter::Sherpa => sherpa::run_track_observed(
+    match config.backend_kind()? {
+        DiarizationBackend::SherpaOnnx => sherpa::run_track_observed(
             config,
             None,
             directory,
@@ -120,7 +112,7 @@ pub fn run_installation_check(
             cancelled,
             &|_| {},
         ),
-        Adapter::Nemo => Ok(nemo::run_track(
+        DiarizationBackend::NemoSpeech => Ok(nemo::run_track(
             config,
             &nemo::helper_path()?,
             directory,

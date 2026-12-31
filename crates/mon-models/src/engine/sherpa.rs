@@ -1,5 +1,5 @@
 //! Frozen speaker-diarization inputs and protocol metadata.
-use super::diarization;
+use super::diarization::{self, DiarizationBackend};
 use mon_core::job::MAX_SPEAKERS;
 use mon_native::file_verification::Fingerprint;
 use serde::{Deserialize, Serialize};
@@ -54,8 +54,13 @@ impl SherpaConfig {
         Ok(self)
     }
 
+    /// The backend that the saved `backend` field names.
+    pub fn backend_kind(&self) -> Result<DiarizationBackend, String> {
+        DiarizationBackend::from_saved(self.backend.as_deref())
+    }
+
     pub fn descriptor(&self) -> Result<diarization::Descriptor, String> {
-        diarization::descriptor(self.backend.as_deref())
+        Ok(self.backend_kind()?.descriptor())
     }
 
     pub fn from_fingerprints(
@@ -133,7 +138,7 @@ impl SherpaConfig {
         {
             return Err("話者分離の人数または固定設定が不正です".into());
         }
-        if self.backend.as_deref() == Some(diarization::NEMO_SPEECH) && self.executable.is_none() {
+        if self.backend_kind()?.loads_own_library() && self.executable.is_none() {
             return Err("このモデルの実行に必要なライブラリがありません".into());
         }
         if self.descriptor()?.max_requested_speakers.is_none() && num_speakers.is_some() {

@@ -288,11 +288,11 @@ pub(super) fn counts() -> BTreeMap<String, u32> {
             .unwrap_or_default()
     })
 }
-pub(super) fn kind() -> &'static str {
+pub(super) fn kind() -> resident::RequestKind {
     if PREFIX.with(|p| p.get()) {
-        "llama_prefix"
+        resident::RequestKind::LlamaPrefix
     } else {
-        "llama"
+        resident::RequestKind::Llama
     }
 }
 pub(super) fn packing() -> bool {
@@ -380,8 +380,13 @@ impl Counter {
                 "--offline",
             ])
             .args(super::llama::model_arguments(&self.engine.model));
-        let mut run =
-            resident::Run::spawn(&mut cmd, "llama_tokenize", &dir, "count.json", "count.log")?;
+        let mut run = resident::Run::spawn(
+            &mut cmd,
+            resident::RequestKind::LlamaTokenize,
+            &dir,
+            "count.json",
+            "count.log",
+        )?;
         let started = Instant::now();
         loop {
             if let Some(status) = run.try_wait()? {

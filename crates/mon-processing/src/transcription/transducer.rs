@@ -157,7 +157,7 @@ pub fn run(
     crate::local_engine::native_environment(c);
     let mut child = crate::local_engine::resident::Run::spawn(
         &mut launch,
-        asr::adapter(config)?.descriptor().worker,
+        asr::adapter(config)?.descriptor().worker.request(),
         &directory,
         "stdout.log",
         "stderr.log",

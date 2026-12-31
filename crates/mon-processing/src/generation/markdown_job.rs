@@ -375,7 +375,7 @@ fn enqueue_with_selection(
         storage,
         &request.meeting_id,
         &request.operation_id,
-        "llama",
+        crate::local_engine::resident::WorkerEngine::Llama,
     )?;
     let existing = storage
         .list_jobs(&request.meeting_id)?
@@ -604,7 +604,7 @@ fn checked_fixed_parameters(
         serde_json::from_value(spec.parameters.clone()).map_err(|e| e.to_string())?;
     let p = envelope.generation;
     if let Some(runtime) = &p.resident_runtime {
-        runtime.accepts("llama")?;
+        runtime.accepts(crate::local_engine::resident::RequestKind::Llama)?;
     }
 
     p.engine.validate()?;

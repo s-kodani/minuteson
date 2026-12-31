@@ -507,9 +507,12 @@ fn windows_real_speaker_embedding_cpu_and_resident_reuse() {
     fs::write(root.join("input.wav"), bytes).unwrap();
     let wave = Fingerprint::capture(&root.join("input.wav"), &|| false).unwrap();
     let mut vectors = Vec::new();
-    let snapshot = crate::local_engine::resident::prepare_installed(&root, "sherpa")
-        .unwrap()
-        .unwrap();
+    let snapshot = crate::local_engine::resident::prepare_installed(
+        &root,
+        crate::local_engine::resident::WorkerEngine::Sherpa,
+    )
+    .unwrap()
+    .unwrap();
     // 同じワーカーでの繰り返しと、起動し直したワーカーで同じ結果になること。
     for start in 0..2 {
         let _scope = crate::local_engine::resident::Scope::enter(&root, Some(&snapshot)).unwrap();

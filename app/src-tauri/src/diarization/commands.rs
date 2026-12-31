@@ -6,7 +6,7 @@ use tauri::{AppHandle, Manager};
 pub(crate) fn get_diarization_backends(
 ) -> Result<Vec<mon_models::engine::diarization::Descriptor>, mon_contracts::AppError> {
     let result: Result<Vec<mon_models::engine::diarization::Descriptor>, String> =
-        Ok(mon_models::engine::diarization::DESCRIPTORS.to_vec());
+        Ok(mon_models::engine::diarization::descriptors().to_vec());
     result.map_err(|message| {
         mon_contracts::AppError::from_command("get_diarization_backends", message)
     })

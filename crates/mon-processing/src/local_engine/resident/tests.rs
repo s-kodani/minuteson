@@ -11,7 +11,7 @@ fn start(root: &Path, index: usize) -> Run {
     command.command.arg("--model").arg("/same-model");
     Run::spawn(
         &mut command,
-        "asr-transducer",
+        RequestKind::AsrTransducer,
         &dir,
         "stdout.log",
         "stderr.log",
@@ -94,7 +94,7 @@ fn resident_does_not_launch_for_completed_jobs_or_reuse_failed_responses() {
         std::fs::create_dir(&dir).unwrap();
         assert!(Run::spawn(
             &mut OwnedCommand::new(Path::new("/unused")).unwrap(),
-            "asr-transducer",
+            RequestKind::AsrTransducer,
             &dir,
             "out",
             "err"

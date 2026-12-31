@@ -473,7 +473,7 @@ fn run_track_inner(
     crate::local_engine::native_environment(command);
     let mut child = crate::local_engine::resident::Run::spawn(
         &mut launch,
-        "sherpa",
+        crate::local_engine::resident::RequestKind::Sherpa,
         &directory,
         "stdout.log",
         "stderr.log",

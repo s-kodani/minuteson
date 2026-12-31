@@ -845,7 +845,11 @@ fn real_sherpa_diarizes_converted_caf_without_disclosing_meeting_text() {
     let _installed = crate::local_engine::resident::InstalledAdmission::enter();
     let root = tempfile::tempdir().unwrap();
     let root = root.path().canonicalize().unwrap();
-    let runtime = crate::local_engine::resident::prepare(&root, "sherpa").unwrap();
+    let runtime = crate::local_engine::resident::prepare(
+        &root,
+        crate::local_engine::resident::WorkerEngine::Sherpa,
+    )
+    .unwrap();
     let _session = crate::local_engine::resident::Scope::enter(&root, runtime.as_ref()).unwrap();
     for num_speakers in [None, Some(3)] {
         let directory = tempfile::tempdir().unwrap();
