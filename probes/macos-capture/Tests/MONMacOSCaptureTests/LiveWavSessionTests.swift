@@ -74,6 +74,108 @@ final class LiveWavSessionTests: XCTestCase {
     return last
   }
 
+  /// 録音中の強制終了の後も、公開済みの確定記録が示す範囲は読める。子プロセスは2つ目の区間の
+  /// 書き込みを途中で失敗させ、確定していない末尾を WAV に残してから、SIGKILL で止められる。
+  func testSIGKILLKeepsThePublishedPrefixWithoutClaimingTheTailOrClosure() throws {
+    let root = try directory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let child = Process()
+    child.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+    child.arguments = [
+      "xctest", "-XCTest", "MONMacOSCaptureTests.LiveWavSessionTests/testKilledRecordingChild",
+      Bundle(for: LiveWavSessionTests.self).bundleURL.path,
+    ]
+    child.environment = ProcessInfo.processInfo.environment.merging([
+      "MON_KILLED_WAV_CHILD": root.path
+    ]) { _, child in child }
+    let output = Pipe()
+    child.standardOutput = output
+    child.standardError = FileHandle.nullDevice
+    try child.run()
+    defer {
+      if child.isRunning { _ = kill(child.processIdentifier, SIGKILL) }
+      child.waitUntilExit()
+    }
+    // 子は保存を終えてから合図を出す。合図の前に終了した場合は、出力の終わりで抜ける。
+    try output.fileHandleForWriting.close()
+    var received = Data()
+    while received.range(of: Data("published\n".utf8)) == nil {
+      let chunk = output.fileHandleForReading.availableData
+      guard !chunk.isEmpty else { return XCTFail("子プロセスが確定記録の公開まで進まなかった") }
+      received.append(chunk)
+    }
+    XCTAssertEqual(kill(child.processIdentifier, SIGKILL), 0)
+    child.waitUntilExit()
+    XCTAssertEqual(child.terminationReason, .uncaughtSignal)
+    XCTAssertEqual(child.terminationStatus, SIGKILL)
+
+    let tip = try Data(contentsOf: root.appendingPathComponent("single-wav.json"))
+    let status = try JSONDecoder().decode(SingleWavStatus.self, from: tip)
+    XCTAssertEqual(status.checkpoints, 1)
+    XCTAssertEqual(status.frames, UInt64(CaptureCore.checkpointFrames))
+    XCTAssertFalse(status.producerClosed)
+
+    // 末尾は半分まで書けているが、確定記録にも WAV のヘッダーにも含まれない。
+    let wav = try Data(contentsOf: root.appendingPathComponent("recording.wav"))
+    XCTAssertEqual(wav.count, 80 + CaptureCore.checkpointFrames * 3)
+    XCTAssertEqual(wav.prefix(80), try VoicePCM.wavHeader(frames: 0))
+    XCTAssertFalse(
+      FileManager.default.fileExists(atPath: root.appendingPathComponent("wav-00000002.json").path))
+
+    // 記録の連なりは製品と同じ Rust の検査で読み直し、公開中の記録と一致させる。
+    var prefix = mon_wav_prefix_empty()
+    var expectedTip = Data()
+    for sequence in 1...max(status.checkpoints, 1) {
+      let entry = try Data(
+        contentsOf: root.appendingPathComponent(String(format: "wav-%08u.json", sequence)))
+      var next = prefix
+      var bytes = [UInt8](repeating: 0, count: 4096)
+      let count = entry.withUnsafeBytes { input in
+        mon_wav_prepare_commit(
+          &prefix, input.bindMemory(to: UInt8.self).baseAddress, entry.count, &next, &bytes,
+          bytes.count)
+      }
+      guard count > 0 else { return XCTFail("確定記録 \(sequence) を Rust の検査が受け付けない") }
+      let start = 80 + Int(prefix.frames) * 2
+      let end = 80 + Int(next.frames) * 2
+      guard end <= wav.count else { return XCTFail("確定記録 \(sequence) の範囲が WAV にない") }
+      let receipt = try XCTUnwrap(JSONSerialization.jsonObject(with: entry) as? [String: Any])
+      XCTAssertEqual(
+        receipt["pcmSHA256"] as? String,
+        SHA256.hash(data: wav[start..<end]).map { String(format: "%02x", $0) }.joined())
+      prefix = next
+      expectedTip = Data(bytes.prefix(count))
+    }
+    XCTAssertEqual(tip, expectedTip)
+  }
+
+  func testKilledRecordingChild() throws {
+    guard let path = ProcessInfo.processInfo.environment["MON_KILLED_WAV_CHILD"] else {
+      throw XCTSkip("強制終了の試験の子プロセスだけが実行する")
+    }
+    let commits = RawSegmentCommitWorker()
+    let writer = try LiveWavSession(
+      output: URL(fileURLWithPath: path, isDirectory: true),
+      owner: UUID().uuidString.lowercased(), commits: commits)
+    let frames = CaptureCore.checkpointFrames
+    func record(start: Int64) throws {
+      for lane in ["microphone", "system"] {
+        try append(writer, lane: lane, value: 3000, frames: frames, start: start)
+      }
+      commits.drain(lane: "system")
+    }
+    try record(start: 1_000_000_000)
+    // 2つ目の区間は、PCM の半分でファイルサイズの上限に達する。
+    var limit = rlimit()
+    XCTAssertEqual(getrlimit(RLIMIT_FSIZE, &limit), 0)
+    limit.rlim_cur = rlim_t(80 + frames * 3)
+    signal(SIGXFSZ, SIG_IGN)
+    XCTAssertEqual(setrlimit(RLIMIT_FSIZE, &limit), 0)
+    try record(start: 5_000_000_000)
+    try FileHandle.standardOutput.write(contentsOf: Data("published\n".utf8))
+    while true { pause() }
+  }
+
   func testMixerCapacityKeepsTheOtherLaneAndBothInputsResume() throws {
     let root = try directory()
     defer { try? FileManager.default.removeItem(at: root) }
