@@ -27,7 +27,7 @@ pub struct ReceiptRetirement {
 /// The end of a receipt chain, as saved with the registration or by a producer.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Anchor {
+pub(super) struct Anchor {
     schema_version: u32,
     owner_id: String,
     file_name: String,
@@ -67,7 +67,7 @@ fn registered_layout(parts: &[&str]) -> bool {
         [generation_files::SOURCES, generation, AUDIO] => generation_leaf(generation),
         [assembled, AUDIO] => assembled
             .strip_prefix(generations::ASSEMBLED_PREFIX)
-            .is_some_and(hash_valid),
+            .is_some_and(mon_core::capture::wav::valid_hash),
         _ => false,
     }
 }
@@ -156,7 +156,7 @@ fn saved_recording(
 /// Newest first: the tip authenticates the last receipt, and every receipt
 /// authenticates the one before it. A matching name alone proves nothing.
 /// `None` means the caller asked to stop.
-fn proven_receipts(
+pub(super) fn proven_receipts(
     directory: &Directory,
     owner: &str,
     tip: &Anchor,

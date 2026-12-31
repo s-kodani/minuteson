@@ -1,6 +1,7 @@
 //! Closed-producer inspection. Audio authority is independent of optional
 //! capture diagnostics; a broken byte-range proof ends the recoverable prefix.
 use super::*;
+use mon_core::capture::wav::{WavOmission, WavRange};
 
 pub(super) const PCM_CHANGED: &str = "録音WAVの確定PCMが変更されています";
 
@@ -23,6 +24,10 @@ struct Advertised {
     has_omissions: serde_json::Value,
 }
 
+/// 復旧で読む確定記録。書く側の型より緩く、知らない項目は読み飛ばし、診断用の項目
+/// （時刻原点・欠損・取得数・省略区間の中身）が壊れていても音声を残して、診断情報を
+/// 不明にする。録音は取りこぼさないことを優先する。音声の範囲の条件は
+/// [`WavRange::end_after`] で、書く側と同じ。
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AudioReceipt {
@@ -46,16 +51,13 @@ struct AudioReceipt {
 }
 
 pub(super) struct Verified {
-    #[cfg(not(windows))]
-    pub file: File,
-    #[cfg(windows)]
     pub file: PinnedWav,
     pub stamp: AudioStamp,
     pub tip: Tip,
     pub original_closed: bool,
     pub truncated: bool,
     pub missing: Vec<[u64; 2]>,
-    pub omissions: Vec<mon_core::capture::wav::WavOmission>,
+    pub omissions: Vec<WavOmission>,
     pub diagnostics_known: bool,
     /// 確定記録だけを読んだ場合（`Pcm::Deferred`）は空。
     pub pcm_hash: String,
@@ -126,14 +128,14 @@ fn inspect_prefix(
             .map_err(|error| error.to_string())?;
     if advertised.schema_version != 1
         || advertised.owner_id != owner
-        || advertised.file_name != mon_core::capture::wav::AUDIO_NAME
-        || advertised.checkpoints > mon_core::capture::wav::MAX_CHECKPOINTS
+        || advertised.file_name != AUDIO_NAME
+        || advertised.checkpoints > MAX_CHECKPOINTS
         || (advertised.checkpoints == 0 && advertised.last_entry_sha256.is_some())
         || (advertised.checkpoints > 0
             && !advertised
                 .last_entry_sha256
                 .as_deref()
-                .is_some_and(hash_valid))
+                .is_some_and(valid_hash))
     {
         return Err("録音WAVの確定範囲・所属が不正です".into());
     }
@@ -166,21 +168,15 @@ fn inspect_prefix(
             reservation.birth_nanoseconds = birth;
         }
     }
-    #[cfg(windows)]
     let pinned = PinnedWav::open(directory, &advertised.file_name, false)?;
-    #[cfg(windows)]
-    let file = &pinned.file;
-    #[cfg(not(windows))]
-    let file_owned = directory.required(&advertised.file_name, false)?;
-    #[cfg(not(windows))]
-    let file = &file_owned;
+    let file: &File = &pinned;
     identity_matches(file, &reservation, recover_saved_owner)?;
     let stamp = AudioStamp::read(file)?;
     mon_core::observation::file_check();
     let claimed_frames = advertised
         .frames
         .as_u64()
-        .filter(|frames| *frames <= 9_007_199_254_740_991);
+        .filter(|frames| *frames <= SAFE_INTEGER);
     let header = crate::audio::wave::streaming_header(claimed_frames.unwrap_or(0))?;
     let mut full_hash =
         matches!(mode, Pcm::Read { full_hash: true }).then(|| Sha256::new_with_prefix(&header));
@@ -233,24 +229,23 @@ fn inspect_prefix(
             let receipt: AudioReceipt =
                 serde_json::from_value(crate::capture_manifest::decode_unique(&bytes)?)
                     .map_err(|error| error.to_string())?;
-            let end = frames
-                .checked_add(receipt.frames)
-                .filter(|end| *end <= 9_007_199_254_740_991)
-                .ok_or("録音WAVの範囲が大きすぎます")?;
             let next_hash = mon_core::hash::sha256_hex(&bytes);
-            if receipt.schema_version != 1
-                || receipt.owner_id != owner
-                || receipt.sequence != sequence
-                || receipt.frame_start != frames
-                || (receipt.frames == 0 && (frames == 0 || receipt.omitted_capture.is_null()))
-                || receipt.frames > mon_core::capture::wav::MAX_CHECKPOINT_FRAMES
-                || receipt.previous_entry_sha256 != chain
-                || !hash_valid(&receipt.pcm_sha256)
-                || (sequence == advertised.checkpoints
-                    && Some(&next_hash) != advertised.last_entry_sha256.as_ref())
-            {
-                return Err("録音WAVの確定記録と音声が一致しません".into());
+            let end = WavRange {
+                schema_version: receipt.schema_version,
+                owner_id: &receipt.owner_id,
+                sequence: receipt.sequence,
+                frame_start: receipt.frame_start,
+                frames: receipt.frames,
+                pcm_sha256: &receipt.pcm_sha256,
+                previous_entry_sha256: receipt.previous_entry_sha256.as_deref(),
+                omitted: !receipt.omitted_capture.is_null(),
             }
+            .end_after(owner, checkpoints, frames, chain.as_deref())
+            .filter(|_| {
+                sequence < advertised.checkpoints
+                    || Some(&next_hash) == advertised.last_entry_sha256.as_ref()
+            })
+            .ok_or("録音WAVの確定記録と音声が一致しません")?;
             let mut pcm = Vec::new();
             if let Pcm::Read { .. } = mode {
                 pcm.resize(receipt.frames as usize * 2, 0);
@@ -284,7 +279,7 @@ fn inspect_prefix(
         }
         let ranges = serde_json::from_value::<Vec<[u64; 2]>>(receipt.missing_ranges).ok();
         let mut previous_end = frames;
-        if let Some(ranges) = ranges.filter(|ranges| ranges.len() <= 8192) {
+        if let Some(ranges) = ranges {
             if ranges.iter().all(|[start, stop]| {
                 let valid = *start >= previous_end && *stop > *start && *stop <= end;
                 previous_end = *stop;
@@ -304,9 +299,7 @@ fn inspect_prefix(
         }
         if !receipt.omitted_capture.is_null() {
             has_omissions = true;
-            match serde_json::from_value::<mon_core::capture::wav::WavOmission>(
-                receipt.omitted_capture,
-            ) {
+            match serde_json::from_value::<WavOmission>(receipt.omitted_capture) {
                 Ok(gap) if gap.valid_at(end) => omissions.push(gap),
                 _ => diagnostics_known = false,
             }
@@ -346,9 +339,6 @@ fn inspect_prefix(
         && claimed_frames == Some(frames)
         && origin.is_some();
     Ok(Verified {
-        #[cfg(not(windows))]
-        file: file_owned,
-        #[cfg(windows)]
         file: pinned,
         stamp,
         tip: Tip {

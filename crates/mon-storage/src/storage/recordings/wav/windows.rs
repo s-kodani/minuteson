@@ -73,32 +73,6 @@ impl PinnedWav {
         })
     }
 
-    pub(super) fn header(&self) -> Result<[u8; 80], String> {
-        let mut header = [0; 80];
-        crate::native_fs::read_exact_at(&self.file, &mut header, 0)
-            .map_err(|error| error.to_string())?;
-        Ok(header)
-    }
-
-    /// 呼び出し側は、照合した時点から変わっていないことを確かめてから呼ぶ。
-    /// 修復後は PCM 全体を読み直して照合する。
-    pub(super) fn repair(
-        &mut self,
-        original_header: &[u8; 80],
-        header: &[u8],
-        size: u64,
-    ) -> Result<(), String> {
-        if self.header()? != *original_header {
-            return Err("録音WAVの修復前にヘッダーが変更されました".into());
-        }
-        self.file.set_len(size).map_err(|error| error.to_string())?;
-        self.file.rewind().map_err(|error| error.to_string())?;
-        self.file
-            .write_all(header)
-            .map_err(|error| error.to_string())?;
-        self.file.sync_all().map_err(|error| error.to_string())
-    }
-
     pub(super) fn require_hash(
         &self,
         expected: &str,

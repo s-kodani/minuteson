@@ -139,6 +139,66 @@ impl Default for WavPrefix {
     }
 }
 
+impl WavTip {
+    /// 最初の音声の時刻（`end` なら末尾の時刻、ns）。省略区間がある録音は
+    /// WAV の位置と時刻が対応しないので返さない。
+    pub fn audio_point(&self, end: bool) -> Option<u64> {
+        if self.has_omissions {
+            return None;
+        }
+        let start = u64::try_from(self.capture_origin_nanoseconds?).ok()?;
+        if end {
+            start.checked_add(self.frames.checked_mul(FRAME_NANOSECONDS as u64)?)
+        } else {
+            Some(start)
+        }
+    }
+}
+
+/// 確定記録のうち、音声の範囲を確定する項目。
+pub struct WavRange<'a> {
+    pub schema_version: u32,
+    pub owner_id: &'a str,
+    pub sequence: u32,
+    pub frame_start: u64,
+    pub frames: u64,
+    pub pcm_sha256: &'a str,
+    pub previous_entry_sha256: Option<&'a str>,
+    pub omitted: bool,
+}
+
+impl WavRange<'_> {
+    /// `checkpoints` 件・`frames` フレーム・末尾ハッシュ `previous` まで確定した
+    /// `owner` の音声に続く範囲なら、確定後のフレーム数を返す。
+    ///
+    /// 書く側・録音中の確認・復旧で同じ条件を使う。時刻原点・欠損・取得数・省略区間の
+    /// 中身は含めない。復旧はこれらが壊れていても音声を残し、診断情報を不明にする。
+    pub fn end_after(
+        &self,
+        owner: &str,
+        checkpoints: u32,
+        frames: u64,
+        previous: Option<&str>,
+    ) -> Option<u64> {
+        let end = frames
+            .checked_add(self.frames)
+            .filter(|end| *end <= limits::SAFE_INTEGER)?;
+        // 0フレームは、音声の後で無音を省略した記録だけ。
+        let empty_is_omission = self.frames > 0
+            || (frames > 0 && self.omitted && self.pcm_sha256 == crate::hash::sha256_hex([]));
+        (self.schema_version == 1
+            && self.owner_id == owner
+            && checkpoints < MAX_CHECKPOINTS
+            && self.sequence == checkpoints + 1
+            && self.frame_start == frames
+            && self.frames <= MAX_CHECKPOINT_FRAMES
+            && empty_is_omission
+            && valid_hash(self.pcm_sha256)
+            && self.previous_entry_sha256 == previous)
+            .then_some(end)
+    }
+}
+
 pub struct PreparedWavCommit {
     pub next: WavPrefix,
     pub tip: Vec<u8>,
@@ -148,7 +208,8 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn valid_hash(value: &str) -> bool {
+/// 確定記録のハッシュの表記（小文字の SHA-256）。
+pub fn valid_hash(value: &str) -> bool {
     value.len() == 64
         && value
             .bytes()
@@ -196,11 +257,35 @@ impl WavPrefix {
     /// This only prepares evidence. Adopt `next` after PCM, receipt and tip
     /// have been synchronized in that order by the native save worker.
     pub fn prepare(&self, bytes: &[u8]) -> Result<PreparedWavCommit, &'static str> {
+        let (next, receipt) = self.accept(bytes)?;
+        let tip = next.tip(&receipt.owner_id, false)?;
+        Ok(PreparedWavCommit { next, tip })
+    }
+
+    /// 次の確定記録を検査し、受け付けた後の状態と記録を返す。書く側と録音中の
+    /// 確認が使う。PCM は呼び出し側が `pcmSHA256` と照合する。
+    pub fn accept(&self, bytes: &[u8]) -> Result<(Self, WavReceipt), &'static str> {
         if !self.valid() || bytes.len() > limits::MAX_ENTRY_BYTES as usize {
             return Err(INVALID);
         }
         let receipt: WavReceipt = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
-        let frames = self.frames.checked_add(receipt.frames).ok_or(INVALID)?;
+        let frames = WavRange {
+            schema_version: receipt.schema_version,
+            owner_id: &receipt.owner_id,
+            sequence: receipt.sequence,
+            frame_start: receipt.frame_start,
+            frames: receipt.frames,
+            pcm_sha256: &receipt.pcm_sha256,
+            previous_entry_sha256: receipt.previous_entry_sha256.as_deref(),
+            omitted: receipt.omitted_capture.is_some(),
+        }
+        .end_after(
+            &receipt.owner_id,
+            self.checkpoints,
+            self.frames,
+            self.hash().as_deref(),
+        )
+        .ok_or(INVALID)?;
         let metadata_bytes = self
             .metadata_bytes
             .checked_add(bytes.len() as u64)
@@ -212,26 +297,15 @@ impl WavPrefix {
             }
             previous_end = *end;
         }
-        if receipt.schema_version != 1
-            || !valid_owner(&receipt.owner_id)
-            || receipt.sequence != self.checkpoints + 1
-            || receipt.frame_start != self.frames
-            || (receipt.frames == 0
-                && (receipt.omitted_capture.is_none()
-                    || receipt.pcm_sha256 != crate::hash::sha256_hex([])))
+        if !valid_owner(&receipt.owner_id)
             || receipt
                 .omitted_capture
                 .is_some_and(|gap| !gap.valid_at(frames))
-            || receipt.frames > MAX_CHECKPOINT_FRAMES
-            || frames > limits::SAFE_INTEGER
             || receipt.capture_origin_nanoseconds < 0
             || receipt
                 .coverage_frames
                 .iter()
                 .any(|count| *count > receipt.frames)
-            || !valid_hash(&receipt.pcm_sha256)
-            || receipt.previous_entry_sha256 != self.hash()
-            || self.checkpoints >= MAX_CHECKPOINTS
             || metadata_bytes > limits::MAX_METADATA_BYTES - limits::TIP_RESERVE_BYTES
             || (self.checkpoints > 0
                 && (self.owner.as_slice() != receipt.owner_id.as_bytes()
@@ -251,8 +325,7 @@ impl WavPrefix {
             owner,
             has_omissions: self.has_omissions || receipt.omitted_capture.is_some(),
         };
-        let tip = next.tip(&receipt.owner_id, false)?;
-        Ok(PreparedWavCommit { next, tip })
+        Ok((next, receipt))
     }
 }
 

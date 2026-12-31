@@ -3,6 +3,8 @@
 use super::manifest::{insert_capture_asset, CapturedFile};
 use super::*;
 use crate::storage::publication_files::{Directory, Identity, Stamp};
+use mon_core::capture::limits::SAFE_INTEGER;
+use mon_core::capture::wav::{valid_hash, WavPrefix, AUDIO_NAME, MAX_CHECKPOINTS, TIP_NAME};
 // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
 #[allow(unused_imports)]
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -18,34 +20,57 @@ use self::windows::{AudioStamp, PinnedWav};
 #[cfg(not(windows))]
 type AudioStamp = Stamp;
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct Tip {
-    schema_version: u32,
-    owner_id: String,
-    file_name: String,
-    pub frames: u64,
-    pub checkpoints: u32,
-    #[serde(rename = "lastEntrySHA256")]
-    last_entry_sha256: Option<String>,
-    capture_origin_nanoseconds: Option<i64>,
-    producer_closed: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    has_omissions: bool,
+/// 開いた録音 WAV。Windows の実装（`windows.rs`）は、持っている間の改名・書き込みも防ぐ。
+#[cfg(not(windows))]
+pub(super) struct PinnedWav {
+    file: File,
 }
-impl Tip {
-    pub(crate) fn audio_point(&self, end: bool) -> Option<u64> {
-        if self.has_omissions {
-            return None;
-        }
-        let start = u64::try_from(self.capture_origin_nanoseconds?).ok()?;
-        if end {
-            start.checked_add(self.frames.checked_mul(62_500)?)
-        } else {
-            Some(start)
-        }
+#[cfg(not(windows))]
+impl std::ops::Deref for PinnedWav {
+    type Target = File;
+
+    fn deref(&self) -> &File {
+        &self.file
     }
 }
+#[cfg(not(windows))]
+impl PinnedWav {
+    fn open(directory: &Directory, leaf: &str, writable: bool) -> Result<Self, String> {
+        Ok(Self {
+            file: directory.required(leaf, writable)?,
+        })
+    }
+}
+impl PinnedWav {
+    fn header(&self) -> Result<[u8; 80], String> {
+        let mut header = [0; 80];
+        crate::native_fs::read_exact_at(&self.file, &mut header, 0)
+            .map_err(|error| error.to_string())?;
+        Ok(header)
+    }
+
+    /// 呼び出し側は、照合した時点から変わっていないことを確かめてから呼ぶ。
+    /// 修復後は PCM 全体を読み直して照合する。
+    fn repair(
+        &mut self,
+        original_header: &[u8; 80],
+        header: &[u8],
+        size: u64,
+    ) -> Result<(), String> {
+        if self.header()? != *original_header {
+            return Err("録音WAVの修復前にヘッダーが変更されました".into());
+        }
+        self.file.set_len(size).map_err(|error| error.to_string())?;
+        self.file.rewind().map_err(|error| error.to_string())?;
+        self.file
+            .write_all(header)
+            .map_err(|error| error.to_string())?;
+        self.file.sync_all().map_err(|error| error.to_string())
+    }
+}
+
+/// 末尾位置。形式は書く側と同じ型を使う。
+pub use mon_core::capture::wav::WavTip as Tip;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Reservation {
@@ -55,32 +80,6 @@ struct Reservation {
     device: u64,
     inode: u64,
     birth_nanoseconds: i64,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct Receipt {
-    schema_version: u32,
-    owner_id: String,
-    sequence: u32,
-    frame_start: u64,
-    frames: u64,
-    capture_origin_nanoseconds: i64,
-    #[serde(rename = "pcmSHA256")]
-    pcm_sha256: String,
-    #[serde(rename = "previousEntrySHA256")]
-    previous_entry_sha256: Option<String>,
-    #[serde(default)]
-    missing_ranges: Vec<[u64; 2]>,
-    #[serde(default)]
-    coverage_frames: [u64; 2],
-    #[serde(default)]
-    omitted_capture: Option<mon_core::capture::wav::WavOmission>,
-}
-fn hash_valid(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 fn identity_matches(
     file: &File,
@@ -115,17 +114,13 @@ fn identity_matches(
 /// once, independently of mutable manifest statistics or the producer's header.
 #[derive(Default)]
 pub struct Cursor {
-    frames: u64,
-    sequence: u32,
-    chain: Option<String>,
-    origin: Option<i64>,
+    /// 照合済みの確定記録までの状態。書く側と同じ型と検査を使う。
+    prefix: WavPrefix,
     pub missing: Vec<[u64; 2]>,
     pub coverage: [u64; 2],
     pub coverage_modified: [Option<SystemTime>; 2],
-    has_omissions: bool,
     owner: Option<String>,
     identity: Option<Identity>,
-    metadata_bytes: usize,
 }
 impl Cursor {
     pub fn read(
@@ -140,24 +135,24 @@ impl Cursor {
             return Err("録音WAVの所有者が不正です".into());
         }
         let directory = Directory::open(path)?;
-        let Some((tip_bytes, tip_stamp)) = directory.read_json("single-wav.json")? else {
+        let Some((tip_bytes, tip_stamp)) = directory.read_json(TIP_NAME)? else {
             return Ok(None);
         };
         let tip: Tip = serde_json::from_slice(&tip_bytes).map_err(|e| e.to_string())?;
         if tip.schema_version != 1
             || tip.owner_id != owner
-            || tip.file_name != "recording.wav"
-            || tip.checkpoints > mon_core::capture::wav::MAX_CHECKPOINTS
-            || tip.checkpoints < self.sequence
-            || tip.frames < self.frames
-            || tip.frames > 9_007_199_254_740_991
+            || tip.file_name != AUDIO_NAME
+            || tip.checkpoints > MAX_CHECKPOINTS
+            || tip.checkpoints < self.prefix.checkpoints
+            || tip.frames < self.prefix.frames
+            || tip.frames > SAFE_INTEGER
             || (tip.frames == 0) != (tip.checkpoints == 0)
             || (tip.frames == 0) != tip.capture_origin_nanoseconds.is_none()
             || tip.capture_origin_nanoseconds.is_some_and(|n| n < 0)
             || tip
                 .last_entry_sha256
                 .as_deref()
-                .is_some_and(|s| !hash_valid(s))
+                .is_some_and(|s| !valid_hash(s))
         {
             return Err("録音WAVの確定範囲が不正です".into());
         }
@@ -180,75 +175,38 @@ impl Cursor {
         if self.identity.as_ref().is_some_and(|old| old != &identity) {
             return Err("録音WAVが差し替えられています".into());
         }
-        let mut frames = self.frames;
-        let mut chain = self.chain.clone();
-        let mut origin = self.origin;
+        let mut prefix = self.prefix;
         let mut missing = Vec::new();
         let mut coverage = self.coverage;
         let mut coverage_modified = self.coverage_modified;
-        let mut has_omissions = self.has_omissions;
-        let mut metadata = self.metadata_bytes;
-        for sequence in self.sequence + 1..=tip.checkpoints {
+        for sequence in prefix.checkpoints + 1..=tip.checkpoints {
             if cancelled() {
                 return Err("録音WAVの照合を停止しました".into());
             }
+            let leaf = format!("wav-{sequence:08}.json");
             let (bytes, stamp) = directory
-                .read_json(&format!("wav-{sequence:08}.json"))?
+                .read_json(&leaf)?
                 .ok_or("録音WAVの確定記録が不足しています")?;
-            metadata += bytes.len();
-            if bytes.len() > 65 * 1024 || metadata > 32 * 1024 * 1024 {
-                return Err("録音WAVの確定記録が上限を超えています".into());
-            }
-            let receipt: Receipt = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-            if receipt.schema_version != 1
-                || receipt.owner_id != owner
-                || receipt.sequence != sequence
-                || receipt.frame_start != frames
-                || (receipt.frames == 0 && receipt.omitted_capture.is_none())
-                || receipt.frames > mon_core::capture::wav::MAX_CHECKPOINT_FRAMES
-                || receipt.capture_origin_nanoseconds < 0
-                || origin.is_some_and(|v| v != receipt.capture_origin_nanoseconds)
-                || receipt.previous_entry_sha256 != chain
-                || !hash_valid(&receipt.pcm_sha256)
-                || receipt.missing_ranges.len() > 8192
-                || receipt.coverage_frames.iter().any(|n| *n > receipt.frames)
-            {
-                return Err("録音WAVの確定記録と音声が一致しません".into());
-            }
-            let end = frames
-                .checked_add(receipt.frames)
-                .ok_or("録音WAVの範囲が大きすぎます")?;
-            if receipt
-                .omitted_capture
-                .is_some_and(|gap| !gap.valid_at(end))
-            {
-                return Err("録音WAVの省略範囲が不正です".into());
-            }
-            has_omissions |= receipt.omitted_capture.is_some();
-            let mut last = frames;
-            for range in &receipt.missing_ranges {
-                if range[0] < last || range[1] <= range[0] || range[1] > end {
-                    return Err("録音WAVの欠損範囲が不正です".into());
-                }
-                last = range[1];
-            }
+            let (next, receipt) = prefix
+                .accept(&bytes)
+                .ok()
+                .filter(|(_, receipt)| receipt.owner_id == owner)
+                .ok_or("録音WAVの確定記録と音声が一致しません")?;
             let mut pcm = vec![0; receipt.frames as usize * 2];
             if !pcm.is_empty() {
-                crate::native_fs::read_exact_at(&file, &mut pcm, 80 + frames * 2)
+                crate::native_fs::read_exact_at(&file, &mut pcm, 80 + prefix.frames * 2)
                     .map_err(|e| e.to_string())?;
             }
             if mon_core::hash::sha256_hex(&pcm) != receipt.pcm_sha256 {
                 return Err("録音WAVの確定PCMが変更されています".into());
             }
-            let receipt_file = stamp.reopen(&directory, &format!("wav-{sequence:08}.json"))?;
-            let modified = receipt_file
+            let modified = stamp
+                .reopen(&directory, &leaf)?
                 .metadata()
                 .map_err(|error| error.to_string())?
                 .modified()
                 .ok();
-            origin = Some(receipt.capture_origin_nanoseconds);
-            chain = Some(mon_core::hash::sha256_hex(&bytes));
-            frames = end;
+            prefix = next;
             for (lane, count) in receipt.coverage_frames.into_iter().enumerate() {
                 coverage[lane] += count;
                 if count > 0 {
@@ -257,25 +215,21 @@ impl Cursor {
             }
             missing.extend(receipt.missing_ranges);
         }
-        if frames != tip.frames
-            || chain != tip.last_entry_sha256
+        let origin = (prefix.checkpoints > 0).then_some(prefix.origin_nanoseconds);
+        if prefix.frames != tip.frames
+            || prefix.hash() != tip.last_entry_sha256
             || origin != tip.capture_origin_nanoseconds
-            || has_omissions != tip.has_omissions
+            || prefix.has_omissions != tip.has_omissions
         {
             return Err("録音WAVの確定ポインターと音声が一致しません".into());
         }
         identity_matches(&directory.reopen(&tip.file_name)?, &reservation, false)?;
         reservation_stamp.reopen(&directory, "single-wav-owner.json")?;
-        tip_stamp.reopen(&directory, "single-wav.json")?;
+        tip_stamp.reopen(&directory, TIP_NAME)?;
         file_stamp.require(&file)?;
         self.owner = Some(owner.into());
         self.identity = Some(identity);
-        self.frames = frames;
-        self.sequence = tip.checkpoints;
-        self.chain = chain;
-        self.origin = origin;
-        self.metadata_bytes = metadata;
-        self.has_omissions = has_omissions;
+        self.prefix = prefix;
         self.missing.extend(missing);
         self.coverage = coverage;
         self.coverage_modified = coverage_modified;
@@ -285,13 +239,16 @@ impl Cursor {
 
 mod recovery;
 
+#[cfg(test)]
+mod readers_tests;
+
 /// Same-invocation evidence, never serialized or reused across process starts.
 /// Completion checks the committed DB reference and stable files, not PCM again.
 pub(super) struct CommittedAudio {
     directory: PathBuf,
     audio_name: String,
     audio_stamp: AudioStamp,
-    #[cfg(windows)]
+    /// 登録を確かめ終えるまで、Windows では音声の改名・書き込みを防ぐ。
     _audio_pin: PinnedWav,
     manifest_directory: PathBuf,
     manifest_name: String,
@@ -511,7 +468,6 @@ impl Storage {
                 .and_then(|value| value.checked_add(duration / 1000))
                 .is_some_and(|value| (0..=8_640_000_000_000_000).contains(&value));
         let header = crate::audio::wave::streaming_header(tip.frames)?;
-        #[cfg(windows)]
         let audio_pin;
         let (audio_relative, audio_stamp, hash) = if source.truncated {
             // The only source includes potentially rescuable later audio: retain
@@ -569,96 +525,52 @@ impl Storage {
                 .ok_or("救出WAVの確定証拠がありません")?;
             pending.complete(hash.clone())?;
             let path = pending.path();
-            #[cfg(not(windows))]
-            let file = &pending.completed_file()?;
+            let previously_checked = pending.completed_file()?;
+            let leaf = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or("救出WAVの名前が不正です")?;
+            let pinned = PinnedWav::open(&output, leaf, false)?;
+            AudioStamp::read(&previously_checked)?.require(&pinned)?;
             #[cfg(windows)]
-            let file = {
-                let previously_checked = pending.completed_file()?;
-                let leaf = path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .ok_or("救出WAVの名前が不正です")?;
-                let pinned = PinnedWav::open(&output, leaf, false)?;
-                AudioStamp::read(&previously_checked)?.require(&pinned.file)?;
-                pinned.require_hash(&hash, cancelled)?;
-                audio_pin = pinned;
-                &audio_pin.file
-            };
+            pinned.require_hash(&hash, cancelled)?;
+            let stamp = AudioStamp::read(&pinned)?;
+            audio_pin = pinned;
             (
                 path.strip_prefix(&self.root)
                     .map_err(|error| error.to_string())?
                     .to_owned(),
-                AudioStamp::read(file)?,
+                stamp,
                 hash,
             )
         } else {
-            #[cfg(windows)]
-            {
-                let mut pinned = source.file;
-                let actual = pinned.header()?;
-                let repair = actual.as_slice() != header
-                    || pinned
-                        .file
-                        .metadata()
-                        .map_err(|error| error.to_string())?
-                        .len()
-                        != size;
-                if repair {
-                    drop(pinned);
-                    pinned = PinnedWav::open(&directory, "recording.wav", true)?;
-                    source.stamp.require(&pinned.file)?;
-                    pinned.repair(&actual, &header, size)?;
-                }
-                let hash = match source.full_hash.as_deref().filter(|_| !repair) {
-                    Some(hash) => hash.to_owned(),
-                    None => {
-                        crate::audio::inspect_recorded_wav_bound(
-                            pinned.file.try_clone().map_err(|error| error.to_string())?,
-                            cancelled,
-                            &source.pcm_hash,
-                        )?
-                        .2
-                    }
-                };
-                let stamp = AudioStamp::read(&pinned.file)?;
-                audio_pin = pinned;
-                (relative.join("recording.wav"), stamp, hash)
+            let mut pinned = source.file;
+            let actual = pinned.header()?;
+            let repair = actual.as_slice() != header
+                || pinned.metadata().map_err(|error| error.to_string())?.len() != size;
+            if repair {
+                drop(pinned);
+                pinned = PinnedWav::open(&directory, "recording.wav", true)?;
+                source.stamp.require(&pinned)?;
+                pinned.repair(&actual, &header, size)?;
             }
-            #[cfg(not(windows))]
-            {
-                source
-                    .stamp
-                    .require(&directory.required("recording.wav", false)?)?;
-                let mut file = directory.required("recording.wav", true)?;
-                source.stamp.require(&file)?;
-                let mut actual = [0; 80];
-                crate::native_fs::read_exact_at(&file, &mut actual, 0)
-                    .map_err(|error| error.to_string())?;
-                let repair = actual.as_slice() != header
-                    || file.metadata().map_err(|error| error.to_string())?.len() != size;
-                if repair {
-                    file.set_len(size).map_err(|error| error.to_string())?;
-                    file.seek(SeekFrom::Start(0))
-                        .map_err(|error| error.to_string())?;
-                    file.write_all(&header).map_err(|error| error.to_string())?;
-                    file.sync_all().map_err(|error| error.to_string())?;
-                }
-                let stamp = Stamp::read(&file)?;
-                // Header repair deliberately requires a bound readback. A normal
-                // save already computed the final digest in the receipt scan.
-                let hash = if repair || source.full_hash.is_none() {
+            // Header repair deliberately requires a bound readback. A normal
+            // save already computed the final digest in the receipt scan.
+            let hash = match source.full_hash.as_deref().filter(|_| !repair) {
+                Some(hash) => hash.to_owned(),
+                None => {
                     crate::audio::inspect_recorded_wav_bound(
-                        file.try_clone().map_err(|error| error.to_string())?,
+                        pinned.try_clone().map_err(|error| error.to_string())?,
                         cancelled,
                         &source.pcm_hash,
                     )?
                     .2
-                } else {
-                    source.full_hash.clone().unwrap()
-                };
-                stamp.require(&directory.required("recording.wav", false)?)?;
-                (relative.join("recording.wav"), stamp, hash)
-            }
+                }
+            };
+            // 読んでいる間の差し替えは、登録の直前の開き直しで比べる。
+            let stamp = AudioStamp::read(&pinned)?;
+            audio_pin = pinned;
+            (relative.join("recording.wav"), stamp, hash)
         };
         mon_core::observation::stage("verifying_audio", None, "bytes");
         let key = mon_core::hash::sha256_hex(
@@ -839,7 +751,6 @@ impl Storage {
             directory: audio_directory.path,
             audio_name,
             audio_stamp,
-            #[cfg(windows)]
             _audio_pin: audio_pin,
             manifest_directory: base,
             manifest_name: proof
@@ -974,8 +885,8 @@ mod tests {
             .read(&base, &session.id, &|| false)
             .expect_err("corrupted published PCM was accepted");
         assert_eq!(error, "録音WAVの確定PCMが変更されています");
-        assert_eq!(cursor.frames, 0);
-        assert_eq!(cursor.sequence, 0);
+        assert_eq!(cursor.prefix.frames, 0);
+        assert_eq!(cursor.prefix.checkpoints, 0);
         assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 
