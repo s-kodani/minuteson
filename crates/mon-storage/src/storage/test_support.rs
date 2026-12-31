@@ -178,7 +178,7 @@ pub mod audio_cleanup {
     }
 }
 
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub mod database;
 
 #[cfg(any(test, feature = "test-support"))]
