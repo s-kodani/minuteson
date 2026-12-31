@@ -1,5 +1,6 @@
 //! Removes what no later preparation reads: interrupted downloads, which are
-//! never resumed, and copies of archives that the app itself carries.
+//! never resumed, and the copies that earlier versions made of the archives that
+//! the app itself carries.
 //! Downloaded archives stay, because another preparation can reuse them.
 use super::*;
 

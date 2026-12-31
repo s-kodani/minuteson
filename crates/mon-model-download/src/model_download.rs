@@ -300,6 +300,7 @@ fn download_macos(
         &members,
         control,
         progress,
+        None,
         &mut |url, size, hash, output, cancelled, report| {
             if let Some(candidate) = candidates.iter().find(|c| c.url == url) {
                 candidate.copy(size, hash, output, cancelled, report)
@@ -309,6 +310,9 @@ fn download_macos(
         },
     )
 }
+
+/// Opens the archive the app carries, which is read where it is.
+type Carried<'a> = dyn FnMut() -> Result<Source, String> + 'a;
 
 type Fetch<'a> = dyn FnMut(
         &str,
@@ -385,10 +389,9 @@ pub fn download_platform_with_control(
             &members,
             control,
             progress,
+            Some(&mut || crate::windows_runtime::open_archive(bundle_root)),
             &mut |url, size, hash, output, cancelled, report| {
-                if url == crate::model_download_recipe::BUNDLED_WINDOWS {
-                    crate::windows_runtime::fetch(bundle_root, size, hash, output, cancelled)
-                } else if let Some(candidate) = candidates.iter().find(|c| c.url == url) {
+                if let Some(candidate) = candidates.iter().find(|c| c.url == url) {
                     candidate.copy(size, hash, output, cancelled, report)
                 } else {
                     transfer::fetch_https(url, size, hash, output, control, report)
@@ -408,17 +411,16 @@ pub fn windows_offline_parity_stage(
     index: &serde_json::Value,
 ) -> Result<DownloadReceipt, String> {
     crate::windows_runtime::validate_recipe(bundle, recipe)?;
-    stage(
+    stage_with_control(
         staging,
         operation,
         recipe,
         hash,
-        &|| false,
+        &[],
+        &DownloadControl::uninterrupted(&|| false),
         &mut |_, _| {},
-        &mut |url, size, sha, output, cancelled, report| {
-            if url == crate::model_download_recipe::BUNDLED_WINDOWS {
-                return crate::windows_runtime::fetch(bundle, size, sha, output, cancelled);
-            }
+        Some(&mut || crate::windows_runtime::open_archive(bundle)),
+        &mut |_, size, sha, output, _, report| {
             let path = Path::new(
                 index[sha]["path"]
                     .as_str()
@@ -458,6 +460,7 @@ fn stage(
         &[],
         &DownloadControl::uninterrupted(cancelled),
         progress,
+        None,
         fetch,
     )
 }
@@ -470,6 +473,7 @@ fn stage_with_control(
     installed_members: &[reuse::Candidate],
     control: &DownloadControl<'_>,
     progress: &mut impl FnMut(u64, u64),
+    mut carried: Option<&mut Carried<'_>>,
     fetch: &mut Fetch<'_>,
 ) -> Result<DownloadReceipt, String> {
     let cancelled = &|| (control.checkpoint)();
@@ -536,11 +540,19 @@ fn stage_with_control(
                 continue;
             }
 
-            {
+            let indices = recipe
+                .sources
+                .iter()
+                .enumerate()
+                .filter_map(|(i, s)| (s.url == source.url).then_some(i))
+                .collect::<Vec<_>>();
+            let bundled = crate::model_download_recipe::is_bundled(&source.url);
+            if let Some(open) = carried.as_mut().filter(|_| bundled) {
+                archive::extract_file(&open()?, None, &payload, recipe, &indices, control)?;
+            } else {
                 let archives = operation.child("archives", false)?;
                 let name = format!("source-{index}.tar");
                 let (mut output, parent) = archives.create(&name)?;
-                let bundled = crate::model_download_recipe::is_bundled(&source.url);
                 let reused = !bundled
                     && archive_reuse::try_copy(
                         root.path(),
@@ -571,19 +583,14 @@ fn stage_with_control(
                     .map_err(|_| "アーカイブを確定できません")?;
                 parent.sync()?;
                 drop(output);
-                let indices = recipe
-                    .sources
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, s)| (s.url == source.url).then_some(i))
-                    .collect::<Vec<_>>();
-                archive::extract(&archives, &name, &payload, recipe, &indices, control)?;
-                if !crate::model_download_recipe::is_bundled(&source.url) {
-                    completed += archive_source.expected_size;
-                }
-                progress(completed, transfer_total);
-                continue;
+                let copy = Source::open(archives.path(), &name)?;
+                archive::extract_file(&copy, Some(&archives), &payload, recipe, &indices, control)?;
             }
+            if !bundled {
+                completed += archive_source.expected_size;
+            }
+            progress(completed, transfer_total);
+            continue;
         }
         let (mut output, parent) = payload.create(&file.relative_path)?;
         let size = file.expected_size.unwrap();
@@ -702,6 +709,10 @@ mod embedded_notice_tests;
 #[path = "model_download/archive_reuse_tests.rs"]
 mod archive_reuse_tests;
 
+#[cfg(all(test, any(target_os = "macos", windows)))]
+#[path = "model_download/carried_archive_tests.rs"]
+mod carried_archive_tests;
+
 #[cfg(test)]
 #[path = "model_download/leftovers_tests.rs"]
 mod leftovers_tests;
@@ -730,6 +741,7 @@ pub fn stage_http_fixture(
         &[],
         control,
         progress,
+        None,
         &mut |url, size, hash, file, _, report| {
             let path = url::Url::parse(url).unwrap();
             let mut url = origin.clone();

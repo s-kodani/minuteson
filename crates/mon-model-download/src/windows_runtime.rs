@@ -5,12 +5,7 @@ use crate::{
     model_download_recipe::{Recipe, BUNDLED_WINDOWS},
     model_inspection::Source,
 };
-use sha2::{Digest, Sha256};
-use std::{
-    fs::File,
-    io::{Read, Write},
-    path::Path,
-};
+use std::{io::Read, path::Path};
 pub fn catalog(root: &Path) -> Result<Vec<u8>, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
     let mut source = Source::open_bundled(&root, "catalog.json")?;
@@ -38,38 +33,10 @@ pub fn validate_recipe(root: &Path, recipe: &Recipe) -> Result<(), String> {
     recipe.review()?;
     Ok(())
 }
-pub fn fetch(
-    root: &Path,
-    size: u64,
-    hash: &str,
-    output: &mut File,
-    cancelled: &dyn Fn() -> bool,
-) -> Result<(), String> {
+/// The runtime archive the app carries. It is checked while it is extracted.
+pub fn open_archive(root: &Path) -> Result<Source, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
-    let mut source = Source::open_bundled(&root, "runtime.tar")?;
-    let mut digest = Sha256::new();
-    let mut count = 0u64;
-    let mut buffer = [0u8; 65536];
-    loop {
-        if cancelled() {
-            return Err("同梱素材の準備を中断しました".into());
-        }
-        let n = source.file.read(&mut buffer).map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
-        }
-        count = count
-            .checked_add(n as u64)
-            .filter(|n| *n <= size)
-            .ok_or("同梱素材が確認容量を超えました")?;
-        output.write_all(&buffer[..n]).map_err(|e| e.to_string())?;
-        digest.update(&buffer[..n]);
-    }
-    if count != size || mon_core::hash::sha256_output_hex(digest.finalize()) != hash {
-        return Err("同梱素材の容量・SHAが一致しません".into());
-    }
-    source.verify()?;
-    output.sync_all().map_err(|e| e.to_string())
+    Source::open_bundled(&root, "runtime.tar")
 }
 // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
 #[allow(dead_code)]
