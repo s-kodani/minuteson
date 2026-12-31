@@ -123,7 +123,7 @@ mod test_profile_guards {
 
 use analysis_flow::commands::{
     get_analysis_flow, get_analysis_preparations, get_current_analysis, get_meeting_analysis_audio,
-    get_ready_analysis_flows, separate_speakers,
+    get_ready_analysis_flows, get_speakers_separated, separate_speakers,
 };
 use analysis_worker::commands::{
     cancel_analysis_job, get_analysis_jobs, get_analysis_notification_jobs,

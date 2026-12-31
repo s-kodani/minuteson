@@ -113,6 +113,7 @@ export interface CommandArguments {
   "add_meeting_tag": { "meetingId": string; "name": string };
   "remove_meeting_tag": { "meetingId": string; "name": string };
   "get_current_analysis": { "meetingId": string };
+  "get_speakers_separated": { "meetingId": string };
   "consolidate_transcript": { "request": unknown };
   "get_voice_matching_preferences": Record<string, never>;
   "get_speaker_completion_preferences": Record<string, never>;
@@ -2075,6 +2076,22 @@ export const commandContracts = {
     "response": {
       "type": "Result<Option<AnalysisPresentation>,mon_contracts::AppError>",
       "ok": "Option<AnalysisPresentation>",
+      "error": "mon_contracts::AppError"
+    }
+  },
+  "get_speakers_separated": {
+    "async": true,
+    "arguments": [
+      {
+        "name": "meeting_id",
+        "wireName": "meetingId",
+        "type": "String",
+        "optional": false
+      }
+    ],
+    "response": {
+      "type": "Result<bool,mon_contracts::AppError>",
+      "ok": "bool",
       "error": "mon_contracts::AppError"
     }
   },

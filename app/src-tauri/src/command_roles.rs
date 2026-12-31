@@ -115,6 +115,7 @@ pub fn permits(command: &str, role: &str) -> bool {
         "add_meeting_tag" => matches!(role, "main"),
         "remove_meeting_tag" => matches!(role, "main"),
         "get_current_analysis" => matches!(role, "main"),
+        "get_speakers_separated" => matches!(role, "main"),
         "consolidate_transcript" => matches!(role, "main"),
         "get_voice_matching_preferences" => matches!(role, "main"),
         "get_speaker_completion_preferences" => matches!(role, "main"),

@@ -259,6 +259,7 @@ mockIPC(async (command, args) => {
     f.hidden=true;return null;
   }
   if(command==="get_analysis_flow"&&f.regenerationFlow?.meetingId===args.meetingId)return clone(f.regenerationFlow);
+  if(command==="get_speakers_separated")return false;
   if(command==="get_transcription_regeneration_target")return {target:null,flow:f.regenerationFlow?{id:f.regenerationFlow.id,lockVersion:f.regenerationFlow.lockVersion}:null};
   if(command==="regenerate_transcription"){
     if(f.captureTest)throw Error("録音前テストの停止・検証・一時音声の解放を完了してください");

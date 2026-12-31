@@ -13,7 +13,6 @@ import { useActionConfirmation } from "./confirmation-service";
 import { SavedEditsCancelled, withConfirmedEdits } from "./confirmed-action";
 import type { RegenerationRequest, RegenerationTarget, SeparationRequest } from "./transcription-regeneration";
 import { diarizationBackend, diarizationInstalled, type DiarizationPreferences } from "./diarization-state";
-import type { Analysis } from "./transcript-state";
 import { transcriptionAdmissions } from "./transcription-admission";
 import { LoadingOverlay } from "./loading-overlay";
 import { errorMessage } from "./app-error";
@@ -154,7 +153,7 @@ export function AnalysisPanel({ meetingId, meetingTitle, hasTranscript = false, 
   };
   const sendRegeneration = (request: RegenerationRequest) => invoke("regenerate_transcription", { request });
   const sendSeparation = (request: SeparationRequest) => invoke("separate_speakers", { request });
-  const speakersSeparated = async () => (await invoke<Analysis | null>("get_current_analysis", { meetingId }))?.speakersSeparated !== false;
+  const speakersSeparated = () => invoke<boolean>("get_speakers_separated", { meetingId });
   const regenerate = (initial = false) => run("文字起こし", async () => {
     if (!sourceAvailable.current) return;
     if (await resumeIntent(regeneration, "transcription", sendRegeneration)) return;

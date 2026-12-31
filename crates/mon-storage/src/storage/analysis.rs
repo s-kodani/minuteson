@@ -322,6 +322,15 @@ impl Storage {
         })
     }
 
+    /// 会議の文字起こしに話者分離を反映したことがあるか。発言は読まない。
+    pub fn speakers_separated(&self, meeting_id: &str) -> Result<bool, String> {
+        let db = self
+            .connection
+            .lock()
+            .map_err(|_| "DBロックを取得できません".to_string())?;
+        super::analysis_flows::speakers_separated(&db, meeting_id)
+    }
+
     pub fn load_visible_analysis(
         &self,
         meeting_id: &str,
@@ -357,10 +366,9 @@ impl Storage {
             }
             return Ok(None);
         };
-        if super::revisions::analysis_content_hash(&transaction, &id)? != content_hash {
-            return Err("解析版の内容が変更されています".into());
-        }
         let analysis = if display_without_playback {
+            // 表示では中身のハッシュを計算しない。確定した版の行はトリガーが変更を禁じ、
+            // 中身は版を写す・固定する・確定するときとバックアップで照合する。
             // A damaged audio commit cannot invalidate confirmed transcript text.
             let mut analysis =
                 read_stored_analysis_content(&transaction, meeting_id, &id, &content_hash)?;
@@ -371,6 +379,12 @@ impl Storage {
             }
             analysis
         } else {
+            super::revisions::verify_revision(
+                &transaction,
+                &id,
+                &content_hash,
+                "解析版の内容が変更されています",
+            )?;
             read_analysis_content(&transaction, meeting_id, &id, &content_hash)?
         };
         present(&transaction, analysis).map(Some)

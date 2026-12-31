@@ -152,3 +152,24 @@ pub(crate) async fn get_current_analysis(
     .await;
     result.map_err(|message| mon_contracts::AppError::from_command("get_current_analysis", message))
 }
+
+/// 「再生成」「話者分離」の確認画面に使う。発言は読まない。
+#[tauri::command]
+pub(crate) async fn get_speakers_separated(
+    window: WebviewWindow,
+    meeting_id: String,
+) -> Result<bool, mon_contracts::AppError> {
+    let result: Result<bool, String> = async move {
+        require_main_window(&window, "Only the main window can read analysis")?;
+
+        let app = window.app_handle().clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            app.state::<Storage>().speakers_separated(&meeting_id)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+    .await;
+    result
+        .map_err(|message| mon_contracts::AppError::from_command("get_speakers_separated", message))
+}

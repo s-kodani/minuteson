@@ -114,6 +114,7 @@ pub const COMMANDS: &[&str] = &[
     "add_meeting_tag",
     "remove_meeting_tag",
     "get_current_analysis",
+    "get_speakers_separated",
     "consolidate_transcript",
     "get_voice_matching_preferences",
     "get_speaker_completion_preferences",

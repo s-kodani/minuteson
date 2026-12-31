@@ -100,6 +100,8 @@ impl Publication {
     }
 }
 
+/// 置き換え対象の版と下書きの印。中身は読まない。
+/// 版の行は確定後に変えられないため、受付では別に中身を照合し、公開では版を写すときに照合する。
 pub(in crate::storage) fn target(
     db: &Transaction<'_>,
     meeting: &str,
@@ -124,9 +126,6 @@ pub(in crate::storage) fn target(
         "SELECT a.id,a.content_hash FROM meetings m JOIN analysis_revisions a ON a.id=m.current_analysis_id AND a.meeting_id=m.id WHERE m.id=?1 AND m.lifecycle IN ('recorded','imported') AND a.publication_state='committed'",
         params![meeting], |r| Ok((r.get(0)?,r.get(1)?)),
     ).optional().map_err(|e|e.to_string())?.ok_or("先に文字起こしを完了してください")?;
-    if super::super::revisions::analysis_content_hash(db, &analysis_id)? != content_hash {
-        return Err("保存済みの文字起こしが変更されています".into());
-    }
     let draft = super::super::drafts::load_draft(db, meeting)?;
     if draft
         .as_ref()
@@ -355,6 +354,15 @@ impl Storage {
             return Err("解析を開始していません".into());
         }
         self.require_data_writable()?;
+        // 利用者が確かめた内容のまま受け付けることを、中身を読んで確かめる。
+        if let Some(target) = &intent.expected.target {
+            super::super::revisions::verify_revision(
+                &tx,
+                &target.analysis_id,
+                &target.content_hash,
+                "保存済みの文字起こしが変更されています",
+            )?;
+        }
         if admission(&tx, intent.meeting_id)? != *intent.expected {
             return Err(
                 "確認後に文字起こしまたは解析状態が変わりました。現在の内容を保持しています。"
