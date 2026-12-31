@@ -45,14 +45,21 @@ struct DatabaseChecks {
     stamp: Option<Stamp>,
     results: HashMap<String, Rc<dyn Any>>,
 }
-/// 音声の削除は、DB 全体の同じ検査を数十回繰り返す。この値がある間は、DB が変わって
-/// いなければ直前の結果を使う。対象は `storage` の接続だけに限る。借用している間は閉じ
-/// られないので、別の DB の接続を同じものと取り違えない。
-pub(super) struct DatabaseScope<'a>(Option<DatabaseChecks>, PhantomData<&'a Storage>);
+/// 削除の操作と起動の確認は、DB 全体の同じ検査を何度も呼ぶ。この値がある間は、DB が変わって
+/// いなければ直前の結果を使う。対象は指定した接続だけに限る。借用している間は閉じられないので、
+/// 別の DB の接続を同じものと取り違えない。
+pub(super) struct DatabaseScope<'a>(Option<DatabaseChecks>, PhantomData<&'a ()>);
 impl<'a> DatabaseScope<'a> {
     pub(super) fn enter(storage: &'a Storage) -> Self {
+        Self::replace(storage.deletion_fence.connection())
+    }
+    /// `Storage` を作る前の起動の確認で使う。
+    pub(super) fn of(db: &'a Connection) -> Self {
+        Self::replace(super::fence::connection_identity(db))
+    }
+    fn replace(connection: usize) -> Self {
         let checks = DatabaseChecks {
-            connection: storage.deletion_fence.connection(),
+            connection,
             stamp: None,
             results: HashMap::new(),
         };
@@ -272,6 +279,18 @@ mod tests {
         assert_eq!((count.after(&db), count.after(&db)), (2, 3));
         db.execute_batch("ROLLBACK").unwrap();
         assert_eq!((count.after(&db), count.after(&db)), (4, 4));
+    }
+
+    #[test]
+    fn a_scope_of_a_connection_also_checks_again_after_a_write_and_a_rollback() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE meetings(title)").unwrap();
+        let _scope = DatabaseScope::of(&db);
+        let count = Counter(Cell::new(0));
+        assert_eq!((count.after(&db), count.after(&db)), (1, 1));
+        db.execute_batch("BEGIN; INSERT INTO meetings VALUES('a'); ROLLBACK")
+            .unwrap();
+        assert_eq!((count.after(&db), count.after(&db)), (2, 2));
     }
 
     #[test]

@@ -211,3 +211,47 @@ fn restore_ledger_cancellation_rolls_back_its_savepoint_even_if_outer_transactio
     );
     assert!(BatchPlan::new(&ids, &|| true).is_err());
 }
+
+#[test]
+fn provenance_ownership_is_checked_once_per_table_and_rejects_another_meetings_record() {
+    use super::super::counted::OWNER_QUERIES;
+    let root = tempfile::tempdir().unwrap();
+    let storage = Storage::open(root.path().into()).unwrap();
+    fixture(&storage, "first");
+    fixture(&storage, "second");
+    let db = storage.connection.lock().unwrap();
+    db.execute_batch("PRAGMA foreign_keys=OFF").unwrap();
+    let archive = Uuid::new_v4().to_string();
+    for (domain, sql) in [
+        ("utterances", "SELECT u.id,a.meeting_id FROM utterances u JOIN analysis_revisions a ON a.id=u.analysis_revision_id"),
+        ("analysis_revisions", "SELECT id,meeting_id FROM analysis_revisions"),
+    ] {
+        let rows: Vec<(String, String)> = db
+            .prepare(sql)
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert!(rows.len() > 1);
+        for (entity, meeting) in rows {
+            db.execute(
+                "INSERT INTO restore_provenance(id,meeting_id,domain,entity_key,source_archive,source_scope,source_key,restore_batch,restored_at) VALUES(?1,?2,?3,?4,?5,'',?4,?5,0)",
+                params![Uuid::new_v4().to_string(), meeting, domain, entity, archive],
+            )
+            .unwrap();
+        }
+    }
+    OWNER_QUERIES.set(0);
+    super::validate_provenance(&db, &|| false).unwrap();
+    assert_eq!(OWNER_QUERIES.get(), 2);
+    db.execute(
+        "INSERT INTO restore_provenance(id,meeting_id,domain,entity_key,source_archive,source_scope,source_key,restore_batch,restored_at)
+         SELECT ?1,?2,domain,entity_key,source_archive,source_scope,?1,restore_batch,0 FROM restore_provenance LIMIT 1",
+        params![Uuid::new_v4().to_string(), Uuid::new_v4().to_string()],
+    )
+    .unwrap();
+    assert!(super::validate_provenance(&db, &|| false)
+        .unwrap_err()
+        .contains("別会議"));
+}

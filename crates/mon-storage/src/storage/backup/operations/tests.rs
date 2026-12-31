@@ -1025,3 +1025,50 @@ fn backup_and_restore_progress_uses_existing_stages_and_never_moves_back() {
         ]
     );
 }
+
+#[test]
+fn a_backup_and_an_additive_restore_read_each_database_only_as_often_as_needed() {
+    use super::super::counted::*;
+    let read = || {
+        [
+            &PROVENANCE_COMMITS,
+            &DESTINATION_ID_READS,
+            &DATABASE_CHECKS,
+            &DATABASE_HASHES,
+        ]
+        .map(|counter| counter.replace(0))
+    };
+    let (_root, source) = voice_source();
+    let output = tempfile::tempdir().unwrap();
+    let path = output.path().join("counted.monbackup");
+    read();
+    source
+        .create_backup_archive(&path, &crate::storage::test_support::never_cancelled)
+        .unwrap();
+    let backup = read();
+    let f = fixture();
+    read();
+    let selected = f
+        .target
+        .prepare_additive_restore(
+            &f.path,
+            &crate::storage::test_support::never_cancelled,
+            &|_| {},
+        )
+        .unwrap();
+    let selection = read();
+    selected
+        .publish(
+            &f.target,
+            &selected.preview().confirmation_id,
+            &crate::storage::test_support::never_cancelled,
+            &|_| {},
+        )
+        .unwrap();
+    // [由来の確定, 保存先の既存IDの読み出し, DB全体の検査, DBファイルのハッシュ]。
+    // 検査は、作り直したDB（バックアップと確定）と、展開した確認用DBと復元DB（選択）だけ。
+    assert_eq!(
+        (backup, selection, read()),
+        ([0, 0, 1, 0], [1, 0, 2, 0], [1, 2, 1, 0])
+    );
+}

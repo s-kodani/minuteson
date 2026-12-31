@@ -21,7 +21,7 @@ struct Local {
     expected_schema: Vec<(String, String, String)>,
     intent: String,
 }
-struct Saved {
+pub(super) struct Saved {
     state: String,
     registry: Option<Identity>,
     control: Option<(String, String)>,
@@ -156,7 +156,7 @@ impl Local {
             intent,
         };
         local.guard(p)?;
-        local.saved()?;
+        local.saved(p)?;
         Ok(Some(local))
     }
     fn guard(&self, p: &Placement<'_>) -> Result<(), String> {
@@ -172,7 +172,18 @@ impl Local {
         }
         Ok(())
     }
-    fn saved(&self) -> Result<Saved, String> {
+    // 台帳の中身は、ファイルID・サイズ・更新日時が変わったときだけ読み直す。
+    fn saved(&self, p: &Placement<'_>) -> Result<std::sync::Arc<Saved>, String> {
+        if let Some((proof, saved)) = p.handoff.borrow().as_ref() {
+            if *proof == self.proof {
+                return Ok(saved.clone());
+            }
+        }
+        let saved = std::sync::Arc::new(self.read_saved()?);
+        p.handoff.replace(Some((self.proof.clone(), saved.clone())));
+        Ok(saved)
+    }
+    fn read_saved(&self) -> Result<Saved, String> {
         let (count,intent,sha,j,h):(i64,String,String,String,String)=self.db.query_row("SELECT (SELECT count(*) FROM handoff),intent,intent_hash,journal_identity,journal_hash FROM handoff WHERE id=1 AND length(CAST(intent AS BLOB))<=65536 AND length(journal_identity)<=512",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).map_err(|e|e.to_string())?;
         if count != 1
             || intent != self.intent
@@ -181,6 +192,11 @@ impl Local {
         {
             return Err("移行先台帳の所有・確認対象が一致しません".into());
         }
+        #[cfg(test)]
+        super::LEDGER_INSPECTIONS.set((
+            super::LEDGER_INSPECTIONS.get().0,
+            super::LEDGER_INSPECTIONS.get().1 + 1,
+        ));
         let integrity: String = self
             .db
             .query_row("PRAGMA integrity_check", [], |r| r.get(0))
@@ -218,6 +234,8 @@ impl Local {
         })
     }
     fn committed(&mut self, p: &Placement<'_>) -> Result<(), String> {
+        // 書き込んだ後は、時刻とサイズが同じに見えても読み直す。
+        p.handoff.replace(None);
         crate::native_fs::sync_handle(&self.file).map_err(|e| e.to_string())?;
         crate::native_fs::sync_handle(&p.root).map_err(|e| e.to_string())?;
         let proof = ControlProof::read(
@@ -285,7 +303,7 @@ pub(super) fn allowed(p: &Placement<'_>) -> Result<Vec<&'static str>, String> {
     let Some(local) = Local::open(p, false)? else {
         return Ok(vec![]);
     };
-    let saved = local.saved()?;
+    let saved = local.saved(p)?;
     let mut allowed = vec![JOURNAL];
     if saved.registry.is_some() {
         local.registry_file(p, &saved)?;
@@ -315,7 +333,7 @@ impl Placement<'_> {
         self.require_pending()?;
         self.verify_handoff(handoff, cancelled)?;
         let mut local = Local::open(self, true)?.ok_or("移行先台帳を作成できません")?;
-        let mut saved = local.saved()?;
+        let mut saved = local.saved(self)?;
         if saved.state == "installed" {
             local.verify_installed(self, &saved)?;
             handoff.check_compatible(
@@ -330,7 +348,7 @@ impl Placement<'_> {
             return Ok(HistoryReceipt {
                 operation_id: self.pending.operation_id.clone(),
                 state: "installed".into(),
-                control_hash: saved.control.unwrap().1,
+                control_hash: saved.control.as_ref().unwrap().1.clone(),
             });
         }
         if saved.state == "pending" {
@@ -356,7 +374,7 @@ impl Placement<'_> {
             local.guard(self)?;
             local.db.execute("UPDATE handoff SET registry_identity=?1,registry_hash=?2,state='owned' WHERE id=1 AND state='pending'",params![identity,hash(identity.as_bytes())]).map_err(|e|e.to_string())?;
             local.committed(self)?;
-            saved = local.saved()?;
+            saved = local.saved(self)?;
         }
         let mut output = local.registry_file(self, &saved)?;
         check(cancelled)?;
@@ -374,7 +392,8 @@ impl Placement<'_> {
         // Identity and the complete new plan are durable before any truncation.
         image.write_owned(&mut output, cancelled)?;
         crate::native_fs::sync_handle(&self.root).map_err(|e| e.to_string())?;
-        local.registry_file(self, &local.saved()?)?;
+        let current = local.saved(self)?;
+        local.registry_file(self, &current)?;
         verify_registry_image(
             &self.pending.target,
             &self.pending.target.join(REGISTRY),
@@ -398,7 +417,8 @@ impl Placement<'_> {
             )
             .map_err(|e| e.to_string())?;
         local.committed(self)?;
-        local.verify_installed(self, &local.saved()?)?;
+        let current = local.saved(self)?;
+        local.verify_installed(self, &current)?;
         Ok(HistoryReceipt {
             operation_id: self.pending.operation_id.clone(),
             state: "installed".into(),
@@ -429,13 +449,16 @@ impl Placement<'_> {
 
 pub(super) fn installed_control(p: &Placement<'_>) -> Result<(String, String, Identity), String> {
     let local = Local::open(p, false)?.ok_or("移行先の履歴台帳が欠落しています")?;
-    let saved = local.saved()?;
+    let saved = local.saved(p)?;
     local.verify_installed(p, &saved)?;
-    let (json, hash) = saved.control.ok_or("履歴の制御記録がありません")?;
+    let (json, hash) = saved.control.clone().ok_or("履歴の制御記録がありません")?;
     Ok((
         json,
         hash,
-        saved.registry.ok_or("履歴台帳の所有証拠がありません")?,
+        saved
+            .registry
+            .clone()
+            .ok_or("履歴台帳の所有証拠がありません")?,
     ))
 }
 
@@ -447,7 +470,7 @@ pub(super) fn admitted_registry(
     registry: &Identity,
 ) -> Result<(), String> {
     let local = Local::open(p, false)?.ok_or("承認済みの履歴台帳が欠落しています")?;
-    let saved = local.saved()?;
+    let saved = local.saved(p)?;
     if saved.state != "installed"
         || saved.control.as_ref().is_none_or(|c| c.1 != control)
         || saved.registry.as_ref() != Some(registry)
@@ -460,13 +483,13 @@ pub(super) fn admitted_registry(
 
 pub(super) fn admitted_control(p: &Placement<'_>, expected: &str) -> Result<String, String> {
     let local = Local::open(p, false)?.ok_or("承認済みの履歴台帳がありません")?;
-    let saved = local.saved()?;
+    let saved = local.saved(p)?;
     if saved.state != "installed" || saved.control.as_ref().is_none_or(|c| c.1 != expected) {
         return Err("承認済みの制御記録が一致しません".into());
     }
     local.registry_file(p, &saved)?;
     local.guard(p)?;
-    Ok(saved.control.ok_or("制御記録がありません")?.0)
+    Ok(saved.control.clone().ok_or("制御記録がありません")?.0)
 }
 
 #[cfg(all(any(unix, windows), any(test, feature = "test-support")))]

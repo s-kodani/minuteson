@@ -93,6 +93,27 @@ const CAPACITY_RESERVE: u64 = 16 * 1024 * 1024;
 #[cfg(test)]
 thread_local!(static HASHED: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) });
 
+// 試験で、追加復元とバックアップがDBを読む・確定する回数を数える。
+#[cfg(test)]
+pub(in crate::storage::backup) mod counted {
+    use std::cell::Cell;
+    thread_local! {
+        /// 復元DBへの由来の記録の確定。
+        pub static PROVENANCE_COMMITS: Cell<usize> = const { Cell::new(0) };
+        /// 由来の所属を確かめる問い合わせ。
+        pub static OWNER_QUERIES: Cell<usize> = const { Cell::new(0) };
+        /// 保存先の既存IDの読み出し。
+        pub static DESTINATION_ID_READS: Cell<usize> = const { Cell::new(0) };
+        /// DB全体の検査。
+        pub static DATABASE_CHECKS: Cell<usize> = const { Cell::new(0) };
+        /// DBファイル全体のハッシュ。
+        pub static DATABASE_HASHES: Cell<usize> = const { Cell::new(0) };
+    }
+    pub fn add(counter: &'static std::thread::LocalKey<Cell<usize>>) {
+        counter.set(counter.get() + 1);
+    }
+}
+
 fn record_hash(_size: u64) {
     #[cfg(test)]
     HASHED.with_borrow_mut(|hashed| hashed.push(_size));
@@ -172,8 +193,8 @@ pub(crate) struct Snapshot<'a> {
     // Drop stage before unlocking; only this operation's unpublished files go away.
     stage: scratch::Stage,
     pub(super) database: PathBuf,
-    pub(super) database_hash: String,
-    pub(super) database_size: u64,
+    // 写しを作った時点のサイズ・更新日時・ファイルID。
+    database_stamp: Metadata,
     pub(super) assets: Vec<StagedAsset>,
     pub(super) meetings: Vec<Meeting>,
     contents: contents::Contents,
@@ -360,12 +381,13 @@ impl Storage {
         }
         mon_core::observation::stage("checking_source", None, "bytes");
         drop(db);
-        let (database_size, database_hash) = digest_file(&database, cancelled)?;
+        check_cancelled(cancelled)?;
+        let database_stamp =
+            crate::native_fs::symlink_metadata(&database).map_err(|e| e.to_string())?;
         Ok(Snapshot {
             stage,
             database,
-            database_hash,
-            database_size,
+            database_stamp,
             assets: staged,
             meetings,
             deleted_audio,
@@ -449,9 +471,10 @@ fn snapshot_database_at(
 
 impl Snapshot<'_> {
     fn verify_control(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
-        if digest_file(&self.database, cancelled)?
-            != (self.database_size, self.database_hash.clone())
-        {
+        if !same_file(
+            &self.database_stamp,
+            &crate::native_fs::symlink_metadata(&self.database).map_err(|e| e.to_string())?,
+        ) {
             return Err("一時DBスナップショットが変更されています".into());
         }
         self.deleted_audio.verify(
@@ -518,6 +541,8 @@ fn validate_database_contents(
     db: &mut Connection,
     cancelled: &impl Fn() -> bool,
 ) -> Result<(), String> {
+    #[cfg(test)]
+    counted::add(&counted::DATABASE_CHECKS);
     super::model_profiles::portable::export(db, cancelled)?;
     ledger::validate_provenance(db, cancelled)?;
     let result: String = db
@@ -799,6 +824,8 @@ fn stream_buffered(
     Ok((size, mon_core::hash::sha256_output_hex(hash.finalize())))
 }
 
+// 試験で、置いたファイルや台帳の中身を確かめる。
+#[cfg(any(test, all(feature = "test-support", target_os = "macos")))]
 fn digest_file(path: &Path, cancelled: &impl Fn() -> bool) -> Result<(u64, String), String> {
     digest_file_with(path, |file, size| stream(file, None, size, cancelled))
 }
@@ -807,6 +834,10 @@ fn digest_file_with(
     path: &Path,
     read: impl FnOnce(&mut File, u64) -> Result<(u64, String), String>,
 ) -> Result<(u64, String), String> {
+    #[cfg(test)]
+    if path.extension().is_some_and(|e| e == "sqlite3") {
+        counted::add(&counted::DATABASE_HASHES);
+    }
     let (mut file, before) = open_source(path)?;
     let result = read(&mut file, before.len())?;
     if !same_file(

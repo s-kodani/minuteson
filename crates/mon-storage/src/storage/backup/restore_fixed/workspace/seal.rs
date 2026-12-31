@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 pub(in crate::storage::backup) struct SealedWorkspace {
     database: Connection,
     stage: scratch::Stage,
-    database_proof: (u64, String),
+    database_stamp: Metadata,
     identity_proof: (String, String, i64),
     batch_id: String,
     archive_id: String,
@@ -186,16 +186,30 @@ impl SealedWorkspace {
                 ))
             }
         };
-        let database = ids
+        #[cfg_attr(not(test), allow(unused_mut))]
+        let mut database = ids
             .source()
             .contents
             .write_database(&image, &map, &paths, check)?;
+        #[cfg(test)]
+        database
+            .commit_hook(Some(|| {
+                use super::super::super::counted;
+                counted::add(&counted::PROVENANCE_COMMITS);
+                false
+            }))
+            .map_err(|e| e.to_string())?;
+        // 1行ずつ確定すると行ごとにディスクへ同期するので、まとめて1回で確定する。
+        let provenance = database
+            .unchecked_transaction()
+            .map_err(|e| e.to_string())?;
         ids.visit_mappings(check, |m| {
             if !super::super::super::ledger::valid_domain(&m.domain) {return Ok(());}
             let meeting=if m.domain=="meetings" {Some(m.target.clone())} else if m.scope.is_empty() {None} else {Some(ids.get("meetings","",&m.scope)?)};
             database.execute("INSERT INTO restore_provenance(id,meeting_id,domain,entity_key,source_archive,source_scope,source_key,restore_batch,restored_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![Uuid::new_v4().to_string(),meeting,m.domain,m.target,ids.archive_id,m.scope,m.source,ids.batch_id,now_ms()?]).map_err(|e|e.to_string())?;
             Ok(())
         })?;
+        provenance.commit().map_err(|e| e.to_string())?;
         let mut sources = BTreeMap::new();
         for entry in &ids.source().manifest.entries {
             check_cancelled(check)?;
@@ -220,17 +234,18 @@ impl SealedWorkspace {
         let bytes = verify_assets(&database, &sources, check)?;
         inventory(stage.path(), check)?;
         database.close().map_err(|(_, e)| e.to_string())?;
-        let proof = digest_file(&image, check)?;
+        // 作った内容は上で検査した。以後は中身を読まず、同じファイルのままかを比べる。
+        let stamp = crate::native_fs::symlink_metadata(&image).map_err(|e| e.to_string())?;
         let database = read_only(&image)?;
-        let required_bytes = proof
-            .0
+        let required_bytes = stamp
+            .len()
             .checked_mul(2)
             .and_then(|n| n.checked_add(bytes))
             .ok_or("復元容量が範囲外です")?;
         let result = Self {
             database,
             stage,
-            database_proof: proof,
+            database_stamp: stamp,
             identity_proof: super::super::super::ledger::BatchPlan::new(ids, check)?.proof(),
             batch_id: ids.batch_id.clone(),
             archive_id: ids.archive_id.clone(),
@@ -273,15 +288,20 @@ impl SealedWorkspace {
         let owned = root(&self.stage)?;
         let image = owned.join("fixed.sqlite3");
         regular(&image)?;
-        if digest_file(&image, check)? != self.database_proof {
+        if !self.same_database(&image)? {
             return Err("検証済み復元DBが変更されています".into());
         }
         verify_assets(&self.database, &self.sources, check)?;
         inventory(&owned, check)?;
-        if digest_file(&image, check)? != self.database_proof {
+        if !self.same_database(&image)? {
             return Err("復元再検査中にDBが変更されています".into());
         }
         Ok(())
+    }
+
+    fn same_database(&self, image: &Path) -> Result<bool, String> {
+        let now = crate::native_fs::symlink_metadata(image).map_err(|e| e.to_string())?;
+        Ok(same_file(&self.database_stamp, &now))
     }
 
     pub(in crate::storage::backup) fn required_bytes(&self) -> u64 {
