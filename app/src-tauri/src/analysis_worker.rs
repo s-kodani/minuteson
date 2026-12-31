@@ -3,6 +3,7 @@
 use crate::storage::{JobSnapshot, Storage};
 use mon_admission::{Admission, RecordingRefusal};
 use mon_core::operation::NoticeAdmission;
+use std::cell::RefCell;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -149,7 +150,12 @@ impl AnalysisController {
                     emit(app, job.clone());
                     let stopping = || controller.shutting_down();
                     let storage = app.state::<Storage>();
-                    let progress = |job| emit(app, job);
+                    let announced = RefCell::new(job.clone());
+                    let progress = |job: JobSnapshot| {
+                        let event = job_event(&announced.borrow(), &job);
+                        announced.replace(job.clone());
+                        emit_as(app, event, job);
+                    };
                     let context =
                         job_context::JobContext::new(&storage, &job, &stopping, &progress, app);
                     let runner = runners::get(job.kind);
@@ -319,7 +325,78 @@ fn remove_old_data(app: &AppHandle, storage: &Storage, stopping: &impl Fn() -> b
     );
 }
 
+const JOB_CHANGED: &str = "analysis-job-changed";
+/// 進み具合だけの変化。画面は中身で表示を更新し、処理の一覧を読み直さない。
+const JOB_PROGRESS: &str = "analysis-job-progress";
+
+/// 直前に知らせた内容から、完了した量のほかが変わったかで、知らせ方を分ける。
+fn job_event(previous: &JobSnapshot, job: &JobSnapshot) -> &'static str {
+    let advanced = JobSnapshot {
+        completed_units: job.completed_units,
+        total_units: job.total_units,
+        execution_progress: job.execution_progress.clone(),
+        updated_at: job.updated_at,
+        ..previous.clone()
+    };
+    if advanced == *job {
+        JOB_PROGRESS
+    } else {
+        JOB_CHANGED
+    }
+}
+
 fn emit(app: &AppHandle, job: JobSnapshot) {
+    emit_as(app, JOB_CHANGED, job);
+}
+
+fn emit_as(app: &AppHandle, event: &str, job: JobSnapshot) {
     crate::internal_logs::job(&job);
-    let _ = app.emit("analysis-job-changed", job);
+    let _ = app.emit(event, job);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn job(patch: serde_json::Value) -> JobSnapshot {
+        let mut value = serde_json::json!({
+            "id": "job", "meetingId": "meeting", "kind": "transcription", "state": "running",
+            "operationId": "operation", "inputHash": "input", "specHash": "spec",
+            "completedUnits": 0, "totalUnits": null, "errorCode": null, "createdAt": 1, "updatedAt": 1,
+            "outputAnalysisId": null, "pauseReason": null, "retryOfJobId": null, "attempt": 1,
+        });
+        value
+            .as_object_mut()
+            .unwrap()
+            .extend(patch.as_object().unwrap().clone());
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn only_a_change_of_amounts_done_is_announced_as_progress() {
+        let frames = serde_json::json!({"phase": "reazon_continuous", "completed": 1, "total": 2,
+            "phaseCompleted": 0, "phaseTotal": 2});
+        let previous = job(serde_json::json!({"executionProgress": frames}));
+        for progress in [
+            job(serde_json::json!({"completedUnits": 1, "totalUnits": 3, "updatedAt": 2})),
+            job(serde_json::json!({})),
+        ] {
+            assert_eq!(job_event(&previous, &progress), "analysis-job-progress");
+        }
+        for change in [
+            serde_json::json!({"state": "pausing"}),
+            serde_json::json!({"state": "succeeded", "completedUnits": 1}),
+            serde_json::json!({"pauseReason": "user"}),
+            serde_json::json!({"errorCode": "failed"}),
+            serde_json::json!({"outputAnalysisId": "analysis"}),
+            serde_json::json!({"attempt": 2}),
+            serde_json::json!({"id": "other"}),
+        ] {
+            assert_eq!(
+                job_event(&previous, &job(change.clone())),
+                "analysis-job-changed",
+                "{change}"
+            );
+        }
+    }
 }

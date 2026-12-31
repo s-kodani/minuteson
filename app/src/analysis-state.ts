@@ -47,6 +47,20 @@ export interface AnalysisJob {
   attempt: number;
 }
 
+/** 進み具合だけの通知（`analysis-job-progress`）を、手元の同じ処理へ反映する。
+ *  一覧にない処理や状態の違う通知は、状態の変化の通知と読み直しで扱うので使わない。 */
+export function withJobProgress<T extends AnalysisJob>(jobs: T[], progress: unknown): T[] {
+  const next = progress as Partial<AnalysisJob> | null;
+  let applied = false;
+  const result = jobs.map(job => {
+    if (!next || job.id !== next.id || job.state !== next.state || job.attempt !== next.attempt
+      || !(next.completedUnits! >= job.completedUnits)) return job;
+    applied = true;
+    return { ...job, completedUnits: next.completedUnits!, totalUnits: next.totalUnits ?? null, executionProgress: next.executionProgress };
+  });
+  return applied ? result : jobs;
+}
+
 export function jobLabel(state: string): string {
   return ({ queued: "待機", running: "解析中", pausing: "停止処理中", paused: "一時停止", interrupted: "中断", succeeded: "完了", failed: "失敗", cancelled: "取消済み" } as Record<string, string>)[state] ?? state;
 }

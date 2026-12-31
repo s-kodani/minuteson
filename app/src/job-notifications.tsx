@@ -1,3 +1,4 @@
+import { withJobProgress } from "./analysis-state";
 import { invoke, isTauri } from "./ipc.ts";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -185,6 +186,9 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
     });
     const refresh = async () => { await observation.refresh(); };
     refreshRef.current = refresh;
+    void listen<unknown>("analysis-job-progress", event => {
+      if (!disposed) setProgressJobs(prior => withJobProgress(prior, event.payload));
+    }).then(stop => { if (disposed) stop(); else stops.push(stop); }).catch(() => {});
     void listen<unknown>("minutes-runtime-progress", event => {
       if (disposed) return;
       setRuntime(prior => {

@@ -30,5 +30,16 @@ async (page,capturePath)=>{
   await page.screenshot({path:capturePath("minutes-progress-toast.png")});
   await page.evaluate(()=>window.__mon.startRelease());
   await page.waitForFunction(()=>!document.querySelector(".meeting-detail-status")?.innerText.includes("操作を実行中"));
-  return {passed:2,results:["generation admission stays quiet without changing title typography or enabling duplicate submission","pending minutes preparation collapses after five seconds with a rotating ring and no dash"]};
+  // 生成の進み具合だけの通知は、議事録の欄と進行中の処理を、読み直さずに更新する。
+  await page.evaluate(()=>{const data=window.__mon;data.trackMinutesJobs=true;Object.assign(data.jobs.at(-1),{state:"running",completedUnits:0,totalUnits:3});data.emitPlain("analysis-job-changed",structuredClone(data.jobs.at(-1)));});
+  const status=page.locator(".minutes-generation-status"),row=count=>common.getByText(`議事録生成 · 解析中 ${count}`).first().waitFor({state:"attached"});
+  await status.filter({hasText:"0 / 3"}).waitFor();await row("0 / 3");
+  await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now())+1000));
+  await page.evaluate(()=>{const bridge=window.__TAURI_INTERNALS__,invoke=bridge.invoke.bind(bridge);window.monJobReads=[];
+    bridge.invoke=(command,args)=>{if(["get_analysis_notification_jobs","get_analysis_jobs","get_ready_analysis_flows"].includes(command))window.monJobReads.push(command);return invoke(command,args);};
+    const job=window.__mon.jobs.at(-1);job.completedUnits=2;job.updatedAt++;window.__mon.emitPlain("analysis-job-progress",structuredClone(job));});
+  await status.filter({hasText:"2 / 3"}).waitFor();await row("2 / 3");
+  const jobReads=await page.evaluate(()=>window.monJobReads);
+  check(jobReads.length===0,`a progress event reread ${jobReads.join(",")}`);
+  return {passed:3,results:["minutes progress events update both displays without rereading","generation admission stays quiet without changing title typography or enabling duplicate submission","pending minutes preparation collapses after five seconds with a rotating ring and no dash"]};
 }
