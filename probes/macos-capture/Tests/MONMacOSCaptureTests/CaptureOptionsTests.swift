@@ -123,15 +123,18 @@ final class CaptureOptionsTests: XCTestCase {
   }
 
   func testUntilStoppedRequiresBothControlsAndRejectsDurationInEitherOrder() {
-    for arguments in [
-      recording, recording + ["--stop-on-file"],
-      recording + ["--parent-pid", "1234"],
-      controlled + recording + ["--duration", "30"],
-      ["--duration", "30"] + recording + controlled,
-      ["--stop-on-file", "--parent-pid", "0"] + recording,
-      ["--stop-on-file", "--parent-pid", "-1"] + recording,
-    ] {
-      XCTAssertThrowsError(try Options.parse(output + arguments))
+    // 1 つのリテラルに + を並べると型推論が終わらないので、録音の引数の前後に足す分だけを並べる。
+    let cases: [(before: [String], after: [String])] = [
+      ([], []), ([], ["--stop-on-file"]),
+      ([], ["--parent-pid", "1234"]),
+      (controlled, ["--duration", "30"]),
+      (["--duration", "30"], controlled),
+      (["--stop-on-file", "--parent-pid", "0"], []),
+      (["--stop-on-file", "--parent-pid", "-1"], []),
+    ]
+    for (before, after) in cases {
+      let arguments: [String] = output + before + recording + after
+      XCTAssertThrowsError(try Options.parse(arguments))
     }
   }
 
