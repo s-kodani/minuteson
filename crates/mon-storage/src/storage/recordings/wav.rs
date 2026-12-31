@@ -543,6 +543,8 @@ impl Storage {
             )
         } else {
             let mut pinned = source.file;
+            // Windows 以外は、照合してからここまでの書き込みを防げないので比べる。
+            source.stamp.require(&pinned)?;
             let actual = pinned.header()?;
             let repair = actual.as_slice() != header
                 || pinned.metadata().map_err(|error| error.to_string())?.len() != size;
