@@ -1,5 +1,5 @@
 import { recoveryMeetingState, type RecoverySnapshot } from "./recording-recovery-state.ts";
-import type { BridgeState } from "./session";
+import type { BridgeState, RecordingStatus } from "./session";
 import { meetingDiagnosticSummary, type MeetingDiagnostic } from "./meeting-diagnostics.ts";
 
 interface MeetingStatusSource {
@@ -10,7 +10,7 @@ interface MeetingStatusSource {
 
 // Presentation only. Never repair persisted sessions, grant permission to
 // restart/delete, or treat a stored lifecycle as proof of a running helper.
-export function meetingStatusLabel(meeting: MeetingStatusSource, state: BridgeState, recovery?: RecoverySnapshot | null, diagnostics?: readonly MeetingDiagnostic[]): string {
+export function meetingStatusLabel(meeting: MeetingStatusSource, state: BridgeState<RecordingStatus>, recovery?: RecoverySnapshot | null, diagnostics?: readonly MeetingDiagnostic[]): string {
   const diagnostic = meetingDiagnosticSummary(diagnostics);
   if (diagnostic && diagnostic.reason !== "audio_recovery") return diagnostic.label;
   const item = recoveryMeetingState(recovery ?? null, meeting.id);

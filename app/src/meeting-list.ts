@@ -20,9 +20,11 @@ export function useMeetingList() {
   const read = useRef(0);
   const reading = useRef(0);
   const readAt = useRef(Number.NEGATIVE_INFINITY);
+  const stale = useRef(false);
   const refresh = useCallback(async (readRows = () => invoke<CaptureMeeting[]>("list_meetings")) => {
     if (!isTauri()) return;
     const epoch = ++read.current;
+    stale.current = false;
     reading.current++;
     readAt.current = performance.now();
     void refreshMeetingTags();
@@ -47,6 +49,9 @@ export function useMeetingList() {
     void refresh();
     return true;
   }, [refresh]);
+  /** 一覧を表示していない間に中身が変わった印を付ける。`refreshIfStale` が1回だけ読み直す。 */
+  const markStale = useCallback(() => { stale.current = true; }, []);
+  const refreshIfStale = useCallback(() => { if (stale.current) void refresh(); }, [refresh]);
   useEffect(() => () => { ++read.current; }, []);
   const byMeeting = useMemo(() => {
     const grouped = new Map<string | null, MeetingDiagnostic[]>();
@@ -57,5 +62,5 @@ export function useMeetingList() {
     }
     return grouped;
   }, [diagnostics]);
-  return { meetings, status, error, byMeeting, diagnosticError, refresh, revalidate };
+  return { meetings, status, error, byMeeting, diagnosticError, refresh, revalidate, markStale, refreshIfStale };
 }

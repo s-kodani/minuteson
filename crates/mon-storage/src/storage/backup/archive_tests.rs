@@ -197,8 +197,11 @@ fn format10_to_12_archives_restore_with_tags_and_other_pairs_are_refused() {
     let out = tempfile::tempdir().unwrap();
     let (current, _) = write(&source, out.path());
     let archive = verified(&current, out.path());
-    assert_eq!(archive.manifest.format_version, 13);
-    assert_eq!(archive.manifest.schema_version, 47);
+    assert_eq!(
+        archive.manifest.format_version,
+        crate::current_formats::BACKUP
+    );
+    assert_eq!(archive.manifest.schema_version, SCHEMA_VERSION);
     // 11/45 は、実行ファイルのないモデルを扱う前のアプリが書き出した組。
     for (format, schema) in [(10, 44), (11, 45), (12, 46)] {
         let mut old = archive.manifest.clone();
@@ -461,7 +464,10 @@ fn tags_round_trip_through_backup_and_merge_into_existing_spellings_without_orph
     let out = tempfile::tempdir().unwrap();
     let (path, _) = write(&source, out.path());
     let archive = verified(&path, out.path());
-    assert_eq!(archive.manifest.format_version, 13);
+    assert_eq!(
+        archive.manifest.format_version,
+        crate::current_formats::BACKUP
+    );
     let contents: Value = serde_json::from_slice(&payloads(&archive)[0]).unwrap();
     assert_eq!(contents["meetings"][0]["tags"], json!(["QBR", "定例"]));
 

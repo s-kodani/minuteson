@@ -5,7 +5,7 @@
 use super::{schema_40::Layout, schema_45, *};
 
 pub(super) const PREVIOUS_VERSION: usize = schema_45::SCHEMA_VERSION;
-/// この版の会議DB形式。現行は schema_47 が受け持つ。
+/// この版の会議DB形式。
 pub(super) const SCHEMA_VERSION: usize = 46;
 
 pub(super) fn current_sql(layout: Layout) -> String {

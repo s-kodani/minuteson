@@ -210,6 +210,108 @@ fn future_changed_or_missing_current_schema_stamp_is_not_repaired() {
 }
 
 #[test]
+fn fresh_databases_are_the_current_format_and_unlisted_versions_are_refused() {
+    for version in [38, SCHEMA_VERSION as i64 + 1] {
+        let mut db = Connection::open_in_memory().unwrap();
+        initialize_database(&mut db).unwrap();
+        assert_eq!(
+            current_schema::current_layout(&db).unwrap(),
+            schema_40::Layout::Lf
+        );
+        db.execute("UPDATE schema_migrations SET version=?1", [version])
+            .unwrap();
+        let expected = format!(
+            "非対応の会議DB形式です。元のデータを保持しています（記録された形式版: {version}、対応形式版: {SCHEMA_VERSION}）"
+        );
+        for error in [
+            current_schema::migrate(&mut db).map_err(|error| error.to_string()),
+            current_schema::verify_startup(&db).map_err(|error| error.to_string()),
+            initialize_database(&mut db).map_err(|error| error.to_string()),
+            verify_database_schema(&db).map_err(|error| error.to_string()),
+        ] {
+            assert!(error.is_err(), "{version}");
+        }
+        assert_eq!(
+            current_schema::verify_startup(&db).unwrap_err().to_string(),
+            expected
+        );
+        db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA query_only=ON")
+            .unwrap();
+        assert!(current_schema::verify_readonly_previous(&db).is_err());
+        assert_eq!(
+            deletion::database::trusted_schema(&db).unwrap_err(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn schema_file_matches_the_frozen_checksums_of_the_current_format() {
+    // schema.sql を変えるときは、番号を上げて新しい形式を足す。
+    for layout in [schema_40::Layout::Lf, schema_40::Layout::Crlf] {
+        assert_eq!(
+            mon_core::hash::sha256_hex(canonical_sql(layout).unwrap().as_bytes()),
+            current_schema::checksum_for(layout),
+            "{layout:?}"
+        );
+    }
+}
+
+#[test]
+fn released_backup_and_database_format_pairs_stay_listed() {
+    for released in [
+        (8, 39),
+        (8, 40),
+        (8, 41),
+        (8, 42),
+        (9, 43),
+        (10, 44),
+        (11, 45),
+        (12, 46),
+        (13, 47),
+    ] {
+        assert!(
+            SCHEMAS
+                .iter()
+                .any(|schema| (schema.backup_format, schema.version) == released),
+            "{released:?}"
+        );
+    }
+}
+
+#[test]
+fn every_listed_format_is_read_and_upgraded_to_the_current_one() {
+    let versions: Vec<_> = SCHEMAS.iter().map(|schema| schema.version).collect();
+    assert_eq!(versions, (39..=SCHEMA_VERSION).collect::<Vec<_>>());
+    for version in versions {
+        for layout in [schema_40::Layout::Lf, schema_40::Layout::Crlf] {
+            let sql = schema_sql(version, layout).unwrap();
+            let mut db = Connection::open_in_memory().unwrap();
+            db.execute_batch(&sql).unwrap();
+            db.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+            db.execute(
+                "INSERT INTO schema_migrations VALUES(?1,?2,0)",
+                params![version as i64, mon_core::hash::sha256_hex(sql.as_bytes())],
+            )
+            .unwrap();
+            current_schema::verify_startup(&db).unwrap();
+            if version < SCHEMA_VERSION {
+                db.execute_batch("PRAGMA query_only=ON").unwrap();
+                assert_eq!(
+                    current_schema::verify_readonly_previous(&db).unwrap(),
+                    (version, layout)
+                );
+                db.execute_batch("PRAGMA query_only=OFF").unwrap();
+            }
+            // 移行は、各版の固定の照合値と一致するDBだけを受け付ける。
+            initialize_database(&mut db).unwrap();
+            assert_eq!(current_schema::current_layout(&db).unwrap(), layout);
+            schema_41::verify_objects(&db, &current_schema::current_sql(layout)).unwrap();
+        }
+    }
+}
+
+#[test]
 fn late_initialization_sql_failure_rolls_back_all_tables_and_history_then_retry_succeeds() {
     let mut db = Connection::open_in_memory().unwrap();
     db.authorizer(Some(|context: AuthContext<'_>| match context.action {

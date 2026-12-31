@@ -4,7 +4,7 @@ use super::{
     completion,
     database::Scope,
     files::{Census, Manifest},
-    intent, removal, renewal,
+    intent, removal, renewal, verification,
 };
 use crate::storage::Storage;
 use mon_core::operation::MaintenanceAdmission;
@@ -362,6 +362,7 @@ impl Prepared {
         meeting: &str,
         check: &impl Fn() -> bool,
     ) -> Result<Self, String> {
+        let _checks = verification::DatabaseScope::enter(storage);
         authorize_review(storage, None)?;
         Self::build(
             storage,
@@ -376,6 +377,7 @@ impl Prepared {
         meeting: &str,
         check: &impl Fn() -> bool,
     ) -> Result<Self, String> {
+        let _checks = verification::DatabaseScope::enter(storage);
         authorize_review(storage, None)?;
         Self::build(
             storage,
@@ -389,6 +391,7 @@ impl Prepared {
         operation: &str,
         check: &impl Fn() -> bool,
     ) -> Result<Self, String> {
+        let _checks = verification::DatabaseScope::enter(storage);
         authorize_review(storage, Some(operation))?;
         Self::build(
             storage,
@@ -401,6 +404,7 @@ impl Prepared {
         self.preview.clone()
     }
     pub fn refresh(&mut self, storage: &Storage, check: &impl Fn() -> bool) -> Result<(), String> {
+        let _checks = verification::DatabaseScope::enter(storage);
         let next = if let Target::Reconfirmation { files, .. } = &self.target {
             let saved = removal::read(storage, files.confirmed().operation(), check)?;
             let review = renewal::Review::capture(storage, &saved, check)?;
@@ -453,6 +457,7 @@ impl Prepared {
     ) -> Result<(), String> {
         admission.validate_meeting(&self.preview.meeting_id)?;
         let check = || check() || admission.cancelled();
+        let _checks = verification::DatabaseScope::enter(storage);
         self.confirmation(confirmation)?;
         if !self.preview.reconfirmation_allowed {
             return Err("この段階の残り範囲は再確認できません。元の記録と対象を保持します".into());
@@ -498,6 +503,7 @@ impl Prepared {
     ) -> Result<Receipt, String> {
         admission.validate_meeting(&self.preview.meeting_id)?;
         let check = || check() || admission.cancelled();
+        let _checks = verification::DatabaseScope::enter(storage);
         self.confirmation(confirmation)?;
         if !self.preview.execute_allowed {
             return Err(self
@@ -624,6 +630,7 @@ impl Prepared {
     ) -> Result<Receipt, String> {
         admission.validate_meeting(&self.preview.meeting_id)?;
         let check = || check() || admission.cancelled();
+        let _checks = verification::DatabaseScope::enter(storage);
         self.confirmation(confirmation)?;
         authorize_review(storage, Some(&self.preview.operation_id))?;
         match &self.target {

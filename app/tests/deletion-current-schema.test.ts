@@ -7,10 +7,13 @@ test("deletion requires checksum-selected SQL objects and fences prior admission
   const code = source("database.rs");
   assert.doesNotMatch(code, /known_schemas|historical_scope_fixture|historical_schema_hash_fixture|legacy_without_journal/);
   const adapter = readFileSync(new URL("../../crates/mon-storage/src/storage/schema_40.rs", import.meta.url), "utf8");
-  assert.match(code, /schema_46::current_layout\(db\)/);
-  assert.match(code, /Ok\(layout\) => current_schema_for\(layout\)\?/);
+  // 旧い形式かは版の番号で決める。版ごとの現在判定を並べない（足し忘れで最新が旧形式になる）。
+  assert.match(code, /let retired = crate::storage::schema_43::SCHEMA_VERSION as i64;/);
+  assert.doesNotMatch(code, /schema_4\d::current_layout/);
+  assert.match(code, /current_schema::current_layout\(db\)/);
+  assert.match(code, /Ok\(layout\) => \(crate::storage::SCHEMA_VERSION, layout\)/);
   assert.match(code, /verify_readonly_previous\(db\)/);
-  assert.match(code, /readonly_schema\(version, layout\)\?/);
+  assert.match(code, /known_schema\(version, layout\)\?/);
   const readOnly = adapter.slice(adapter.indexOf("pub(super) fn verify_readonly_previous"), adapter.indexOf("pub(super) fn deletion_v1_schema_hash"));
   assert.match(readOnly, /PRAGMA query_only/);
   assert.match(readOnly, /return Err/);

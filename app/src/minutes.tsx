@@ -9,7 +9,7 @@ import { IssueNotice, ToastNotice } from "./toast";
 import { useActionConfirmation } from "./confirmation-service";
 import { registerPendingEdits, type VersionedDraft } from "./draft-save";
 import { SavedEditsCancelled, withConfirmedEdits } from "./confirmed-action";
-import { jobLabel, type MinutesSource } from "./analysis-state";
+import { jobLabel, withJobProgress, type MinutesSource } from "./analysis-state";
 import { minutesConfigured, type MinutesPreferences } from "./minutes-state";
 import { MinutesMarkdownEditor } from "./minutes-markdown-editor";
 import { MinutesMarkdownPreview } from "./minutes-markdown-preview";
@@ -175,7 +175,8 @@ export function MinutesPanel({ meetingId, meetingTitle, sourceEpoch, recordingAc
     refreshJobs.current = jobList.refresh;
     refreshSource.current = transcript.refresh;
     refreshAudio.current = audio.refresh;
-    return () => { disposed = true; resources.forEach(resource => resource.stop()); };
+    const progress = listen<unknown>("analysis-job-progress", ({ payload }) => { if (!disposed) setJobs(rows => withJobProgress(rows, payload)); });
+    return () => { disposed = true; resources.forEach(resource => resource.stop()); void progress.then(stop => stop()).catch(() => {}); };
   }, [meetingId, controller, visible]);
   useEffect(() => {
     if (previousSourceEpoch.current === sourceEpoch) return;

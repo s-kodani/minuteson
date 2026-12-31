@@ -1,5 +1,7 @@
 import type { AnalysisJob, ExecutionProgress } from "./analysis-state.ts";
-import type { RecordingSnapshot } from "./session.ts";
+import type { JobKind } from "./generated/contracts";
+import { isJobKind, jobName } from "./job-kinds.ts";
+import type { RecordingStatus } from "./session.ts";
 import { stageLabel, stageDetail } from "./stage-progress.ts";
 import type { DataSnapshot, DataJob } from "./data-operation-state.ts";
 import { displayNativePath } from "./native-path.ts";
@@ -15,14 +17,14 @@ export interface OperationProgress {
   total: number | null;
   detail?: string;
   paused?: boolean;
-  kind: "backup" | "restore" | "deletion" | "audio_deletion" | "model_deletion" | "recording_save" | "model" | "audio_import" | "transcription" | "diarization" | "minutes_generation" | "voice_registration" | "voice_matching" | "speaker_completion";
+  kind: "backup" | "restore" | "deletion" | "audio_deletion" | "model_deletion" | "recording_save" | "model" | "audio_import" | JobKind;
   state: "queued" | "running" | "pausing" | "paused" | "interrupted";
   meetingId?: string;
   startedAtMs?: number;
   finishedAtMs?: number;
 }
 
-export const operationName = (kind: OperationProgress["kind"]) => ({ backup:"バックアップ", restore:"バックアップから復元", deletion:"会議の削除", audio_deletion:"音声の削除", model_deletion:"モデルの削除", recording_save: "録音の保存", model: "モデル準備", audio_import: "音声取り込み", transcription: "文字起こし", diarization: "話者分離", minutes_generation: "議事録生成", voice_registration: "声の登録", voice_matching: "声の照合", speaker_completion: "話者補完" })[kind];
+export const operationName = (kind: OperationProgress["kind"]) => isJobKind(kind) ? jobName(kind) : ({ backup:"バックアップ", restore:"バックアップから復元", deletion:"会議の削除", audio_deletion:"音声の削除", model_deletion:"モデルの削除", recording_save: "録音の保存", model: "モデル準備", audio_import: "音声取り込み" })[kind];
 
 export function dataJobProgress(job: DataJob): OperationProgress {
   const s = job.snapshot, completed = s.phase === "completed";
@@ -84,7 +86,7 @@ export function importProgress(snapshot: ImportSnapshot | null): OperationProgre
   };
 }
 
-export function recordingSaveProgress(snapshot: RecordingSnapshot | null, title?: string): OperationProgress | null {
+export function recordingSaveProgress(snapshot: RecordingStatus | null, title?: string): OperationProgress | null {
   if (!snapshot || !["stopping", "saving"].includes(snapshot.phase) || !snapshot.sessionId || !snapshot.meetingId) return null;
   return {
     id: `recording_save:${snapshot.sessionId}`, target: title || "録音した会議",
@@ -96,7 +98,7 @@ export function recordingSaveProgress(snapshot: RecordingSnapshot | null, title?
 }
 
 export function jobProgress(job: AnalysisJob, target: string, meetingId?: string, minutesRuntime?: MinutesRuntimeState): OperationProgress | null {
-  if (!["transcription", "diarization", "minutes_generation", "voice_registration", "voice_matching", "speaker_completion"].includes(job.kind) || !["queued", "running", "pausing", "paused", "interrupted"].includes(job.state)) return null;
+  if (!isJobKind(job.kind) || !["queued", "running", "pausing", "paused", "interrupted"].includes(job.state)) return null;
   const kind = job.kind as OperationProgress["kind"], state = job.state as OperationProgress["state"];
   const name = operationName(kind);
   if (kind === "minutes_generation") {

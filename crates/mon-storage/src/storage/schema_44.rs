@@ -33,15 +33,15 @@ pub(super) fn current_sql(layout: Layout) -> String {
 }
 
 /// schema 44 で足したタグの表と索引だけ。
-fn tags_sql() -> &'static str {
-    let sql = canonical_schema_sql();
+fn tags_sql() -> String {
+    let sql = super::schema_47::current_sql(Layout::Lf);
     let start = sql.find(schema_43::TAGS_BEGIN).expect("タグの表の開始位置") + 1;
     let end = sql[start..]
         .find(schema_43::TAGS_END)
         .expect("タグの表の終了位置")
         + start
         + schema_43::TAGS_END.len();
-    &sql[start..end]
+    sql[start..end].to_owned()
 }
 
 pub(super) fn current_layout(db: &Connection) -> Result<Layout, Box<dyn Error>> {
@@ -108,7 +108,7 @@ pub(super) fn migrate(db: &mut Connection) -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
     let layout = schema_43::verify_43(&tx)?;
-    tx.execute_batch(&layout.with_line_endings(tags_sql()))?;
+    tx.execute_batch(&layout.with_line_endings(&tags_sql()))?;
     let updated = tx.execute(
         "UPDATE schema_migrations SET version=?1, checksum=?2, applied_at=?3 WHERE version=?4",
         params![

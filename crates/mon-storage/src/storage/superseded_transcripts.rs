@@ -90,66 +90,94 @@ impl Storage {
     /// 終わった文字起こし・話者分離・議事録のジョブが書き出したファイルを消し、消したジョブの数を返す。
     ///
     /// 結果は解析版と議事録へ保存済みで、完了後は読まない。続きのある処理のファイルは残す。
+    /// 登録の削除を確定してから、DBを占有せずにフォルダーを消す。途中で終わって残った
+    /// フォルダーや登録は、次の回で消す。
     pub fn remove_finished_job_files(&self, stopping: &impl Fn() -> bool) -> Result<usize, String> {
-        let jobs: Vec<(String, String, bool)> = {
-            let db = self
-                .connection
-                .lock()
-                .map_err(|_| "DBロックを取得できません")?;
-            let mut query = db
-                .prepare(
-                    "SELECT j.id,j.meeting_id,EXISTS(SELECT 1 FROM file_assets f WHERE f.meeting_id=j.meeting_id
-                       AND f.relative_path LIKE 'meetings/'||j.meeting_id||'/analysis/'||j.id||'/%')
-                     FROM processing_jobs j
-                     WHERE j.kind IN ('transcription','diarization','minutes_generation') AND j.state IN ('succeeded','failed','cancelled') ORDER BY j.rowid",
-                )
-                .map_err(|e| e.to_string())?;
-            let rows = query
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-                .map_err(|e| e.to_string())?;
-            rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?
-        };
         let mut count = 0;
-        for (job, meeting, registered) in jobs {
+        for (meeting, job) in self.job_file_candidates()? {
             if stopping() {
                 break;
             }
             self.require_data_writable()?;
             let relative = format!("meetings/{meeting}/analysis/{job}");
             let path = self.managed_path(Path::new(&relative))?;
-            let directory = path.symlink_metadata().is_ok();
-            if !directory && !registered {
-                continue;
-            }
-            let mut db = self
-                .connection
-                .lock()
-                .map_err(|_| "DBロックを取得できません")?;
-            let tx = db
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(|e| e.to_string())?;
-            if busy(&tx, &meeting)? || retryable(&tx, &job)? {
-                continue;
-            }
-            // 登録を先に消す。ほかの記録が参照するファイルなら、ここで失敗して何も消さない。
-            tx.execute(
-                "DELETE FROM file_assets WHERE meeting_id=?1 AND relative_path LIKE ?2||'/%'",
-                [&meeting, &relative],
-            )
-            .map_err(|e| e.to_string())?;
-            if directory {
-                // 途中のフォルダーがリンクなら、管理領域の外を消さない。
-                let root = self.root.canonicalize().map_err(|e| e.to_string())?;
-                let actual = path.canonicalize().map_err(|e| e.to_string())?;
-                if actual != crate::native_fs::join(&root, &relative) || !actual.is_dir() {
-                    return Err("処理のファイルの場所が管理領域と一致しません".into());
+            let (directory, _work) = {
+                let mut db = self
+                    .connection
+                    .lock()
+                    .map_err(|_| "DBロックを取得できません")?;
+                let tx = db
+                    .transaction_with_behavior(TransactionBehavior::Immediate)
+                    .map_err(|e| e.to_string())?;
+                if !finished(&tx, &meeting, &job)? || busy(&tx, &meeting)? || retryable(&tx, &job)?
+                {
+                    continue;
                 }
-                std::fs::remove_dir_all(&actual).map_err(|e| e.to_string())?;
+                // 途中のフォルダーがリンクなら、管理領域の外を消さない。
+                let directory = if path.symlink_metadata().is_ok() {
+                    let root = self.root.canonicalize().map_err(|e| e.to_string())?;
+                    let actual = path.canonicalize().map_err(|e| e.to_string())?;
+                    if actual != crate::native_fs::join(&root, &relative) || !actual.is_dir() {
+                        return Err("処理のファイルの場所が管理領域と一致しません".into());
+                    }
+                    Some(actual)
+                } else {
+                    None
+                };
+                // 登録を先に消す。ほかの記録が参照するファイルなら、ここで失敗して何も消さない。
+                tx.execute(
+                    "DELETE FROM file_assets WHERE meeting_id=?1 AND relative_path LIKE ?2||'/%'",
+                    [&meeting, &relative],
+                )
+                .map_err(|e| e.to_string())?;
+                // フォルダーを消し終わるまで、この会議の削除を始めさせない。
+                let work = self.begin_meeting_work_locked(&tx, &meeting, "job_files", None)?;
+                tx.commit().map_err(|e| e.to_string())?;
+                (directory, work)
+            };
+            if let Some(directory) = directory {
+                std::fs::remove_dir_all(&directory).map_err(|e| e.to_string())?;
             }
-            tx.commit().map_err(|e| e.to_string())?;
             count += 1;
         }
         Ok(count)
+    }
+
+    /// 片付けを確かめる会議とジョブ。残っている `analysis/` のフォルダーと登録から選ぶので、
+    /// 片付けの済んだ過去の処理は調べない。
+    fn job_file_candidates(&self) -> Result<BTreeSet<(String, String)>, String> {
+        let mut candidates = BTreeSet::new();
+        {
+            let db = self
+                .connection
+                .lock()
+                .map_err(|_| "DBロックを取得できません")?;
+            let mut query = db
+                .prepare(
+                    "SELECT meeting_id,relative_path FROM file_assets
+                     WHERE relative_path LIKE 'meetings/%/analysis/%/%'",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = query
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                let (meeting, path) = row.map_err(|e| e.to_string())?;
+                let job = path
+                    .strip_prefix(&format!("meetings/{meeting}/analysis/"))
+                    .and_then(|rest| rest.split_once('/'));
+                if let Some((job, _)) = job {
+                    candidates.insert((meeting, job.to_owned()));
+                }
+            }
+        }
+        for meeting in entry_names(&self.managed_path(Path::new("meetings"))?)? {
+            let analysis = Path::new("meetings").join(&meeting).join("analysis");
+            for job in entry_names(&self.managed_path(&analysis)?)? {
+                candidates.insert((meeting.clone(), job));
+            }
+        }
+        Ok(candidates)
     }
 
     /// 続きのある処理と再試行できる処理が使う、推論ワーカーのフォルダーの名前。
@@ -177,6 +205,34 @@ impl Storage {
         }
         Ok(names)
     }
+}
+
+/// フォルダー内の名前。フォルダーがなければ空。
+fn entry_names(directory: &Path) -> Result<Vec<String>, String> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    let entries = match std::fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if matches!(error.kind(), NotFound | NotADirectory) => return Ok(Vec::new()),
+        Err(error) => return Err(error.to_string()),
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        let name = entry.map_err(|e| e.to_string())?.file_name();
+        names.extend(name.into_string().ok());
+    }
+    Ok(names)
+}
+
+/// ファイルを片付ける種類で、終わったジョブか。
+fn finished(tx: &Transaction<'_>, meeting: &str, job: &str) -> Result<bool, String> {
+    tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE id=?1 AND meeting_id=?2
+           AND kind IN ('transcription','diarization','minutes_generation')
+           AND state IN ('succeeded','failed','cancelled'))",
+        [job, meeting],
+        |r| r.get(0),
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// 固定した条件のどこにワーカーの情報があっても見つける。
@@ -295,4 +351,166 @@ fn remove(tx: &Transaction<'_>, analysis: &str, separated: bool) -> Result<(), S
         tx.execute(sql, [analysis]).map_err(err)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::test_support::never_cancelled;
+
+    fn storage() -> (tempfile::TempDir, Storage) {
+        let root = tempfile::tempdir().unwrap();
+        let storage = Storage::open(root.path().to_owned()).unwrap();
+        (root, storage)
+    }
+    fn meeting(storage: &Storage) -> String {
+        storage.create_meeting("合成の会議").unwrap().id
+    }
+    fn job(storage: &Storage, meeting: &str, state: &str) -> String {
+        let id = uuid::Uuid::new_v4().to_string();
+        storage
+            .connection
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO processing_jobs(id,meeting_id,kind,state,operation_id,input_hash,profile_snapshot_json,parameters_json,spec_hash,attempt,completed_units,created_at,updated_at) VALUES(?1,?2,'transcription',?3,?1,?4,'{}','{\"schemaVersion\":4}',?4,1,0,0,0)",
+                params![id, meeting, state, "0".repeat(64)],
+            )
+            .unwrap();
+        id
+    }
+    fn relative(meeting: &str, job: &str) -> String {
+        format!("meetings/{meeting}/analysis/{job}")
+    }
+    /// 登録のない処理のファイル。
+    fn folder(storage: &Storage, meeting: &str, job: &str) -> PathBuf {
+        let directory = storage.root().join(relative(meeting, job));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("result.json"), b"synthetic").unwrap();
+        directory
+    }
+    fn registered(storage: &Storage, meeting: &str, job: &str) -> PathBuf {
+        let directory = folder(storage, meeting, job);
+        storage
+            .register_ready_meeting_asset(
+                meeting,
+                Path::new(&format!("{}/result.json", relative(meeting, job))),
+                "application/json",
+            )
+            .unwrap();
+        directory
+    }
+    fn registrations(storage: &Storage) -> i64 {
+        storage
+            .connection
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM file_assets WHERE relative_path LIKE '%/analysis/%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+    fn remove(storage: &Storage) -> Result<usize, String> {
+        storage.remove_finished_job_files(&never_cancelled)
+    }
+
+    #[test]
+    fn past_jobs_without_files_are_not_examined() {
+        let (_root, storage) = storage();
+        let meeting = meeting(&storage);
+        for _ in 0..1000 {
+            job(&storage, &meeting, "succeeded");
+        }
+        assert!(storage.job_file_candidates().unwrap().is_empty());
+        // ファイルが残るジョブだけを調べる。
+        let left = job(&storage, &meeting, "succeeded");
+        registered(&storage, &meeting, &left);
+        assert_eq!(
+            storage.job_file_candidates().unwrap(),
+            [(meeting, left)].into()
+        );
+        assert_eq!(remove(&storage).unwrap(), 1);
+        assert!(storage.job_file_candidates().unwrap().is_empty());
+    }
+
+    #[test]
+    fn folders_and_registrations_left_behind_are_removed() {
+        let (_root, storage) = storage();
+        let meeting = meeting(&storage);
+        // 登録を消した後、フォルダーを消す前に終了した処理。
+        let unregistered = folder(&storage, &meeting, &job(&storage, &meeting, "succeeded"));
+        // フォルダーを消した後、登録を消す前に終了した処理。
+        let missing = registered(&storage, &meeting, &job(&storage, &meeting, "cancelled"));
+        std::fs::remove_dir_all(&missing).unwrap();
+        job(&storage, &meeting, "succeeded");
+
+        assert_eq!(remove(&storage).unwrap(), 2);
+        assert!(!unregistered.exists());
+        assert_eq!(registrations(&storage), 0);
+        assert_eq!(remove(&storage).unwrap(), 0);
+    }
+
+    #[test]
+    fn files_of_unfinished_or_retryable_jobs_and_unknown_folders_remain() {
+        let (_root, storage) = storage();
+        // 待っている処理がある会議は、終わった処理のファイルも残す。
+        let waiting = meeting(&storage);
+        let finished = registered(&storage, &waiting, &job(&storage, &waiting, "succeeded"));
+        let queued = registered(&storage, &waiting, &job(&storage, &waiting, "queued"));
+        // 最後の処理が失敗した会議は、その処理のファイルを残す。
+        let failed = meeting(&storage);
+        let old = registered(&storage, &failed, &job(&storage, &failed, "failed"));
+        let latest = registered(&storage, &failed, &job(&storage, &failed, "failed"));
+        // 処理の記録がない名前と、別の会議の処理の名前は消さない。
+        let other = meeting(&storage);
+        let unknown = folder(&storage, &other, "other");
+        let elsewhere = meeting(&storage);
+        let foreign = folder(&storage, &other, &job(&storage, &elsewhere, "succeeded"));
+
+        assert_eq!(remove(&storage).unwrap(), 1);
+        assert!(!old.exists());
+        for kept in [finished, queued, latest, unknown, foreign] {
+            assert!(kept.join("result.json").exists(), "{kept:?}");
+        }
+        assert_eq!(registrations(&storage), 3);
+    }
+
+    #[test]
+    fn registrations_are_committed_before_the_folder_is_removed() {
+        let (_root, storage) = storage();
+        let meeting = meeting(&storage);
+        let directory = registered(&storage, &meeting, &job(&storage, &meeting, "succeeded"));
+        // フォルダーを消せない状態にする。
+        #[cfg(windows)]
+        let held = {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(directory.join("result.json"))
+                .unwrap()
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o500)).unwrap();
+        }
+
+        assert!(remove(&storage).is_err());
+        // DBの変更は確定していて、残ったフォルダーは次の回で消える。
+        assert_eq!(registrations(&storage), 0);
+        assert!(directory.exists());
+
+        #[cfg(windows)]
+        drop(held);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        assert_eq!(remove(&storage).unwrap(), 1);
+        assert!(!directory.exists());
+    }
 }

@@ -2,6 +2,8 @@ import type { AnalysisJob } from "./analysis-state.ts";
 import type { ToastLevel } from "./toast-state.ts";
 
 import type { JobKind } from "./generated/contracts";
+import { isJobKind, jobName } from "./job-kinds.ts";
+export { jobName } from "./job-kinds.ts";
 export type { JobKind } from "./generated/contracts";
 export interface NotificationJob extends AnalysisJob {
   analysisOperation?:{id:string;startedAtMs:number}|null;
@@ -16,7 +18,6 @@ export interface JobNotice {
   job: NotificationJob; topic: "result" | "issue"; message: string;
   level: ToastLevel; important: boolean; eventId: string;
 }
-export const jobName = (kind: JobKind) => ({ transcription: "文字起こし", diarization: "話者分離", minutes_generation: "議事録生成", voice_registration: "声の登録", voice_matching: "声の照合", speaker_completion: "話者補完" })[kind];
 export const jobFailureDetail = (code: string | null) => code === "transcription_legacy_hints_removed"
   ? "アプリの更新で以前の文字起こし条件が使えなくなりました。会議の音声から文字起こしを新しく実行してください。"
   : code === "transcription_quality_failed"
@@ -77,7 +78,7 @@ export function assertNotificationJobs(value: unknown): asserts value is Notific
   if (!Array.isArray(value)) throw Error("解析通知の状態を照合できません。");
   const ids = new Set<string>();
   for (const job of value) {
-    if (!job || typeof job.id !== "string" || !job.id || ids.has(job.id) || !["transcription", "diarization", "minutes_generation", "voice_registration", "voice_matching", "speaker_completion"].includes(job.kind)
+    if (!job || typeof job.id !== "string" || !job.id || ids.has(job.id) || !isJobKind(job.kind)
       || !states.has(job.state) || typeof job.meetingId !== "string" || !job.meetingId || typeof job.meetingTitle !== "string" || !job.meetingTitle
       || typeof job.operationId !== "string" || !job.operationId || typeof job.specHash !== "string" || !/^[a-f0-9]{64}$/.test(job.specHash)
       || typeof job.inputHash !== "string" || !/^[a-f0-9]{64}$/.test(job.inputHash)

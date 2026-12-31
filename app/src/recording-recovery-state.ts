@@ -1,6 +1,6 @@
 import type { OperationProgress } from "./operation-progress-state.ts";
 import { recordingSaveProgress } from "./operation-progress-state.ts";
-import type { RecordingSnapshot } from "./session.ts";
+import type { RecordingStatus } from "./session.ts";
 import { checkedStageProgress, stageLabel, stageDetail, type StageProgress } from "./stage-progress.ts";
 
 export interface RecoveryItem {
@@ -56,7 +56,7 @@ export function recoveryProgress(s: RecoverySnapshot | null): OperationProgress[
 }
 /** One display owner joins recorder and saving snapshots. Terminal save evidence
  * masks a delayed recorder update; a retry is admitted only by a newer snapshot. */
-export function recordingSaveJobs(recording: RecordingSnapshot | null, recovery: RecoverySnapshot | null, title?: string): OperationProgress[] {
+export function recordingSaveJobs(recording: RecordingStatus | null, recovery: RecoverySnapshot | null, title?: string): OperationProgress[] {
   const outer = recordingSaveProgress(recording, title);
   const rows = new Map<string, OperationProgress>();
   if (outer && !recovery?.items.some(i => i.sessionId === recording?.sessionId && ["succeeded", "failed", "skipped"].includes(i.phase))) rows.set(outer.id, outer);
