@@ -223,10 +223,10 @@ impl Storage {
                 Ok(Availability {
                     meeting_id: id.clone(),
                     available: blockers.is_empty(),
-                    // An unreadable audio receipt must disable audio deletion only;
+                    // An unreadable audio history must disable audio deletion only;
                     // whole-meeting deletion has its own independent admission.
                     audio_deleted: if exists {
-                        super::deletion::audio::source_deleted(&db, id).ok()
+                        super::deletion::audio::deletion_recorded(&db, id).ok()
                     } else {
                         None
                     },
