@@ -1,8 +1,12 @@
+import type { CommandArgs, CommandName } from "./generated/commands";
+import type { CommandCall } from "./ipc.ts";
 import type { PlaybackInfo } from "./playback";
+
+type PreparationCommand = Extract<CommandName, `prepare_${string}_playback`>;
 
 export interface PreparationBridge {
   register(id:string):Promise<void>;
-  prepare(command:string,args:Record<string,unknown>):Promise<PlaybackInfo>;
+  prepare(...call:CommandCall):Promise<PlaybackInfo>;
   cancel(id:string):Promise<void>;
   acknowledge(id:string,token:string):Promise<void>;
   close(token:string):Promise<void>;
@@ -21,7 +25,7 @@ export class PlaybackPreparationPool {
   private bridge:PreparationBridge;
   private makeId:()=>string;
   constructor(bridge:PreparationBridge,makeId:()=>string=()=>crypto.randomUUID()) {this.bridge=bridge;this.makeId=makeId;}
-  run(command:string,args:Record<string,unknown>):Promise<PlaybackInfo> {
+  run<C extends PreparationCommand>(command:C,args:Omit<CommandArgs<C>,"preparationId">):Promise<PlaybackInfo> {
     const id=this.makeId();
     if(this.entries.has(id))return Promise.reject(Error("音声準備IDが重複しています"));
     const entry:Entry={id,registration:Promise.resolve().then(()=>this.bridge.register(id)),job:null,cancelled:false,finished:false,released:false,releaseJob:null,info:null};
@@ -30,7 +34,8 @@ export class PlaybackPreparationPool {
       try {
         await entry.registration;
         if(entry.cancelled)throw Error("音声の再生準備を取り消しました");
-        const info=await this.bridge.prepare(command,{...args,preparationId:id});
+        // 引数は run の呼び出し元で型検査済み。予約の番号を足して送る。
+        const info=await this.bridge.prepare(...[command,{...args,preparationId:id}] as unknown as CommandCall);
         if(!info||typeof info.token!=="string"||!info.token.length||info.token.length>256)throw Error("音声準備の応答が不正です");
         entry.info=info;
         if(entry.cancelled){entry.released=false;throw Error("音声の再生準備を取り消しました");}

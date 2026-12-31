@@ -243,7 +243,7 @@ export function MinutesPanel({ meetingId, meetingTitle, sourceEpoch, recordingAc
       returnExportFocus.current = true;
     });
   });
-  const jobAction = (command: string, jobId: string) => run(async () => {
+  const jobAction = (command: "pause_analysis_job" | "resume_analysis_job", jobId: string) => run(async () => {
     await invoke(command, { jobId }); await refreshJobs.current();
   });
   const cancelJob = (job: Job) => run(async () => {

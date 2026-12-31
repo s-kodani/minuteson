@@ -112,11 +112,11 @@ export function useWorkspaceClose(dependencies: CloseDependencies) {
         const current = await readCloseContext(); assertCloseTargets(expected, current);
         let importing = current.importing, data = current.data;
         if (importNeedsConsent(expected.importing) && importNeedsConsent(importing)) {
-          await invoke("cancel_audio_import", { token: importing.token });
+          await invoke("cancel_audio_import", { token: importing.token! });
           importing = await waitForImportStop(importing.token!, () => invoke("get_audio_import"));
         }
         if (dataNeedsConsent(expected.data) && dataNeedsConsent(data)) {
-          await invoke("cancel_data_operation", { token: data.token });
+          await invoke("cancel_data_operation", { token: data.token! });
           data = await waitForDataStop(data.token!, data.kind!, () => invoke("get_data_operation"));
         }
         const final = await readCloseContext(); assertCloseTargets({ ...current, importing, data }, final);

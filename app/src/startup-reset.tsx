@@ -34,7 +34,7 @@ export function StartupReset({ availability, disabled = false, onBusy, children 
   const choose = async () => {
     if (!preview || executing.current) return; executing.current = true; setSelecting(true); setError("");
     try {
-      const path = await invoke<string | null>("choose_startup_reset_backup_directory", { operationId: preview.operationId });
+      const path = await invoke<string | null>("choose_startup_reset_backup_directory", { operationId: preview.operationId! });
       if (active.current && path !== null) setPreview(checkedResetPreview({ ...preview, archivePath: path }));
     } catch (cause) { if (active.current) setError(String(cause)); }
     finally { executing.current = false; if (active.current) setSelecting(false); }

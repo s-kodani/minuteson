@@ -208,7 +208,7 @@ export function AnalysisPanel({ meetingId, meetingTitle, hasTranscript = false, 
   const separating = flow?.stage === "diarization";
   const jobName = separating ? "話者分離" : "生成";
   const jobStep: Step = separating ? "話者分離" : "文字起こし";
-  const jobAction = (command: string) => {
+  const jobAction = (command: "pause_analysis_job" | "resume_analysis_job") => {
     if (!active || command === "resume_analysis_job" && !sourceAvailable.current) return;
     void run(jobStep, async () => { await invoke(command, { jobId: active.id }); }, command !== "resume_analysis_job");
   };

@@ -72,7 +72,7 @@ export function useTranscriptAudio(meetingId: string, locked: boolean, options: 
   const [owner] = useState(() => crypto.randomUUID());
   const [nativePreparations]=useState(()=>new PlaybackPreparationPool({
     register:preparationId=>invoke("register_playback_preparation",{preparationId}),
-    prepare:(command,args)=>invoke<PlaybackInfo>(command,args),
+    prepare:(...call)=>invoke<PlaybackInfo>(...call),
     cancel:preparationId=>invoke("cancel_playback_preparation",{preparationId}),
     acknowledge:(preparationId,playbackToken)=>invoke("finish_playback_preparation",{preparationId,playbackToken}),
     close:token=>invoke("close_playback",{token}),

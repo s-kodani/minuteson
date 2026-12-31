@@ -11,7 +11,7 @@ function useWindowAction() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [resolved, setResolved] = useState(false);
-  const run = async (command: string) => {
+  const run = async (command: "open_main_window" | "hide_recorder_panel") => {
     setBusy(true);
     setResolved(false);
     setError("");

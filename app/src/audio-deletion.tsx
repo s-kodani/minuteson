@@ -73,7 +73,7 @@ export function useAudioDeletion({ operation, locked, withSavedEdits, onDeleted,
       // acquires a fresh lease and verifies the deletion scope.
       await stopAllPlayback(); opener.current = active; setOpen(false); setToast("");
       await exchange.review({ id, pending: pendingReview, revision: latest.current.operation.getSnapshot()?.revision ?? -1 }, async () => {
-        latest.current.operation.accept(await invoke<DataSnapshot>(pendingReview ? "review_pending_audio_deletion" : "review_meeting_audio_deletion", pendingReview ? { operationId: id } : { meetingId: id }));
+        latest.current.operation.accept(await (pendingReview ? invoke<DataSnapshot>("review_pending_audio_deletion", { operationId: id }) : invoke<DataSnapshot>("review_meeting_audio_deletion", { meetingId: id })));
       });
     });
   };
@@ -139,7 +139,8 @@ export function useAudioDeletion({ operation, locked, withSavedEdits, onDeleted,
   const cancel = async () => {
     const now = latest.current.operation.getSnapshot();
     if (running.current || now?.kind !== "audio_deletion" || !now.token) return;
-    await run(async () => { latest.current.operation.accept(await invoke<DataSnapshot>("cancel_data_operation", { token: now.token })); pending.current = null; choice.current = null; setUnknown(false); setOpen(false); });
+    const token = now.token;
+    await run(async () => { latest.current.operation.accept(await invoke<DataSnapshot>("cancel_data_operation", { token })); pending.current = null; choice.current = null; setUnknown(false); setOpen(false); });
   };
   const dismiss = async () => { if (!protectedNow && !s?.busy) { if (preview?.pending || receipt) setOpen(false); else await cancel(); } };
   const quit = async () => { if (!protectedNow && !s?.busy) await run(async () => { await invoke("finish_main_close", { quit: true }); }); };

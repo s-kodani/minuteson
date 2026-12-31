@@ -132,8 +132,9 @@ export function DataSavePanel({ operation, visible, locked, withSavedEdits, onPr
   const cancel = async () => {
     const current = latest.current.getSnapshot();
     if (rpcRunning.current || !current?.token) return;
+    const token = current.token;
     const stop = async (propagate = false) => run(async () => {
-      latest.current.accept(await invoke<DataSnapshot>("cancel_data_operation", { token: current.token }));
+      latest.current.accept(await invoke<DataSnapshot>("cancel_data_operation", { token }));
       if (propagate) await waitForDataStop(current.token!, current.kind!, async () => { await latest.current.refresh(); return latest.current.getSnapshot(); });
       setOpen(false); pending.current = null; pendingChoice.current = null; setUnknown(false);
     }, propagate);

@@ -48,7 +48,7 @@ export function createInputLevelPoller(options:InputLevelPollerOptions):{tick:()
   };
   const poll=new RecoverableRead<LevelReading>(options.owner,session,clock,{
     mono,wall,
-    invoke:options.invoke??(()=>invoke(options.kind==="recording"?"get_recording_levels":"get_capture_test_levels",options.kind==="recording"?{sessionId:options.owner}:{runId:options.owner})),
+    invoke:options.invoke??(()=>options.kind==="recording"?invoke("get_recording_levels",{sessionId:options.owner}):invoke("get_capture_test_levels",{runId:options.owner})),
     revision:value=>{try{const r=checkedInputLevels(value,options.owner);return {revision:r.revision,reportAgeMs:r.reportAgeMs};}catch{return null;}},
     onAnomaly:report,
     onAdopted:paint,

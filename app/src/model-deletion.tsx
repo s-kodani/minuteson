@@ -58,7 +58,7 @@ export function useModelDeletion({ operation, locked, withSavedEdits, onDeleted 
     await protect(async () => {
       await stopAllPlayback(); opener.current = active; setOpen(false); setToast("");
       await exchange.review({ id, pending: pendingReview, revision: latest.current.operation.getSnapshot()?.revision ?? -1 }, async () => {
-        latest.current.operation.accept(await invoke<DataSnapshot>(pendingReview ? "review_pending_model_deletion" : "review_model_body_deletion", pendingReview ? { operationId: id } : { packageId: id, expectedReviewHash: reviewHash }));
+        latest.current.operation.accept(await (pendingReview ? invoke<DataSnapshot>("review_pending_model_deletion", { operationId: id }) : invoke<DataSnapshot>("review_model_body_deletion", { packageId: id, expectedReviewHash: reviewHash! })));
       });
     });
   };
@@ -93,7 +93,8 @@ export function useModelDeletion({ operation, locked, withSavedEdits, onDeleted 
   const cancel = async () => {
     const now = latest.current.operation.getSnapshot();
     if (running.current || now?.kind !== "model_deletion" || !now.token) return;
-    await run(async () => { latest.current.operation.accept(await invoke<DataSnapshot>("cancel_data_operation", { token: now.token })); pending.current = null; choice.current = null; setUnknown(false); setOpen(false); });
+    const token = now.token;
+    await run(async () => { latest.current.operation.accept(await invoke<DataSnapshot>("cancel_data_operation", { token })); pending.current = null; choice.current = null; setUnknown(false); setOpen(false); });
   };
   const dismiss = async () => {
     if (rpcBusy || unknown || s?.busy) return;

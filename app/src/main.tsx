@@ -366,7 +366,7 @@ function MainWindow() {
       const current = await invoke<RecordingSnapshot>("get_recording_snapshot");
       assertCloseRecording(current);
       if (!recordingActive(current) || current.sessionId !== expected.sessionId || current.meetingId !== expected.meetingId || current.revision < revision) throw Error("録音の対象が変更されています。最新のヘッダーから開き直してください。");
-      const meeting = await invoke<Meeting | null>("get_meeting", { id: current.meetingId });
+      const meeting = await invoke<Meeting | null>("get_meeting", { id: current.meetingId! });
       if (!meeting || meeting.id !== current.meetingId) throw Error("録音中の会議が見つかりません。録音は停止していません。");
       setSelectedMeeting(meeting); setRenameTitle(meeting.title); setPreparation(null); setScreen("recording");
       requestAnimationFrame(() => {
