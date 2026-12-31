@@ -6,6 +6,7 @@ import type { DataOperation } from "./data-operation";
 import { invoke } from "./ipc";
 import { useState } from "react";
 import { JobHistory } from "./job-history";
+import { isExecutingJobState } from "./job-states.ts";
 
 export function JobCount() {
   const count = useProgressItems().length;
@@ -16,7 +17,7 @@ type JobListData = Pick<DataOperation, "jobs" | "jobsError" | "refresh" | "dismi
 
 export function JobList({ locked, onOpenMeeting, onOpenModels, data, onOpenData, onShowRestored, publicationReadStatus }: { locked: boolean; onOpenMeeting: (id: string) => Promise<void>; onOpenModels: () => void; data?: JobListData; onOpenData?: () => void; onShowRestored?: (ids: string[]) => Promise<void>; publicationReadStatus?: string }) {
   const items = orderedProgress(useProgressItems()), read = useJobReadStatus();
-  const runningCount = items.filter(item => item.state === "running" || item.state === "pausing").length;
+  const runningCount = items.filter(item => isExecutingJobState(item.state)).length;
   const queuedCount = items.filter(item => item.state === "queued").length;
   const [error, setError] = useState("");
   const [view, setView] = useState<"active"|"history">("active");

@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { invoke, isTauri } from "./ipc.ts";
 import { listen } from "@tauri-apps/api/event";
 import type { RecordingSnapshot } from "./session";
+import { isCapturingPhase } from "./recording-phase";
 import type { ImportSnapshot } from "./import-state";
 import type { DataSnapshot } from "./data-operation-state";
 import type { useCaptureTest } from "./capture-test";
@@ -77,7 +78,7 @@ export function useWorkspaceClose(dependencies: CloseDependencies) {
         return;
       }
       const recording = await invoke<RecordingSnapshot>("get_recording_snapshot"); assertCloseRecording(recording);
-      if (!quit && ["preparing", "recording"].includes(recording.phase)) {
+      if (!quit && isCapturingPhase(recording.phase)) {
         await withConfirmedEdits(withSavedEdits, () => invoke("finish_main_close", { quit: false }));
         return;
       }
@@ -88,10 +89,10 @@ export function useWorkspaceClose(dependencies: CloseDependencies) {
         if (decision.id !== afterRecording || decision.phase !== "completed" || !decision.quitAfterSave || recordingActive(recording)) throw Error("録音終了の対象が変更されています。アプリは終了していません。");
         coveredAnalysis = true;
       }
-      if (quit && ["preparing", "recording"].includes(recording.phase)) {
+      if (quit && isCapturingPhase(recording.phase)) {
         await withConfirmedEdits(withSavedEdits, async () => {
           const current = await invoke<RecordingSnapshot>("get_recording_snapshot"); assertCloseRecording(current);
-          if (current.sessionId !== recording.sessionId || current.meetingId !== recording.meetingId || !["preparing", "recording"].includes(current.phase)) throw Error("録音の終了対象が変更されました。最新の状態を再確認してください。");
+          if (current.sessionId !== recording.sessionId || current.meetingId !== recording.meetingId || !isCapturingPhase(current.phase)) throw Error("録音の終了対象が変更されました。最新の状態を再確認してください。");
           await recordingDecision.request(true);
         });
         return; // The native confirmation continues closing only after saved.
@@ -111,11 +112,11 @@ export function useWorkspaceClose(dependencies: CloseDependencies) {
         const current = await readCloseContext(); assertCloseTargets(expected, current);
         let importing = current.importing, data = current.data;
         if (importNeedsConsent(expected.importing) && importNeedsConsent(importing)) {
-          await invoke("cancel_audio_import", { token: importing.token });
+          await invoke("cancel_audio_import", { token: importing.token! });
           importing = await waitForImportStop(importing.token!, () => invoke("get_audio_import"));
         }
         if (dataNeedsConsent(expected.data) && dataNeedsConsent(data)) {
-          await invoke("cancel_data_operation", { token: data.token });
+          await invoke("cancel_data_operation", { token: data.token! });
           data = await waitForDataStop(data.token!, data.kind!, () => invoke("get_data_operation"));
         }
         const final = await readCloseContext(); assertCloseTargets({ ...current, importing, data }, final);

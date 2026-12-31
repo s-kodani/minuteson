@@ -1,6 +1,6 @@
 import { invoke } from "./ipc.ts";
 import { IconButton } from "./action-icon";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ChunkPlayer, playbackStartFrame,type AudioPacket, type PlaybackClock, type PlaybackInfo } from "./playback";
 import type { DraftUtteranceAudioRequest } from "./transcript-state";
 import { registerPlaybackStop } from "./playback-barrier";
@@ -39,12 +39,30 @@ function durationLabel(seconds: number) {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 }
 
+/** 再生位置を含む再生の状態の変化を知らせる。版は、知らせるたびに進む。 */
+function playerChanges() {
+  let version = 0;
+  const listeners = new Set<() => void>();
+  return {
+    version: () => version,
+    notify: () => { version++; for (const listener of listeners) listener(); },
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+  };
+}
+
 export function useTranscriptAudio(meetingId: string, locked: boolean, options: { inline?: boolean; label?: string; scope?: "meeting" | "interval" | "voice"; idleMeetingMode?:MeetingPlaybackMode; idleMeetingDurationUs?:number|null; active?: boolean } = {}) {
   const surface=usePlaybackSurface();
-  const [, refresh] = useState(0);
+  const [changes] = useState(playerChanges);
   const [clock] = useState(() => new BrowserAudioClock());
-  const [player] = useState(() => new ChunkPlayer(clock, (token, offsetFrames) => invoke<ArrayBuffer | number[]>("read_playback_chunk", { token, offsetFrames }), () => refresh((value) => value + 1)));
+  const [player] = useState(() => new ChunkPlayer(clock, (token, offsetFrames) => invoke<ArrayBuffer | number[]>("read_playback_chunk", { token, offsetFrames }), changes.notify));
+  // 再生位置は1秒に約10回変わる。位置は操作部の中だけで読み、このフックを使う画面は、
+  // 音声・再生と停止・末尾への到達が変わったときだけ描き直す。
+  const info = useSyncExternalStore(changes.subscribe, () => player.snapshot().info);
+  const playing = useSyncExternalStore(changes.subscribe, () => player.snapshot().playing);
+  const atEnd = useSyncExternalStore(changes.subscribe, () => { const current = player.snapshot(); return !!current.info && current.frame >= current.info.totalFrames; });
   const [selected, setSelected] = useState<string | null>(null);
+  const selectedRef = useRef<string | null>(null);
+  const select = (id: string | null) => { selectedRef.current = id; setSelected(id); };
   const [preparing, setPreparing] = useState(false);
   const [error, setError] = useState("");
   const request = useRef(0);
@@ -54,7 +72,7 @@ export function useTranscriptAudio(meetingId: string, locked: boolean, options: 
   const [owner] = useState(() => crypto.randomUUID());
   const [nativePreparations]=useState(()=>new PlaybackPreparationPool({
     register:preparationId=>invoke("register_playback_preparation",{preparationId}),
-    prepare:(command,args)=>invoke<PlaybackInfo>(command,args),
+    prepare:(...call)=>invoke<PlaybackInfo>(...call),
     cancel:preparationId=>invoke("cancel_playback_preparation",{preparationId}),
     acknowledge:(preparationId,playbackToken)=>invoke("finish_playback_preparation",{preparationId,playbackToken}),
     close:token=>invoke("close_playback",{token}),
@@ -79,7 +97,7 @@ export function useTranscriptAudio(meetingId: string, locked: boolean, options: 
     if (token.current) void closeToken(token.current).catch(() => {});
     token.current = null;
     meetingCheckpoint.current = null;
-    setSelected(null);
+    select(null);
     setPreparing(false);
     setError("");
   };
@@ -132,7 +150,7 @@ export function useTranscriptAudio(meetingId: string, locked: boolean, options: 
     window.dispatchEvent(new CustomEvent("mon-audio-start", { detail: owner }));
     if (!options.inline) surface?.claim({ id:owner,meetingId,label:options.label ?? "文字起こしの発言音声" });
     const generation = request.current;
-    setSelected(utteranceId);
+    select(utteranceId);
     setPreparing(true);
     try {
       // Resume in the user's click, before hashing or IPC awaits lose activation.
@@ -210,9 +228,8 @@ export function useTranscriptAudio(meetingId: string, locked: boolean, options: 
       { frame:0, rate:current.rate, playing:true, endUs:durationUs });
   };
 
-  const snapshot = player.snapshot();
   useEffect(() => {
-    if (!snapshot.playing) return;
+    if (!playing) return;
     let animation: number | null = null;
     let lastUpdate = performance.now();
     let lastFrame = player.snapshot().frame;
@@ -221,7 +238,7 @@ export function useTranscriptAudio(meetingId: string, locked: boolean, options: 
       const frame = player.snapshot().frame;
       if (frame === lastFrame) return;
       lastFrame = frame;
-      refresh(value => value + 1);
+      changes.notify();
     };
     const tick = (now: number) => {
       animation = null;
@@ -243,32 +260,51 @@ export function useTranscriptAudio(meetingId: string, locked: boolean, options: 
       if (animation !== null) cancelAnimationFrame(animation);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [player, snapshot.playing]);
-  const info = snapshot.info;
-  useEffect(()=>{
-    if(options.inline||!info||!selected||token.current!==info.token){playbackTimeline.release(owner);return;}
-    if(!Number.isSafeInteger(info.startUs)||!Number.isSafeInteger(info.endUs)||!Number.isSafeInteger(snapshot.frame))return;
-    const timeUs=Math.min(info.endUs,Number(BigInt(info.startUs)+BigInt(snapshot.frame)*1000000n/BigInt(info.sampleRate)));
-    playbackTimeline.publish({owner,session:`${owner}:${followSession.current}`,meetingId,analysisId:originAnalysis.current,utteranceId:options.scope?null:selected,scope:options.scope?"meeting":"utterance",timeUs,playing:snapshot.playing,trackKind:info.trackKind});
-  },[info,snapshot.frame,snapshot.playing,selected,owner,meetingId,options.inline,options.scope]);
+  }, [player, changes, playing]);
+  // 発言の強調と追従へ再生位置を知らせる。描き直しを待たず、位置が変わるたびに送る。
+  const publishPosition = useRef(() => {});
+  publishPosition.current = () => {
+    const current = player.snapshot(), audio = current.info, utteranceId = selectedRef.current;
+    if(options.inline||!audio||!utteranceId||token.current!==audio.token){playbackTimeline.release(owner);return;}
+    if(!Number.isSafeInteger(audio.startUs)||!Number.isSafeInteger(audio.endUs)||!Number.isSafeInteger(current.frame))return;
+    const timeUs=Math.min(audio.endUs,Number(BigInt(audio.startUs)+BigInt(current.frame)*1000000n/BigInt(audio.sampleRate)));
+    playbackTimeline.publish({owner,session:`${owner}:${followSession.current}`,meetingId,analysisId:originAnalysis.current,utteranceId:options.scope?null:utteranceId,scope:options.scope?"meeting":"utterance",timeUs,playing:current.playing,trackKind:audio.trackKind});
+  };
+  useEffect(() => changes.subscribe(() => publishPosition.current()), [changes]);
+  useEffect(() => publishPosition.current(), [info, playing, selected, owner, meetingId, options.inline, options.scope]);
   const toggle = () => {
     if (locked || preparing || !player.snapshot().info) return;
     if (player.snapshot().playing) player.pause(); else void player.play();
   };
   const meetingScope = options.scope === "meeting";
-  const intervalScope = options.scope === "interval";
-  const voiceScope = options.scope === "voice";
-  const playbackLabel = voiceScope ? "登録した声の再生" : intervalScope ? "議事録の区間再生" : meetingScope ? "会議全体の音声再生" : "発言の音声再生";
   // A visible idle bar does not resume an AudioContext, create a native token
   // or read PCM. Preparation still starts only from an explicit user action.
   // Hide it while another owner presents an utterance/evidence player.
   const idleMeeting = meetingScope && options.idleMeetingMode && !surface?.occupied;
+  const controls = (selected || idleMeeting) && <PlayerControls changes={changes} player={player} meetingId={meetingId} scope={options.scope}
+    idle={!selected} preparing={preparing} locked={locked} error={error} idleMeetingMode={options.idleMeetingMode} idleMeetingDurationUs={options.idleMeetingDurationUs}
+    clear={clear} toggle={toggle} startIdle={mode => void startMeeting(mode)} />;
+  return { start, startMeeting, startMeetingAt, clear, controls: controls && surface?.target && !options.inline ? <PlaybackSurfaceControls target={surface.target}>{controls}</PlaybackSurfaceControls> : controls,
+    sharedSurface:!!surface, selected, preparing, toggle, available: !!info, playing, atEnd };
+}
+
+function PlayerControls({ changes, player, meetingId, scope, idle, preparing, locked, error, idleMeetingMode, idleMeetingDurationUs, clear, toggle, startIdle }: {
+  changes: ReturnType<typeof playerChanges>; player: ChunkPlayer; meetingId: string; scope?: "meeting" | "interval" | "voice";
+  idle: boolean; preparing: boolean; locked: boolean; error: string; idleMeetingMode?: MeetingPlaybackMode; idleMeetingDurationUs?: number | null;
+  clear: () => void; toggle: () => void; startIdle: (mode: MeetingPlaybackMode) => void;
+}) {
+  useSyncExternalStore(changes.subscribe, changes.version);
+  const snapshot = player.snapshot(), info = snapshot.info;
+  const meetingScope = scope === "meeting";
+  const intervalScope = scope === "interval";
+  const voiceScope = scope === "voice";
+  const playbackLabel = voiceScope ? "登録した声の再生" : intervalScope ? "議事録の区間再生" : meetingScope ? "会議全体の音声再生" : "発言の音声再生";
   const playFromBar = () => {
     if (locked || preparing) return;
-    if (info) toggle(); else if (options.idleMeetingMode) void startMeeting(options.idleMeetingMode);
+    if (info) toggle(); else if (idleMeetingMode) startIdle(idleMeetingMode);
   };
-  const controls = (selected || idleMeeting) && <div className="audio-player" data-idle={!selected || undefined} role="group" aria-label={playbackLabel} tabIndex={0} aria-keyshortcuts="Space" onKeyDown={event => {
-    if (event.target !== event.currentTarget || appShortcut(event.nativeEvent) !== "playback" || overlayOpen(event.currentTarget) || preparing || locked || (!info && !options.idleMeetingMode)) return;
+  return <div className="audio-player" data-idle={idle || undefined} role="group" aria-label={playbackLabel} tabIndex={0} aria-keyshortcuts="Space" onKeyDown={event => {
+    if (event.target !== event.currentTarget || appShortcut(event.nativeEvent) !== "playback" || overlayOpen(event.currentTarget) || preparing || locked || (!info && !idleMeetingMode)) return;
     event.preventDefault(); playFromBar();
   }}>
     <ToastNotice scope={meetingId} type="playback-error" level="error" message={error || snapshot.error ? `音声を再生できません: ${error || snapshot.error}` : ""} />
@@ -278,7 +314,7 @@ export function useTranscriptAudio(meetingId: string, locked: boolean, options: 
       <div className="audio-controls" aria-busy={preparing || snapshot.buffering}>
         <IconButton className="playback-toggle" label={preparing ? "再生準備を取り消す" : snapshot.playing ? "一時停止" : "再生"} icon={preparing ? "close" : snapshot.playing ? "pause" : "play"} onClick={preparing ? clear : playFromBar} disabled={locked} />
         <IconButton label="先頭へ" icon="restart" onClick={() => { player.pause(); player.seek(0); }} disabled={!info || preparing || locked} />
-        <span>{info ? `${durationLabel(snapshot.frame / info.sampleRate)} / ${durationLabel(info.totalFrames / info.sampleRate)}` : meetingScope && options.idleMeetingDurationUs != null ? `0:00 / ${durationLabel(options.idleMeetingDurationUs / 1_000_000)}` : "0:00 / --:--"}</span>
+        <span>{info ? `${durationLabel(snapshot.frame / info.sampleRate)} / ${durationLabel(info.totalFrames / info.sampleRate)}` : meetingScope && idleMeetingDurationUs != null ? `0:00 / ${durationLabel(idleMeetingDurationUs / 1_000_000)}` : "0:00 / --:--"}</span>
         <input type="range" aria-label={voiceScope ? "登録区間内の再生位置" : intervalScope ? "Markdown区間内の再生位置" : meetingScope ? "会議全体の再生位置" : "発言内の再生位置"} title={!info ? "再生後に位置を変更できます" : undefined} min={0} max={info?.totalFrames ?? 1} step={1} value={snapshot.frame} onChange={(event) => player.seek(Number(event.target.value))} disabled={!info || preparing || locked} />
         <label>速度<select value={snapshot.rate} onChange={(event) => player.setRate(Number(event.target.value))} disabled={preparing || locked}>{[0.75, 1, 1.25, 1.5, 2].map((rate) => <option key={rate} value={rate}>{rate}×</option>)}</select></label>
         {info && <IconButton className="playback-close" label="再生を閉じる" icon="close" onClick={clear} disabled={locked} />}
@@ -286,7 +322,4 @@ export function useTranscriptAudio(meetingId: string, locked: boolean, options: 
       {snapshot.buffering && <span className="sr-only" role="status">音声を読み込んでいます。</span>}
     </>
   </div>;
-  return { start, startMeeting, startMeetingAt, clear, controls: controls && surface?.target && !options.inline ? <PlaybackSurfaceControls target={surface.target}>{controls}</PlaybackSurfaceControls> : controls,
-    sharedSurface:!!surface, selected, preparing, toggle, available: !!info, playing: snapshot.playing,
-    atEnd:!!info && snapshot.frame >= info.totalFrames };
 }

@@ -2,7 +2,8 @@ import type { AnalysisJob } from "./analysis-state.ts";
 import type { ToastLevel } from "./toast-state.ts";
 
 import type { JobKind } from "./generated/contracts";
-import { isJobKind, jobName } from "./job-kinds.ts";
+import { isJobKind, jobCompletion, jobName, quietJobKind } from "./job-kinds.ts";
+import { isActiveJobState, isJobState, isStoppedJobState, jobNeedsAttention } from "./job-states.ts";
 export { jobName } from "./job-kinds.ts";
 export type { JobKind } from "./generated/contracts";
 export interface NotificationJob extends AnalysisJob {
@@ -28,10 +29,8 @@ export const noticeName = (job: NotificationJob) => job.followUpOf ? jobName("di
 /** 話者分離へ束ねた後続処理の失敗・中断に添える、どの処理かを示す見出し。 */
 export const followUpLabel = (job: NotificationJob) => job.followUpOf ? `${jobName(job.kind)}：` : "";
 /** 経過（受付・一時停止・再開・取り消し・開始）を通知しない処理。成功・失敗・中断だけを通知する。 */
-const quiet = (job: NotificationJob) => !!job.followUpOf || ["transcription", "diarization", "minutes_generation"].includes(job.kind);
+const quiet = (job: NotificationJob) => !!job.followUpOf || quietJobKind(job.kind);
 export const jobGroup = (job: NotificationJob) => JSON.stringify([job.meetingId, job.kind]);
-const active = new Set(["queued", "running", "pausing", "paused", "interrupted"]);
-const states = new Set([...active, "succeeded", "failed", "cancelled"]);
 const output = (job: NotificationJob) => job.outputAnalysisId;
 const identity = (job: NotificationJob) => JSON.stringify([job.meetingId, job.kind, job.operationId, job.inputHash, job.specHash, job.createdAt, job.attempt, job.retryOfJobId]);
 const transition = (job: NotificationJob) => JSON.stringify([job.state, job.pauseReason, job.errorCode, output(job)]);
@@ -40,6 +39,16 @@ const notice = (job: NotificationJob, message: string, level: ToastLevel = "info
   important: topic === "issue", eventId: JSON.stringify([job.id, job.updatedAt, transition(job)]),
 });
 export type VerifiedJobPublication = "candidate" | "committed" | "markdown" | "superseded" | "voice" | "completion";
+/** 保存結果の種類ごとの、完了したジョブの条件。 */
+function completes(job: NotificationJob, publication: VerifiedJobPublication): boolean {
+  if (publication === "completion" || publication === "voice") {
+    return jobCompletion(job.kind) === publication && job.outputAnalysisId === null && job.completedUnits === 1 && job.totalUnits === 1;
+  }
+  if (publication === "markdown" || publication === "superseded") {
+    return jobCompletion(job.kind) === "markdown" && job.outputAnalysisId === null && job.completedUnits >= 1 && job.totalUnits === job.completedUnits;
+  }
+  return !!output(job);
+}
 export function verifiedJobOutput(job: NotificationJob, value: unknown): VerifiedJobPublication {
   const proof = value as { job?: NotificationJob; contentHash?: string; publicationState?: string; warnings?: unknown } | null;
   if (proof?.warnings !== undefined && (!Array.isArray(proof.warnings) || proof.warnings.length > 100 || proof.warnings.some(v=>typeof v!=="string"||v.length>2048))) throw Error("ジョブの要確認情報を検証できません。");
@@ -50,16 +59,14 @@ export function verifiedJobOutput(job: NotificationJob, value: unknown): Verifie
     || !proof || typeof proof.contentHash !== "string" || !/^[a-f0-9]{64}$/.test(proof.contentHash)
     || !["candidate", "committed", "markdown", "superseded", "voice", "completion"].includes(proof.publicationState ?? "")) throw Error("ジョブと保存結果を照合できません。成功通知を保留しています。");
   if (proof.publicationState==="completion") {
-    if(job.kind!=="speaker_completion"||job.outputAnalysisId!==null||job.completedUnits!==1||job.totalUnits!==1||proof.contentHash!==job.specHash||!Array.isArray(proof.warnings)||proof.warnings.some(v=>typeof v!=="string")) throw Error("話者補完の完了記録が一致しません。");
+    if(!completes(job,"completion")||proof.contentHash!==job.specHash||!Array.isArray(proof.warnings)||proof.warnings.some(v=>typeof v!=="string")) throw Error("話者補完の完了記録が一致しません。");
     return "completion";
   }
   if (proof.publicationState==="voice") {
-    if (!["voice_registration","voice_matching"].includes(job.kind)||job.outputAnalysisId!==null||job.completedUnits!==1||job.totalUnits!==1||proof.contentHash!==job.specHash) throw Error("声の処理の完了記録が一致しません。");
+    if (!completes(job,"voice")||proof.contentHash!==job.specHash) throw Error("声の処理の完了記録が一致しません。");
     return "voice";
   }
-  const plain=proof.publicationState === "markdown" || proof.publicationState === "superseded";
-  if (plain ? job.kind !== "minutes_generation" || job.outputAnalysisId !== null
-    || job.completedUnits < 1 || job.totalUnits !== job.completedUnits : !output(job)) throw Error("ジョブと保存結果の形式が一致しません。成功通知を保留しています。");
+  if (!completes(job, proof.publicationState as VerifiedJobPublication)) throw Error("ジョブと保存結果の形式が一致しません。成功通知を保留しています。");
   return proof.publicationState as VerifiedJobPublication;
 }
 
@@ -79,7 +86,7 @@ export function assertNotificationJobs(value: unknown): asserts value is Notific
   const ids = new Set<string>();
   for (const job of value) {
     if (!job || typeof job.id !== "string" || !job.id || ids.has(job.id) || !isJobKind(job.kind)
-      || !states.has(job.state) || typeof job.meetingId !== "string" || !job.meetingId || typeof job.meetingTitle !== "string" || !job.meetingTitle
+      || !isJobState(job.state) || typeof job.meetingId !== "string" || !job.meetingId || typeof job.meetingTitle !== "string" || !job.meetingTitle
       || typeof job.operationId !== "string" || !job.operationId || typeof job.specHash !== "string" || !/^[a-f0-9]{64}$/.test(job.specHash)
       || typeof job.inputHash !== "string" || !/^[a-f0-9]{64}$/.test(job.inputHash)
       || !Number.isSafeInteger(job.createdAt) || job.createdAt < 0 || !Number.isSafeInteger(job.updatedAt) || job.updatedAt < job.createdAt
@@ -99,7 +106,7 @@ export class JobNotificationTracker {
   private ready = false;
   private startedAt: number;
   constructor(startedAt: number) { this.startedAt = startedAt; }
-  watchedIds() { return [...this.seen.values()].filter(job => active.has(job.state) || this.pending.has(job.id) || this.attention.has(job.id)).map(job => job.id); }
+  watchedIds() { return [...this.seen.values()].filter(job => isActiveJobState(job.state) || this.pending.has(job.id) || this.attention.has(job.id)).map(job => job.id); }
   ingest(value: unknown) {
     assertNotificationJobs(value);
     for (const job of value) {
@@ -118,7 +125,7 @@ export class JobNotificationTracker {
     // An explicit retry takes over only its own parent; historical rows not
     // being watched are still bounded by the native latest-per-kind census.
     const retried = new Set(jobs.map(job => job.retryOfJobId).filter((id): id is string => !!id));
-    const issues = jobs.filter(job => ["failed", "interrupted"].includes(job.state) && !retried.has(job.id));
+    const issues = jobs.filter(job => jobNeedsAttention(job.state) && !retried.has(job.id));
     this.attention = new Set(issues.map(job => job.id));
     for (const job of jobs) {
       const before = this.seen.get(job.id);
@@ -132,7 +139,7 @@ export class JobNotificationTracker {
       else if (quiet(job)) continue;
       else if (job.state === "cancelled") events.push(notice(job, "を取り消しました。現在版は保持しています"));
       else if (job.state === "paused") events.push(notice(job, job.pauseReason === "recording" ? "を録音・取り込み優先で一時停止しました" : "を一時停止しました"));
-      else if (job.state === "queued") events.push(notice(job, before && ["paused", "interrupted"].includes(before.state) ? "の再開を受け付けました" : "を受け付けました。完了は後で通知します"));
+      else if (job.state === "queued") events.push(notice(job, before && isStoppedJobState(before.state) ? "の再開を受け付けました" : "を受け付けました。完了は後で通知します"));
       else if (!before && job.state === "running") events.push(notice(job, "を受け付けました。完了は後で通知します"));
     }
     this.ready = true;
@@ -143,16 +150,11 @@ export class JobNotificationTracker {
   confirmOutput(job: NotificationJob, publication: VerifiedJobPublication, followUp: JobFollowUp | null = null) {
     const pending = this.pending.get(job.id), current = this.seen.get(job.id);
     if (!pending || !current || transition(current) !== transition(job) || identity(current) !== identity(job)) return null;
-    if(publication==="completion") {
-      if(job.kind!=="speaker_completion"||job.completedUnits!==1||job.totalUnits!==1)throw Error("話者補完の完了状態が不正です。");
+    if (!completes(job, publication)) throw Error(publication === "completion" ? "話者補完の完了状態が不正です。"
+      : publication === "voice" ? "声の処理の完了状態が不正です。" : "保存結果の版・形式が不正です。成功通知を保留しています。");
+    if (publication === "completion" || publication === "voice") {
       this.pending.delete(job.id);return notice(job,"が完了しました","success");
     }
-    if(publication==="voice") {
-      if(!["voice_registration","voice_matching"].includes(job.kind)||job.outputAnalysisId!==null||job.completedUnits!==1||job.totalUnits!==1)throw Error("声の処理の完了状態が不正です。");
-      this.pending.delete(job.id);return notice(job,"が完了しました","success");
-    }
-    const plain=publication==="markdown"||publication==="superseded";
-    if (plain ? job.kind!=="minutes_generation"||job.outputAnalysisId!==null||job.completedUnits<1||job.totalUnits!==job.completedUnits : !output(job)) throw Error("保存結果の版・形式が不正です。成功通知を保留しています。");
     if(job.kind==="diarization") {
       if(followUp===null)throw Error("話者分離の後続処理の状態がありません。成功通知を保留しています。");
       if(followUp==="pending")return null;

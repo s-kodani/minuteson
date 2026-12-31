@@ -3,7 +3,9 @@ import type { ModelPlacementEntry } from "./model-inspection-state";
 import { canReviewApplication, type ModelProfileComponent, type ModelProfileView } from "./model-profile-state.ts";
 
 export const isAsrEngine = (engine: string) => engine === "whisper.cpp" || engine === "asr";
-const matchesSlot = (engine: string, slot: string) => slot === "asr" ? isAsrEngine(engine) : engine === slot;
+/** モデルの用途。文字起こしは2つのエンジン名があるので、用途の名前は "asr" にそろえる。 */
+export const slotOf = (engine: string) => isAsrEngine(engine) ? "asr" : engine;
+export const matchesSlot = (engine: string, slot: string) => slot === "asr" ? isAsrEngine(engine) : engine === slot;
 const modelRoles = new Set(["llm", "asr", "asr_asset", "vad", "segmentation", "speaker_embedding"]);
 function identity(engine: string, files: { role: string; size: number; sha256: string }[], backendId?: string): string | null {
   if (engine === "asr" && !backendId) return null;

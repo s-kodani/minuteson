@@ -1,5 +1,6 @@
 import type { JobKind, JobState, PauseReason } from "./generated/contracts";
 import type { VadOptions } from "./vad-state.ts";
+import { isJobState, jobStateLabel } from "./job-states.ts";
 export interface EnginePreferences {
   vadOptions?: VadOptions;
   executablePath: string;
@@ -62,5 +63,5 @@ export function withJobProgress<T extends AnalysisJob>(jobs: T[], progress: unkn
 }
 
 export function jobLabel(state: string): string {
-  return ({ queued: "待機", running: "解析中", pausing: "停止処理中", paused: "一時停止", interrupted: "中断", succeeded: "完了", failed: "失敗", cancelled: "取消済み" } as Record<string, string>)[state] ?? state;
+  return isJobState(state) ? jobStateLabel(state) : state;
 }

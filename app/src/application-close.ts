@@ -1,4 +1,5 @@
 import { assertDataSnapshot, type DataSnapshot } from "./data-operation-state.ts";
+import { isRecordingPhase, isWorkingPhase } from "./recording-phase.ts";
 import type { ImportSnapshot } from "./import-state.ts";
 import type { RecordingSnapshot } from "./session.ts";
 import { acceptRecovery, type RecoverySnapshot } from "./recording-recovery-state.ts";
@@ -7,11 +8,11 @@ export interface CloseActivity { analysisBusy: boolean; modelPreparationBusy: bo
 export interface CloseContext { recording: RecordingSnapshot; importing: ImportSnapshot; data: DataSnapshot; activity: CloseActivity; recovery?: RecoverySnapshot }
 const text = (v: unknown) => v === null || typeof v === "string" && !!v && !v.includes("\0");
 const count = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
-export const recordingActive = (s: Pick<RecordingSnapshot, "phase">) => ["preparing", "recording", "stopping", "saving"].includes(s.phase);
+export const recordingActive = (s: Pick<RecordingSnapshot, "phase">) => isWorkingPhase(s.phase);
 export const importNeedsConsent = (s: ImportSnapshot) => s.busy || s.phase === "ready";
 export const dataNeedsConsent = (s: DataSnapshot) => s.busy || s.retryAllowed || !!(s.deletionPreview?.pending || s.audioDeletionPreview?.pending);
 export function assertCloseRecording(s: RecordingSnapshot) {
-  if (!s || !count(s.revision) || !count(s.elapsedMs) || !["idle", "preparing", "recording", "stopping", "saving", "error"].includes(s.phase) || !text(s.sessionId) || !text(s.meetingId) || !text(s.errorMessage) || typeof s.microphoneConnected !== "boolean" || typeof s.systemAudioConnected !== "boolean" || (recordingActive(s) && (!s.sessionId || !s.meetingId)) || s.phase === "idle" && (s.sessionId !== null || s.meetingId !== null)) throw Error("録音状態を検証できません。停止・終了は開始していません。");
+  if (!s || !count(s.revision) || !count(s.elapsedMs) || !isRecordingPhase(s.phase) || !text(s.sessionId) || !text(s.meetingId) || !text(s.errorMessage) || typeof s.microphoneConnected !== "boolean" || typeof s.systemAudioConnected !== "boolean" || (recordingActive(s) && (!s.sessionId || !s.meetingId)) || s.phase === "idle" && (s.sessionId !== null || s.meetingId !== null)) throw Error("録音状態を検証できません。停止・終了は開始していません。");
 }
 export function assertCloseImport(s: ImportSnapshot) {
   if (!s || !count(s.revision) || !["idle", "choosing", "inspecting", "ready", "waiting", "copying", "decoding", "converting", "saving", "saved", "cancelling", "cancelled", "failed", "recovering"].includes(s.phase) || typeof s.busy !== "boolean" || typeof s.recordingBlocked !== "boolean" || !text(s.token) || !text(s.fileName) || !text(s.errorMessage) || (importNeedsConsent(s) && !s.token)) throw Error("取り込み状態を検証できません。取消・終了は開始していません。");

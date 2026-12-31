@@ -38,7 +38,11 @@ async page=>{
   results.push("recorded canonical meeting audio uses the same native mode without a model");
   stage="no-audio-edit";
   const played=await count("prepare_meeting_playback");
-  await page.evaluate(()=>{window.__mon.audioSummary.modes=[];window.__mon.emitPlain("analysis-version-changed");});await link().waitFor({state:"hidden"});
+  // 議事録の画面は再生の部品が読み込んだ音声の情報を使うので、開き直して読み込ませる。
+  const summaries=await count("get_meeting_audio_summary");await page.evaluate(()=>window.__mon.audioSummary.modes=[]);
+  await page.locator(".sidebar").getByRole("button",{name:"会議一覧",exact:true}).click();await page.getByRole("button",{name:"議事録UI確認",exact:true}).click();await page.getByRole("tab",{name:"議事録",exact:true}).click();
+  await page.waitForFunction(before=>window.__mon.intervalCalls.filter(c=>c.cmd==="get_meeting_audio_summary").length>before,summaries);
+  await panel().getByText("点検区間",{exact:true}).waitFor();await link().waitFor({state:"hidden"});
   check(await panel().getByText("点検区間",{exact:true}).isVisible()&&await count("prepare_meeting_playback")===played,"no-audio text disappeared or played");
   await panel().getByRole("button",{name:"議事録を編集",exact:true}).click();
   const input=()=>panel().getByRole("textbox",{name:"議事録のMarkdown本文",exact:true});await input().fill("# 音声なしでも人間が編集\n");

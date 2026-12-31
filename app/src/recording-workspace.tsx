@@ -1,6 +1,7 @@
 import { ActionIcon } from "./action-icon";
 import {useLayoutEffect,useRef,type ReactNode} from "react";
 import {RecordingElapsed,type RecordingSnapshot} from "./session";
+import {isCapturingPhase,isWorkingPhase} from "./recording-phase";
 import type {RecordingPreparation} from "./recording-preparation-state";
 import {InfoPopover} from "./info-popover";
 import {ScreenInfo} from "./screen-info";
@@ -35,8 +36,8 @@ export function RecordingWorkspace({preparation,title,snapshot,owner,locked,canS
   const owns=!!owner&&snapshot?.meetingId===owner&&!!snapshot.sessionId;
   const phase=owns?snapshot.phase:"idle";
   const phaseText=!snapshot?"録音状態を確認できていません":{idle:"録音準備",preparing:"録音を準備しています",recording:"録音中",stopping:"録音を停止しています",saving:"録音を保存しています",error:"録音の状態を確認してください"}[phase];
-  const active=owns&&!["idle","error"].includes(phase);
-  const telemetryOwner=owns&&["preparing","recording"].includes(phase)?snapshot.sessionId:null;
+  const active=owns&&isWorkingPhase(phase);
+  const telemetryOwner=owns&&isCapturingPhase(phase)?snapshot.sessionId:null;
   const levels=useRecordingLevels(telemetryOwner,"main");
   const saveProblem=useRecordingWriteProblem(phase==="recording"?telemetryOwner:null);
   return <section className="recording-workspace" data-recording-active={active} aria-label="録音状態" tabIndex={-1}>

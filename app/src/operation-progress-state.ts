@@ -2,12 +2,14 @@ import type { AnalysisJob, ExecutionProgress } from "./analysis-state.ts";
 import type { JobKind } from "./generated/contracts";
 import { isJobKind, jobName } from "./job-kinds.ts";
 import type { RecordingStatus } from "./session.ts";
+import { isSavingPhase } from "./recording-phase.ts";
 import { stageLabel, stageDetail } from "./stage-progress.ts";
 import type { DataSnapshot, DataJob } from "./data-operation-state.ts";
 import { displayNativePath } from "./native-path.ts";
 import { bytesLabel, importLabel, type ImportSnapshot } from "./import-state.ts";
 import type { ModelCleanupJob } from "./model-cleanup.ts";
 import { minutesRuntimeDetail, minutesRuntimeForJob, type MinutesRuntimeState } from "./minutes-runtime-state.ts";
+import { isActiveJobState, isExecutingJobState, isStoppedJobState, type ActiveJobState } from "./job-states.ts";
 
 export interface OperationProgress {
   id: string;
@@ -18,7 +20,7 @@ export interface OperationProgress {
   detail?: string;
   paused?: boolean;
   kind: "backup" | "restore" | "deletion" | "audio_deletion" | "model_deletion" | "recording_save" | "model" | "audio_import" | JobKind;
-  state: "queued" | "running" | "pausing" | "paused" | "interrupted";
+  state: ActiveJobState;
   meetingId?: string;
   startedAtMs?: number;
   finishedAtMs?: number;
@@ -53,7 +55,7 @@ export function deletionProgress(s: DataSnapshot | null): OperationProgress | nu
 export const operationStatus = (state: OperationProgress["state"]) => ({ queued: "待機中", running: "処理中", pausing: "停止処理中", paused: "一時停止", interrupted: "中断" })[state];
 export function orderedProgress(items: OperationProgress[]): OperationProgress[] {
   const priority = { running: 0, pausing: 1, queued: 2, paused: 3, interrupted: 4 };
-  const foreground = (item: OperationProgress) => item.kind === "deletion" && ["running", "pausing"].includes(item.state) ? 0 : item.kind === "recording_save" && item.state === "running" ? 1 : 2;
+  const foreground = (item: OperationProgress) => item.kind === "deletion" && isExecutingJobState(item.state) ? 0 : item.kind === "recording_save" && item.state === "running" ? 1 : 2;
   return [...items].sort((a, b) => foreground(a) - foreground(b) || priority[a.state] - priority[b.state]);
 }
 
@@ -87,7 +89,7 @@ export function importProgress(snapshot: ImportSnapshot | null): OperationProgre
 }
 
 export function recordingSaveProgress(snapshot: RecordingStatus | null, title?: string): OperationProgress | null {
-  if (!snapshot || !["stopping", "saving"].includes(snapshot.phase) || !snapshot.sessionId || !snapshot.meetingId) return null;
+  if (!snapshot || !isSavingPhase(snapshot.phase) || !snapshot.sessionId || !snapshot.meetingId) return null;
   return {
     id: `recording_save:${snapshot.sessionId}`, target: title || "録音した会議",
     kind: "recording_save", state: "running", meetingId: snapshot.meetingId,
@@ -98,7 +100,7 @@ export function recordingSaveProgress(snapshot: RecordingStatus | null, title?: 
 }
 
 export function jobProgress(job: AnalysisJob, target: string, meetingId?: string, minutesRuntime?: MinutesRuntimeState): OperationProgress | null {
-  if (!isJobKind(job.kind) || !["queued", "running", "pausing", "paused", "interrupted"].includes(job.state)) return null;
+  if (!isJobKind(job.kind) || !isActiveJobState(job.state)) return null;
   const kind = job.kind as OperationProgress["kind"], state = job.state as OperationProgress["state"];
   const name = operationName(kind);
   if (kind === "minutes_generation") {
@@ -112,7 +114,7 @@ export function jobProgress(job: AnalysisJob, target: string, meetingId?: string
       label: `${name} · ${phase}${count ? ` ${count}` : ""}`,
       completed: allUnitsSaved ? 99 : known ? 1 + 5 * job.completedUnits + (runtime?.reached ?? 0) : null,
       total: allUnitsSaved ? 100 : known ? 1 + 5 * job.totalUnits! : null,
-      paused: state === "paused" || state === "interrupted",
+      paused: isStoppedJobState(state),
       detail: minutesRuntimeDetail(job, runtime?.current) ?? (count ? `${count} 処理単位完了` : undefined),
     };
   }
@@ -145,11 +147,11 @@ export function jobProgress(job: AnalysisJob, target: string, meetingId?: string
     const detail = valid ? p.phase === "references" ? `参照音声 ${p.phaseCompleted}／${p.phaseTotal}区間`
       : p.phase === "matching" ? `発言照合 ${p.phaseCompleted}／${p.phaseTotal}件` : undefined : undefined;
     return { id: `job:${job.id}`, target, label: `${name} · ${stage}`, kind, state, meetingId,
-      startedAtMs: job.createdAt, paused: ["paused", "interrupted"].includes(state),
+      startedAtMs: job.createdAt, paused: isStoppedJobState(state),
       completed: valid && (p.phase === "references" || p.phase === "matching") ? p.phaseCompleted : null,
       total: valid && (p.phase === "references" || p.phase === "matching") ? p.phaseTotal : null, detail };
   }
-  const paused = ["paused", "interrupted"].includes(job.state);
+  const paused = isStoppedJobState(job.state);
   const status = operationStatus(state);
   const known = progressPercent(job.completedUnits, job.totalUnits) !== null;
   const finishing = job.state === "running" && known && job.completedUnits === job.totalUnits;

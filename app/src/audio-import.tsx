@@ -201,7 +201,7 @@ export function AudioImportPanel({locked,recordingActive,visible,overlayHost,mod
   selectRef.current=select;
   const cancelNative=async(s:ImportSnapshot)=>{
     setBusy(true);setError("");
-    try{accept(await verifyOnFailure(invoke<ImportSnapshot>("cancel_audio_import",{token:s.token})));}finally{setBusy(false);}
+    try{accept(await verifyOnFailure(invoke<ImportSnapshot>("cancel_audio_import",{token:s.token!})));}finally{setBusy(false);}
   };
   const cancel=async()=>{
     const s=snapshotRef.current;if(!s?.token)return true;

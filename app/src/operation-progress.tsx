@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalSto
 import { operationElapsed, orderedProgress, ProgressRegistry, progressPercent, type OperationProgress } from "./operation-progress-state";
 import { topOpenModal } from "./modal-state";
 import { displayNativePathsInText } from "./native-path";
+import { isExecutingJobState } from "./job-states.ts";
 
 const registry = new ProgressRegistry();
 
@@ -33,7 +34,7 @@ export function OperationProgressBar({ progress, disclosure, children }: { progr
   const detail = displayNativePathsInText([progress.detail, operationElapsed(progress, now)].filter(Boolean).join(" · "));
   const expanded = disclosure?.expanded ?? true;
   const valueText = percent === null ? progress.label : `${percent}% · ${progress.label}`;
-  const spinning = percent === null && !progress.paused && (progress.state === "running" || progress.state === "pausing");
+  const spinning = percent === null && !progress.paused && isExecutingJobState(progress.state);
   const arcLength = percent ?? (spinning ? 25 : 0);
   return <>
     {disclosure && <button ref={disclosure.trigger} type="button" className="progress-disclosure" aria-label={`「${progress.target}」の進捗詳細${expanded ? "を閉じる" : "を開く"}`} aria-description={expanded ? undefined : valueText} aria-expanded={expanded} aria-controls={`${id}-panel`} onClick={event => { event.currentTarget.focus({ preventScroll: true }); disclosure.toggle(); }}>

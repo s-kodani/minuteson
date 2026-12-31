@@ -9,7 +9,8 @@ import { assertModelBodyDeletionListing, type ModelBodyDeletionListing } from ".
 import { assertAudioDeletionListing, type AudioDeletionListing } from "./audio-deletion-operation-state";
 import { useStableState } from "./stable-state";
 
-async function readDeletionList<T>(supported: boolean, command: string, validate: (value: T) => void) {
+type DeletionListCommand = "get_deletion_items" | "get_model_deletion_items" | "get_audio_deletion_items";
+async function readDeletionList<T>(supported: boolean, command: DeletionListCommand, validate: (value: T) => void) {
   if (!supported) return { listing: null, error: "" };
   try {
     const listing = await invoke<T>(command);
@@ -95,7 +96,7 @@ export function useDataOperation() {
       const audioSupported = Object.hasOwn(next, "audioDeletionPreview");
       const key = stateKey(next);
       const currentRead = () => epoch === readEpoch.current && stateKey(current.current) === key;
-      const fetchList = <T,>(list: keyof typeof listingErrors, enabled: boolean, command: string,
+      const fetchList = <T,>(list: keyof typeof listingErrors, enabled: boolean, command: DeletionListCommand,
         validate: (value: T) => void, setListing: (listing: T | null) => void) => {
         const pending = pendingLists.current;
         if (pending.has(list)) {

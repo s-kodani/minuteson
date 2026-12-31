@@ -16,9 +16,11 @@ import type {Speaker} from "./transcript-state";
 import type {AnalysisJob} from "./analysis-state";
 import "./voice.css";
 import { useStableState } from "./stable-state";
+import { isActiveJobState, isStoppedJobState } from "./job-states.ts";
 
 type VoiceJob=AnalysisJob&{meetingId:string;operationId:string};
-const runningStates=["queued","running","pausing"];
+/** 一時停止や中断ではなく、処理が進むのを待っている状態。 */
+const inProgress=(state:string)=>isActiveJobState(state)&&!isStoppedJobState(state);
 
 /** 話者一覧の印、話者のモーダルの「声」、登録モーダルが共有する状態。
  * モーダルを閉じても受付の確認と完了の反映が続くように、呼び出し元の画面が持つ。
@@ -40,7 +42,7 @@ export function useSpeakerVoice({meetingId,revision,visible,locked,beforeOperati
       const [next,all]=await Promise.all([invoke<VoiceContext>("get_voice_context",{meetingId}),invoke<VoiceJob[]>("get_analysis_jobs",{meetingId})]);
       if(active.current&&sequence===refreshSequence.current){
         if(!pending.current)setContext(next);
-        setRunningJobs(all.filter(j=>voiceJobKinds.includes(j.kind)&&runningStates.includes(j.state)).map(j=>j.id));
+        setRunningJobs(all.filter(j=>voiceJobKinds.includes(j.kind)&&inProgress(j.state)).map(j=>j.id));
         const valid=new Set((next.registrationCandidates??[]).filter(w=>w.speakerId===enrollingRef.current).map(voiceWindowKey));
         if(!pending.current&&enrollingRef.current&&selection.current.some(key=>!valid.has(key))){setSelected(keys=>keys.filter(key=>valid.has(key)));setNeedsReview(true);setPage(0);}
       }
@@ -61,7 +63,7 @@ export function useSpeakerVoice({meetingId,revision,visible,locked,beforeOperati
     let disposed=false;
     const subscription=listen<VoiceJob>("analysis-job-changed",({payload:job})=>{
       if(disposed||job.meetingId!==meetingId||!voiceJobKinds.includes(job.kind))return;
-      const running=runningStates.includes(job.state);
+      const running=inProgress(job.state);
       setRunningJobs(ids=>running?(ids.includes(job.id)?ids:[...ids,job.id]):ids.filter(id=>id!==job.id));
       if(job.state==="succeeded")void latest.current().then(()=>latestRefresh.current()).catch(c=>{if(active.current)setError(String(c));});
     });
