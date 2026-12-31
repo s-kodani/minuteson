@@ -335,12 +335,6 @@ impl Counter {
             self.hits += 1;
             return Ok(*n);
         }
-        #[cfg(test)]
-        if self.synthetic {
-            let n = (system.chars().count() + prompt.chars().count() + 20) as u32;
-            self.cache.insert(key, n);
-            return Ok(n);
-        }
         if self.read_only {
             return Err("復元に必要なトークン算定記録がありません".into());
         }
@@ -349,6 +343,13 @@ impl Counter {
         }
         if system.len() + prompt.len() > super::llama::MAX_PROMPT_BYTES {
             return Err("トークン算定の入力上限です".into());
+        }
+        // 試験の数え方はワーカーの呼び出しだけを置き換え、上の上限は製品と同じく通す。
+        #[cfg(test)]
+        if self.synthetic {
+            let n = (system.chars().count() + prompt.chars().count() + 20) as u32;
+            self.cache.insert(key, n);
+            return Ok(n);
         }
         let dir = self.directory.path().join(self.calls.to_string());
         std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
