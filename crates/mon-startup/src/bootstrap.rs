@@ -280,8 +280,11 @@ pub struct Bootstrap {
 impl Bootstrap {
     #[cfg(any(test, feature = "test-support"))]
     pub fn open(config: &Path, app_data: &Path) -> Result<Self, String> {
-        Self::open_mode(config, app_data, false, false).map_err(Into::into)
+        let result = Self::open_mode(config, app_data, false, false).map_err(String::from)?;
+        drop(result.admit_activation()?);
+        Ok(result)
     }
+    // 配置先の承認は、呼び出し元が `admit_activation` で行い、台帳を保存先を開くまで持つ。
     fn open_for_startup(config: &Path, app_data: &Path) -> Result<Self, StartupStorageError> {
         Self::open_mode(config, app_data, false, true)
     }
@@ -408,10 +411,6 @@ impl Bootstrap {
             .get_mut()
             .map_err(|_| "起動設定ロックを取得できません")?
             .loaded = loaded;
-        // Before Storage::open can recover or write the selected root.
-        if !resetting {
-            result.admit_activation()?;
-        }
         Ok(result)
     }
 
@@ -926,7 +925,11 @@ pub fn admit_storage(config: &Path, root: &Path) -> Result<(Storage, Bootstrap),
         .map_err(|e| Failure::new(Stage::StorageSelection, e, None, Some(config)))?;
     let selection = Bootstrap::open_for_startup(config, root)
         .map_err(|e| Failure::from_storage(Stage::StorageSelection, e, None, config))?;
-    let storage = selection.admit_storage().map_err(|e| {
+    // Before Storage::open can recover or write the selected root.
+    let placement = selection
+        .admit_activation()
+        .map_err(|e| Failure::from_storage(Stage::StorageSelection, e.into(), None, config))?;
+    let storage = selection.admit_storage_with(placement).map_err(|e| {
         Failure::from_storage(
             Stage::StorageAdmission,
             selection.with_salvage_issue(e),

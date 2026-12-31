@@ -22,6 +22,73 @@ fn select(f: &Fixture) {
         .unwrap();
 }
 
+/// 移行の記録がある保存先を作り、起動設定と旧アプリ領域の場所を返す。
+fn moved(f: Fixture) -> (PathBuf, PathBuf, tempfile::TempDir) {
+    select(&f);
+    let config = f.bootstrap.config.clone();
+    let legacy = f.bootstrap.models_root.parent().unwrap().to_owned();
+    let Fixture {
+        bootstrap,
+        storage,
+        _base,
+        ..
+    } = f;
+    drop(storage);
+    drop(bootstrap);
+    (config, legacy, _base)
+}
+
+#[test]
+fn a_start_after_a_move_inspects_each_ledger_once() {
+    let (config, legacy, _base) = moved(Fixture::new());
+    // 1回目は配置先を承認する起動、2回目以降は承認済みの起動。
+    for start in 0..3 {
+        LEDGER_INSPECTIONS.set((0, 0));
+        let (storage, bootstrap) = crate::bootstrap::admit_storage(&config, &legacy)
+            .map_err(|e| format!("{e:?}"))
+            .unwrap();
+        assert_eq!(storage.previous_storage_history().unwrap().len(), 1);
+        assert_eq!(LEDGER_INSPECTIONS.get(), (1, 1), "start {start}");
+        drop(storage);
+        drop(bootstrap);
+    }
+}
+
+#[test]
+fn a_ledger_changed_while_the_placement_is_held_is_inspected_again() {
+    for change in ["replaced", "rewritten"] {
+        let (config, legacy, _base) = moved(Fixture::new());
+        let b = Bootstrap::open(&config, &legacy).unwrap();
+        let record = b.read().unwrap().unwrap().record;
+        let activation = record.activation.clone().unwrap();
+        let p = b.open_placement(activation.pending.clone(), None).unwrap();
+        assert!(p.admitted(&record.current, &activation).unwrap());
+        let journal = record.current.path.join(".mon-handoff.sqlite3");
+        if change == "replaced" {
+            // 中身が同じでも別のファイル。
+            let original = journal.with_extension("retained");
+            std::fs::rename(&journal, &original).unwrap();
+            std::fs::copy(&original, &journal).unwrap();
+            mon_native::test_support::set_private(&journal, 0o600);
+        } else {
+            // 同じファイルのまま、大きさを変えずに制御記録を書き換える。
+            let mut bytes = std::fs::read(&journal).unwrap();
+            let marker = b"\"native_manifest_hash\"";
+            let at = bytes
+                .windows(marker.len())
+                .position(|w| w == marker)
+                .unwrap();
+            bytes[at + 1] = b'N';
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            std::fs::write(&journal, bytes).unwrap();
+        }
+        assert!(
+            p.admitted(&record.current, &activation).is_err(),
+            "{change}"
+        );
+    }
+}
+
 #[test]
 fn activation_saved_manifest_requires_bounded_owned_paths_and_strict_native_fields() {
     let f = Fixture::new();

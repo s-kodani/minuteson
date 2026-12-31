@@ -675,6 +675,19 @@ pub struct View {
     result: Option<ResultSummary>,
 }
 
+/// 表示に使う計画の要約と、要約を取った計画ファイル。
+struct Shown {
+    digest: String,
+    file: Observed,
+    preview: Preview,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// このスレッドで計画ファイル全体を読んだ回数。
+    static PLAN_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub struct Session {
     b: Bootstrap,
     source_models: Option<PathBuf>,
@@ -684,6 +697,7 @@ pub struct Session {
     admission: JournalAdmission,
     publication: Result<Option<CommittedSelection>, String>,
     lease: Option<Arc<reset::RootLease>>,
+    shown: std::cell::RefCell<Option<Shown>>,
 }
 
 struct CommittedSelection {
@@ -785,6 +799,7 @@ impl Session {
             admission,
             publication,
             lease: None,
+            shown: Default::default(),
         })
     }
 
@@ -823,11 +838,44 @@ impl Session {
         };
         let scratch = JournalAdmission::directory(&self.admission.scratch, "復元計画がありません")?;
         scratch.verify()?;
+        #[cfg(test)]
+        PLAN_READS.set(PLAN_READS.get() + 1);
         let bytes = reset::read_private(&scratch.path.join("plan.json"), PLAN_LIMIT)?;
         if hash(&bytes) != *digest {
             return Err("確認済みの復元計画が変更されています".into());
         }
         crate::storage::schema_43::read_salvage_plan(&bytes).map(Some)
+    }
+
+    fn plan_file(&self) -> Result<Observed, String> {
+        let scratch = JournalAdmission::directory(&self.admission.scratch, "復元計画がありません")?;
+        scratch.verify()?;
+        let metadata = native_fs::symlink_metadata(scratch.path.join("plan.json")).map_err(err)?;
+        Observed::new(&metadata, metadata.dev())
+    }
+
+    // 表示は、計画ファイルが同じ実体・サイズ・更新日時の間は読み直さない。
+    // 中身の照合は確定の時にもう一度行う。
+    fn preview(&self) -> Result<Option<Preview>, String> {
+        let Some(digest) = self.journal.plan_sha256.as_ref() else {
+            return Ok(None);
+        };
+        // 読む前に取る。読んでいる間の書き換えは、次の表示で読み直す。
+        let file = self.plan_file()?;
+        if let Some(shown) = self.shown.borrow().as_ref() {
+            if shown.digest == *digest && shown.file == file {
+                return Ok(Some(shown.preview.clone()));
+            }
+        }
+        let Some(plan) = self.plan()? else {
+            return Ok(None);
+        };
+        self.shown.replace(Some(Shown {
+            digest: digest.clone(),
+            file,
+            preview: plan.preview.clone(),
+        }));
+        Ok(Some(plan.preview))
     }
 
     pub fn view(&self) -> Result<View, String> {
@@ -849,7 +897,7 @@ impl Session {
                 .and_then(|p| roots::capacity(&p.path).ok()),
             source_selectable: self.registered_source.is_none() && self.journal.workspace.is_none(),
             preview: if result.is_none() {
-                self.plan()?.map(|p| p.preview)
+                self.preview()?
             } else {
                 None
             },
@@ -1025,6 +1073,13 @@ impl Session {
             return Err("復元計画が保存できる容量を超えています".into());
         }
         reset::write_new(&scratch.path.join("plan.json"), &bytes)?;
+        // 今書いた計画は読み戻さず、メモリー上の要約を表示に使う。
+        let metadata = native_fs::symlink_metadata(scratch.path.join("plan.json")).map_err(err)?;
+        self.shown.replace(Some(Shown {
+            digest: hash(&bytes),
+            file: Observed::new(&metadata, metadata.dev())?,
+            preview: plan.preview.clone(),
+        }));
         if controls(&source)? != source_snapshot {
             return Err("事前確認中に元の会議データが変更されています".into());
         }
@@ -1835,6 +1890,54 @@ mod tests {
         assert!(session.journal.workspace.is_none());
         session.leave().unwrap();
         assert_eq!(std::fs::read(sentinel).unwrap(), b"owned by somebody else");
+    }
+
+    #[test]
+    fn the_checked_plan_is_read_again_only_when_it_changes_and_at_confirmation() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let (config, app_data, _source) = source(&base);
+        let parent = base.join("destination");
+        reset::create_directory(&parent).unwrap();
+        let mut session = Session::open(&config, &app_data).unwrap();
+        session.select(parent, false).unwrap();
+        PLAN_READS.set(0);
+        let id = session
+            .inspect(&|| false)
+            .unwrap()
+            .preview
+            .unwrap()
+            .operation_id;
+        session.view().unwrap();
+        session.view().unwrap();
+        // 書いた直後の計画は読み戻さない。
+        assert_eq!(PLAN_READS.get(), 0);
+        drop(session);
+
+        let mut session = Session::open(&config, &app_data).unwrap();
+        session.view().unwrap();
+        assert_eq!(session.view().unwrap().preview.unwrap().operation_id, id);
+        assert_eq!(PLAN_READS.get(), 1);
+        let plan_file = session
+            .journal
+            .scratch
+            .as_ref()
+            .unwrap()
+            .path
+            .join("plan.json");
+        let original = std::fs::read(&plan_file).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let mut changed = original.clone();
+        changed.push(b' ');
+        std::fs::write(&plan_file, &changed).unwrap();
+        assert!(session.view().err().unwrap().contains("変更されています"));
+        assert!(session.commit(&id, &|| false).is_err());
+
+        std::fs::write(&plan_file, &original).unwrap();
+        session.view().unwrap();
+        PLAN_READS.set(0);
+        session.commit(&id, &|| false).unwrap();
+        assert_eq!(PLAN_READS.get(), 1);
     }
 
     #[test]
