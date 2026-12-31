@@ -70,7 +70,7 @@ impl Storage {
         cancelled: &impl Fn() -> bool,
         progress: &impl Fn(u64, u64),
     ) -> Result<(), String> {
-        self.publish_wav_with_cleanup(meeting, cancelled, progress, true, None)
+        self.publish_wav_with_cleanup(meeting, cancelled, progress, true, None, None)
     }
 
     pub(super) fn publish_wav_with_cleanup(
@@ -81,6 +81,8 @@ impl Storage {
         resume: bool,
         // 同じ呼び出しで照合した正式音声があれば、削除前にもう一度読まない。
         verified: Option<&dyn Fn() -> Result<RecordedAudioPlan, String>>,
+        // 実行中の取り込みが読んだファイル。無い場合（復旧）は中身を読んで照合する。
+        imported: Option<&super::imports::ImportFiles>,
     ) -> Result<(), String> {
         let _owner = self.begin_meeting_work(meeting, "audio_cleanup", None)?;
         let existing = {
@@ -91,7 +93,7 @@ impl Storage {
             super::deletion::audio::require_source(&db, meeting)?;
             super::meeting_audio::read(&db, meeting)?
         };
-        if existing.is_none() && !self.adopt_import_wav(meeting, cancelled, progress)? {
+        if existing.is_none() && !self.adopt_import_wav(meeting, cancelled, progress, imported)? {
             let plan = self.build_pending_meeting_wav(meeting, cancelled, progress)?;
             let source = {
                 let db = self

@@ -2,7 +2,6 @@
 mod mp3;
 mod pcm;
 
-use crate::audio::VerifiedAudio;
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{Read, Seek, Write};
@@ -177,32 +176,6 @@ impl VoiceWavWriter {
         self.file.flush().map_err(|e| e.to_string())?;
         self.file.get_ref().sync_all().map_err(|e| e.to_string())
     }
-}
-
-pub fn verify_input(
-    info: &AudioInfo,
-    file: &File,
-    size: u64,
-    sha256: &str,
-    cancelled: &impl Fn() -> bool,
-) -> Result<(), String> {
-    info.validate()?;
-    // Native FLAC input additionally uses the strict CRC/PCM-MD5 decoder.
-    if info.detected_format == "flac" {
-        let audio = VerifiedAudio::open_cancellable(
-            file.try_clone().map_err(|e| e.to_string())?,
-            size,
-            sha256,
-            cancelled,
-        )?;
-        if audio.format.frames != info.frames
-            || audio.format.sample_rate != info.sample_rate
-            || audio.format.channels != info.channels
-        {
-            return Err("FLACの検証結果と復号結果が一致しません".into());
-        }
-    }
-    Ok(())
 }
 
 /// Dispatches portable formats without starting the platform import helper.

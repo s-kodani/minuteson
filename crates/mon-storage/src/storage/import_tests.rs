@@ -499,17 +499,22 @@ fn import_decoded(
     root: &Path,
     cancelled: &impl Fn() -> bool,
     progress: &impl Fn(&str, u64),
+    write: &dyn Fn(&Path),
 ) -> Result<ImportSnapshot, super::ImportError> {
     let original = root.join("source.wav");
     std::fs::write(&original, wav()).unwrap();
     let original = original.canonicalize().unwrap();
-    let proof =
-        Fingerprint::capture(&original, &crate::storage::test_support::never_cancelled).unwrap();
+    let (proof, observed) = mon_native::file_verification::StableFile::capture(
+        &original,
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     super::import_configured(
         s,
         std::fs::File::open(&original).unwrap(),
         "会議.wav",
         &proof,
+        &observed,
         &info(),
         "取り込み会議",
         "cancel",
@@ -518,7 +523,7 @@ fn import_decoded(
         progress,
         |_, output, _| {
             if let Some(output) = output {
-                write_voice_wav(output);
+                write(output);
             }
             Ok(info())
         },
@@ -542,7 +547,13 @@ fn a_cancellation_after_the_audio_is_saved_still_publishes_it() {
                 requested.set(true);
             }
         });
-        let result = import_decoded(&s, root.path(), &|| stop.get(), &|_, _| {});
+        let result = import_decoded(
+            &s,
+            root.path(),
+            &|| stop.get(),
+            &|_, _| {},
+            &write_voice_wav,
+        );
         drop(observations);
         assert!(stop.get(), "{stage}");
         let saved = result.unwrap_or_else(|error| panic!("{stage}: {error:?}"));
@@ -577,7 +588,7 @@ fn a_failure_after_the_audio_is_saved_is_reported_and_finished_on_the_next_start
     let execute = |sql: &str| s.connection.lock().unwrap().execute_batch(sql).unwrap();
     execute(fail_publication);
     assert_eq!(
-        import_decoded(&s, root.path(), &|| false, &|_, _| {}),
+        import_decoded(&s, root.path(), &|| false, &|_, _| {}, &write_voice_wav),
         Err(super::ImportError::Failed(unfinished.into()))
     );
     let meeting = s.list_meetings().unwrap().remove(0).id;
@@ -620,14 +631,46 @@ fn a_cancellation_before_the_audio_is_saved_is_reported_as_cancelled() {
         let root = tempfile::tempdir().unwrap();
         let s = Storage::open(root.path().join("data")).unwrap();
         let stop = Cell::new(false);
-        let result = import_decoded(&s, root.path(), &|| stop.get(), &|stage, _| {
-            if stage == phase {
-                stop.set(true);
-            }
-        });
+        let result = import_decoded(
+            &s,
+            root.path(),
+            &|| stop.get(),
+            &|stage, _| {
+                if stage == phase {
+                    stop.set(true);
+                }
+            },
+            &write_voice_wav,
+        );
         assert_eq!(result, Err(super::ImportError::Cancelled), "{phase}");
         let meeting = s.list_meetings().unwrap().remove(0);
         assert_eq!(count(&s, "file_assets", &meeting.id), 0, "{phase}");
+    }
+}
+
+#[test]
+fn a_wav_that_differs_from_what_the_decoder_reported_is_not_saved() {
+    for damage in ["cut off", "shorter than reported"] {
+        let root = tempfile::tempdir().unwrap();
+        let s = Storage::open(root.path().join("data")).unwrap();
+        let result = import_decoded(&s, root.path(), &|| false, &|_, _| {}, &|path| {
+            if damage == "cut off" {
+                write_voice_wav(path);
+                let file = std::fs::File::options().write(true).open(path).unwrap();
+                file.set_len(file.metadata().unwrap().len() - 100).unwrap();
+            } else {
+                // A complete WAV of half the reported frames.
+                let mut writer = audio_import::VoiceWavWriter::new(path, 16000, 2).unwrap();
+                writer.push(&vec![0.25; 64000]).unwrap();
+                writer.finish().unwrap();
+            }
+        });
+        assert!(
+            matches!(result, Err(super::ImportError::Failed(_))),
+            "{damage}: {result:?}"
+        );
+        let meeting = s.list_meetings().unwrap().remove(0);
+        assert_eq!(count(&s, "file_assets", &meeting.id), 0, "{damage}");
     }
 }
 

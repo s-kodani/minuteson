@@ -868,6 +868,7 @@ impl Storage {
                 &|_, _| {},
                 false,
                 Some(&|| committed.require_unchanged(self, &session.meeting_id)),
+                None,
             )?;
         }
         Ok((saved, committed))

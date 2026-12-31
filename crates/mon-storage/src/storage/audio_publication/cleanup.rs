@@ -23,6 +23,24 @@ pub(in crate::storage) struct RetiredAudio {
     pub(in crate::storage) modified: Option<(i64, i64)>,
 }
 
+impl RetiredAudio {
+    /// 読んだ時点と同じファイル（サイズ・ファイルID・更新日時）であること。中身は読まない。
+    pub(in crate::storage) fn require_unchanged(
+        &self,
+        storage: &Storage,
+        meeting: &str,
+    ) -> Result<(), String> {
+        let current = observe(storage, meeting, &self.relative, &|| false)?;
+        if current.len() != self.bytes
+            || Identity::read(&current.before)? != self.identity
+            || self.modified != Some((current.before.mtime(), current.before.mtime_nsec()))
+        {
+            return Err("取り込み音声のサイズ・ハッシュが一致しません".into());
+        }
+        Ok(())
+    }
+}
+
 fn check(storage: &Storage, cancelled: &impl Fn() -> bool) -> Result<(), String> {
     if cancelled() {
         return Err("原音声の整理を中断しました".into());
@@ -161,7 +179,10 @@ pub(in crate::storage) fn snapshot(
         "bytes",
     );
     loop {
-        check(storage, cancelled)?;
+        // 保存先の確認はファイルごと（`observe`）。ここでは停止の要求だけを読む。
+        if cancelled() {
+            return Err("原音声の整理を中断しました".into());
+        }
         let n = file.read(&mut buffer).map_err(|e| e.to_string())?;
         if n == 0 {
             break;
@@ -546,6 +567,39 @@ pub(super) fn finish(
     )
     .map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod per_file_check_tests {
+    use super::*;
+
+    #[test]
+    fn reading_an_original_checks_the_storage_once_per_file() {
+        let root = tempfile::tempdir().unwrap();
+        let storage = Storage::open(root.path().join("data")).unwrap();
+        let directory = storage.root.join("meetings").join("m");
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("small"), [1]).unwrap();
+        std::fs::write(directory.join("large"), vec![1; 1 << 20]).unwrap();
+        let checks = |name: &str| {
+            let before = crate::storage::deletion::root_verifications();
+            let cancellations = std::cell::Cell::new(0);
+            snapshot(&storage, "m", &format!("meetings/m/{name}"), &|| {
+                cancellations.set(cancellations.get() + 1);
+                false
+            })
+            .unwrap();
+            (
+                crate::storage::deletion::root_verifications() - before,
+                cancellations.get(),
+            )
+        };
+        let (small_checks, small_cancellations) = checks("small");
+        let (large_checks, large_cancellations) = checks("large");
+        assert_eq!(large_checks, small_checks);
+        // The request to stop is still read between the blocks.
+        assert_eq!(large_cancellations - small_cancellations, 15);
+    }
 }
 
 #[cfg(test)]
