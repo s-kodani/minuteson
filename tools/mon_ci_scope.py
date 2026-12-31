@@ -85,6 +85,7 @@ DOCUMENTATION_FILES = {
     # Local worktree setup only; neither CI nor the app reads these files.
     "orca.yaml", ".worktreeinclude",
     "tools/orca-worktree-setup.mjs", "tools/orca-worktree-setup.sh",
+    "tools/link-agent-skills.mjs",
 }
 
 

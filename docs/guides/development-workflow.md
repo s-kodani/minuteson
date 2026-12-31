@@ -18,6 +18,17 @@ sources:
 
 # GitHubでの開発とリリース
 
+## AIエージェントのスキル
+
+作業手順のスキルは`.agents/skills/`で管理し、Claude Code・Codex・Cursorで同じファイルを使います。
+
+| ツール | 読む場所 | 準備 |
+|---|---|---|
+| Codex・Cursor | `.agents/skills/` | 不要 |
+| Claude Code | `.claude/skills`（`.agents/skills/`へのリンク） | チェックアウトごとに`node tools/link-agent-skills.mjs`を1回実行 |
+
+リンクはWindowsではジャンクション、macOSではシンボリックリンクです。WindowsのGitはシンボリックリンクを既定で復元しないため、Gitでは管理しません。Orcaで作るworktreeでは、準備スクリプトが自動で作ります。実行後にClaude Codeを開き直すと、スキルの一覧に表示されます。
+
 ## 開発の流れ
 
 最新の`main`から作業ブランチを作り、コード・テスト・関連文書を同じPRで更新します。作業中の変更がある場合は専用worktreeで分け、他の変更を混ぜません。
@@ -162,9 +173,9 @@ GitHubのIssue作成画面で、次のフォームを選択します。重複す
 
 解決して閉じるIssueには`Closes #番号`を使い、関連するだけなら`Refs #番号`を使います。追加コミットや範囲変更の後は、タイトルと本文を最終差分に合わせて更新します。PR本文の形式を理由に失敗させるCIゲートは設けず、テンプレートとスキルで統一します。
 
-### Codexで作成・整備する
+### スキルで作成・整備する
 
-[github-issue-workflow](../../.agents/skills/github-issue-workflow/SKILL.md)と[github-pr-workflow](../../.agents/skills/github-pr-workflow/SKILL.md)は、それぞれ形式の導入・更新と本文の作成・編集に使用します。たとえば「`$github-issue-workflow`でこの不具合のIssue本文を下書きして」「`$github-pr-workflow`で現在の差分からPR本文を作成して」と依頼できます。
+[github-issue-workflow](../../.agents/skills/github-issue-workflow/SKILL.md)と[github-pr-workflow](../../.agents/skills/github-pr-workflow/SKILL.md)は、それぞれ形式の導入・更新と本文の作成・編集に使用します。たとえば「`github-issue-workflow`でこの不具合のIssue本文を下書きして」「`github-pr-workflow`で現在の差分からPR本文を作成して」と依頼できます。
 
 スキルは既存規約とテンプレートを確認し、GitHubツール経由の本文も同じ項目に揃えます。形式導入や下書きだけの依頼では投稿せず、実際の作成・更新は依頼範囲に従います。フォーム・テンプレートはデフォルトブランチへの反映後にGitHubの作成画面へ適用され、既存Issue・PRの本文は一括変更しません。
 
@@ -189,7 +200,7 @@ PRでは、対応表に登録したフロントエンドの既存ファイルだ
 
 文書扱いには、`README.md`・`SECURITY.md`・`AGENTS.md`、`docs/`・`assets/readme/`、`evaluation/`のMarkdown、PRテンプレート、Issueフォーム3種類と選択画面の設定を含めます。Issue用ディレクトリ全体を除外せず、登録した4ファイルだけを対象にします。`.agents/skills/`配下のMarkdownと各スキルの`agents/openai.yaml`も、アプリの検査・ビルドを必要としない作業説明・表示設定として扱います。
 
-音声取り込みfixtureと第三者資料の3ディレクトリ（`model-licenses`・`notices`・`runtime-notices`）の案内用`README.md`、`evaluation/runs/.gitkeep`、worktreeの準備設定（ルートの`orca.yaml`・`.worktreeinclude`）も軽い検査だけを行います。ライセンス本文・通知index・モデル定義・実行スクリプトまで一括除外せず、未知のファイルは引き続き全経路を検査します。文書とコードが混在する変更はコード側の検査を維持し、手動fullは文書だけでも全件を実行します。
+音声取り込みfixtureと第三者資料の3ディレクトリ（`model-licenses`・`notices`・`runtime-notices`）の案内用`README.md`、`evaluation/runs/.gitkeep`、worktreeの準備設定（ルートの`orca.yaml`・`.worktreeinclude`と、`tools/`の準備スクリプト・スキルのリンク作成）も軽い検査だけを行います。ライセンス本文・通知index・モデル定義・実行スクリプトまで一括除外せず、未知のファイルは引き続き全経路を検査します。文書とコードが混在する変更はコード側の検査を維持し、手動fullは文書だけでも全件を実行します。
 
 通常Rustは、ワークスペースの全ライブラリを1回のCargoコマンドでビルドし、cargo-nextestで実行ファイルをまたいで最大8件を同時に実行します。PRでは、実行するのは[候補のクレート](#rustテストのクレート単位の選別)のテストだけです。0件のバイナリテスト・doctestのための追加コンパイルを省き、実行ファイルのリンクは正式パッケージ生成で確認します。全件検証の同時実行数はCPU数です。実行方法は[テストガイド](testing.md#通常重い検証全件の使い分け)を参照してください。
 

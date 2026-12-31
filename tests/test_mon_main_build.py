@@ -116,6 +116,7 @@ class ScopeTests(unittest.TestCase):
             'evaluation/runs/.gitkeep',
             'orca.yaml', '.worktreeinclude',
             'tools/orca-worktree-setup.mjs', 'tools/orca-worktree-setup.sh',
+            'tools/link-agent-skills.mjs',
         )
         for path in paths:
             for on_main in (False, True):

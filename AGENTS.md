@@ -6,6 +6,11 @@
 - PRの形式導入・更新や本文の作成・編集には、[github-pr-workflow](.agents/skills/github-pr-workflow/SKILL.md)を使い、リポジトリのPRテンプレートを正本にする。
 - 本文は日本語を既定とする。形式導入や下書きの依頼だけでGitHubへ投稿せず、作成・更新の依頼範囲に従う。
 
+## スキルの置き場所
+
+- スキルの正本は`.agents/skills/`に置く。CodexとCursorはここを直接読み、Claude Codeは`.claude/skills`のリンクから読む。`.claude/skills`に別のスキルやコピーを置かない。
+- Claude Codeのスキル一覧にリポジトリのスキルが出ない場合は、`node tools/link-agent-skills.mjs`を1回実行してリンクを作る。
+
 ## コミット前の整形
 
 - Rust のコードを変更したら、コミットの前に `cargo fmt --all` を実行し、`cargo fmt --all --check` が通ることを確認する。CI の `native` ジョブは整形の差分で失敗する。

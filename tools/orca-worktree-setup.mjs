@@ -51,6 +51,7 @@ function copyWindowsCaptureHeaders() {
   }
 }
 
+run('node', ['tools/link-agent-skills.mjs']);
 if (process.platform === 'win32') {
   // npm.cmd を実行するため、固定のコマンドを cmd.exe に渡す。
   run('cmd.exe', ['/d', '/c', 'npm ci --prefix app']);
