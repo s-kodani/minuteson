@@ -643,3 +643,385 @@ fn changed_voice_registry_requires_reconfirmation_before_any_restored_rows_are_p
     assert_ne!(next.confirmation_id, p.confirmation_id);
     assert_eq!(rows(&f.target), before);
 }
+
+/// 会議2件と、音声を保存した登録者1人。
+struct VoiceFixture {
+    target: Storage,
+    path: PathBuf,
+    target_clip: PathBuf,
+    _output: tempfile::TempDir,
+    _target_root: tempfile::TempDir,
+}
+
+fn registered_voice(storage: &Storage) -> PathBuf {
+    let person = Uuid::new_v4().to_string();
+    let sample = Uuid::new_v4().to_string();
+    let relative = crate::storage::voice::audio::relative(&person, &sample).unwrap();
+    crate::native_fs::private_directories(&storage.root.join("voices").join(&person), true)
+        .unwrap();
+    let data: Vec<u8> = (0..16_000u32)
+        .flat_map(|frame| (frame as i16).to_le_bytes())
+        .collect();
+    let mut bytes = b"RIFF".to_vec();
+    bytes.extend_from_slice(&(data.len() as u32 + 36).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&16_000u32.to_le_bytes());
+    bytes.extend_from_slice(&32_000u32.to_le_bytes());
+    bytes.extend_from_slice(&2u16.to_le_bytes());
+    bytes.extend_from_slice(&16u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&data);
+    let path = crate::native_fs::join(&storage.root, &relative);
+    std::fs::write(&path, &bytes).unwrap();
+    // 登録音声は、アプリと同じく本人だけが読める権限で置く。
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let db = storage.connection.lock().unwrap();
+    db.execute("INSERT INTO voice_people VALUES(?1,'田中',1,0)", [&person])
+        .unwrap();
+    db.execute(
+        "INSERT INTO voice_samples VALUES(?1,?2,?3,?4,2,?5,NULL,NULL,NULL,0,1000000,0)",
+        rusqlite::params![
+            sample,
+            person,
+            "a".repeat(64),
+            mon_core::media::voice_identity::EXTRACTOR,
+            mon_core::media::voice_identity::encode(&[1., 0.]).unwrap()
+        ],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO voice_sample_audio(id,relative_path,size_bytes,content_hash,frame_count,state) VALUES(?1,?2,?3,?4,16000,'ready')",
+        rusqlite::params![sample, relative, bytes.len() as i64, mon_core::hash::sha256_hex(&bytes)],
+    )
+    .unwrap();
+    path
+}
+
+fn voice_source() -> (tempfile::TempDir, Storage) {
+    let root = tempfile::tempdir().unwrap();
+    let source = Storage::open(root.path().into()).unwrap();
+    archive::tests::meeting(&source, "first");
+    archive::tests::meeting(&source, "second");
+    registered_voice(&source);
+    (root, source)
+}
+
+fn voice_fixture() -> VoiceFixture {
+    let (_root, source) = voice_source();
+    let output = tempfile::tempdir().unwrap();
+    let path = output.path().join("voices.monbackup");
+    source
+        .create_backup_archive(&path, &crate::storage::test_support::never_cancelled)
+        .unwrap();
+    let target_root = tempfile::tempdir().unwrap();
+    let target = Storage::open(target_root.path().into()).unwrap();
+    archive::tests::meeting(&target, "existing");
+    let target_clip = registered_voice(&target);
+    VoiceFixture {
+        target,
+        path,
+        target_clip,
+        _output: output,
+        _target_root: target_root,
+    }
+}
+
+fn prepared(f: &VoiceFixture) -> PreparedRestore {
+    f.target
+        .prepare_additive_restore(
+            &f.path,
+            &crate::storage::test_support::never_cancelled,
+            &|_| {},
+        )
+        .unwrap()
+}
+
+fn publish(f: &VoiceFixture, selected: &PreparedRestore) -> Result<RestoreReceipt, String> {
+    selected.publish(
+        &f.target,
+        &selected.preview().confirmation_id,
+        &crate::storage::test_support::never_cancelled,
+        &|_| {},
+    )
+}
+
+/// 利用者の会議音声と登録音声の一覧。追加物も既存の内容の変化も現れる。
+fn files(root: &std::path::Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+    let mut found = Vec::new();
+    let mut pending = vec![root.join("meetings"), root.join("voices")];
+    while let Some(directory) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(directory) else {
+            continue;
+        };
+        for entry in entries {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path.clone());
+                found.push((path, None));
+            } else {
+                let bytes = std::fs::read(&path).unwrap();
+                found.push((path, Some(bytes)));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+fn existing_rows(storage: &Storage) -> Vec<Vec<Vec<rusqlite::types::Value>>> {
+    // 公開の予約の表は、失敗した公開でも残る。利用者のデータの表だけを比べる。
+    rows(storage)
+        .into_iter()
+        .take(portable::TABLES.len())
+        .collect()
+}
+
+fn set_modified(path: &std::path::Path, modified: std::time::SystemTime) {
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+}
+
+/// 音声の長さは変えず、末尾の1バイトだけを変える。
+fn flip_last_byte(path: &std::path::Path) {
+    let mut bytes = std::fs::read(path).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    std::fs::write(path, bytes).unwrap();
+}
+
+/// 各音声の内容を、ちょうど2回だけ照合したことを確かめる。
+fn assert_hashed_twice(sizes: &[u64]) {
+    let hashed = super::super::HASHED.take();
+    for size in sizes {
+        let assets = sizes.iter().filter(|s| *s == size).count();
+        assert_eq!(
+            hashed.iter().filter(|s| *s == size).count(),
+            2 * assets,
+            "{size} bytes"
+        );
+    }
+}
+
+fn audio_sizes(archive: &archive::VerifiedArchive) -> Vec<u64> {
+    archive
+        .manifest
+        .entries
+        .iter()
+        .filter(|entry| entry.asset_id.is_some())
+        .map(|entry| entry.size)
+        .collect()
+}
+
+#[test]
+fn backup_hashes_each_audio_file_only_while_writing_and_reading_back() {
+    let (_root, source) = voice_source();
+    let output = tempfile::tempdir().unwrap();
+    let path = output.path().join("counted.monbackup");
+    super::super::HASHED.take();
+    source
+        .create_backup_archive(&path, &crate::storage::test_support::never_cancelled)
+        .unwrap();
+    let written = super::super::HASHED.take();
+    let verified = archive::read(
+        &mut std::fs::File::open(&path).unwrap(),
+        output.path(),
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
+    super::super::HASHED.set(written);
+    assert_hashed_twice(&audio_sizes(&verified));
+}
+
+#[test]
+fn restore_hashes_each_audio_file_only_while_extracting_and_reading_back() {
+    let f = voice_fixture();
+    super::super::HASHED.take();
+    let selected = prepared(&f);
+    publish(&f, &selected).unwrap();
+    assert_hashed_twice(&audio_sizes(&selected.archive));
+}
+
+#[test]
+fn restore_rejects_extracted_audio_changed_after_preview_before_placing_anything() {
+    let f = voice_fixture();
+    let selected = prepared(&f);
+    let before = (rows(&f.target), files(&f.target.root));
+    for asset in selected.archive.assets.values() {
+        let bytes = std::fs::read(asset).unwrap();
+        let modified = std::fs::metadata(asset).unwrap().modified().unwrap();
+        for change in ["size", "time", "identity"] {
+            match change {
+                "size" => {
+                    std::fs::write(asset, &bytes[1..]).unwrap();
+                    set_modified(asset, modified);
+                }
+                "time" => set_modified(asset, modified + std::time::Duration::from_secs(1)),
+                _ => {
+                    let replacement = asset.with_extension("replacement");
+                    let kept = asset.with_extension("kept");
+                    std::fs::write(&replacement, &bytes).unwrap();
+                    mon_native::test_support::set_private(&replacement, 0o600);
+                    set_modified(&replacement, modified);
+                    std::fs::rename(asset, &kept).unwrap();
+                    std::fs::rename(&replacement, asset).unwrap();
+                }
+            }
+            let error = publish(&f, &selected).unwrap_err();
+            assert!(
+                error.contains("SHA・容量が一致しません"),
+                "{change}: {error}"
+            );
+            assert!(
+                (rows(&f.target), files(&f.target.root)) == before,
+                "{change}"
+            );
+            if change == "identity" {
+                std::fs::remove_file(asset).unwrap();
+                std::fs::rename(asset.with_extension("kept"), asset).unwrap();
+            } else {
+                std::fs::write(asset, &bytes).unwrap();
+                set_modified(asset, modified);
+            }
+        }
+    }
+    publish(&f, &selected).unwrap();
+}
+
+#[test]
+fn restore_read_back_failure_removes_every_addition_and_keeps_existing_data() {
+    let f = voice_fixture();
+    let selected = prepared(&f);
+    let before = (existing_rows(&f.target), files(&f.target.root));
+    let clip = std::fs::read(&f.target_clip).unwrap();
+    // 1件目の会議・2件目の会議・登録音声のどれが壊れていても、全部を回収する。
+    for asset in selected.archive.assets.values() {
+        let bytes = std::fs::read(asset).unwrap();
+        let modified = std::fs::metadata(asset).unwrap().modified().unwrap();
+        // サイズ・更新日時・ファイルIDは変えずに書き換える。
+        flip_last_byte(asset);
+        set_modified(asset, modified);
+        let error = publish(&f, &selected).unwrap_err();
+        assert!(error.contains("公開前の管理ファイル"), "{error}");
+        assert!((existing_rows(&f.target), files(&f.target.root)) == before);
+        std::fs::write(asset, &bytes).unwrap();
+        set_modified(asset, modified);
+    }
+    let receipt = publish(&f, &selected).unwrap();
+    assert_eq!(receipt.meeting_ids.len(), 2);
+    assert_eq!(std::fs::read(&f.target_clip).unwrap(), clip);
+}
+
+#[test]
+fn backup_of_corrupted_audio_leaves_no_partial_file_and_keeps_the_previous_backup() {
+    for kind in ["meeting", "voice"] {
+        let (_root, source) = voice_source();
+        let output = tempfile::tempdir().unwrap();
+        let previous = output.path().join("previous.monbackup");
+        source
+            .create_backup_archive(&previous, &crate::storage::test_support::never_cancelled)
+            .unwrap();
+        let kept = std::fs::read(&previous).unwrap();
+        let relative: String = source
+            .connection
+            .lock()
+            .unwrap()
+            .query_row(
+                if kind == "voice" {
+                    "SELECT relative_path FROM voice_sample_audio"
+                } else {
+                    "SELECT relative_path FROM file_assets WHERE media_type='audio/wav' AND state='ready' LIMIT 1"
+                },
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        flip_last_byte(&crate::native_fs::join(&source.root, &relative));
+        for target in [&previous, &output.path().join("new.monbackup")] {
+            assert!(
+                source
+                    .create_backup_archive(target, &crate::storage::test_support::never_cancelled)
+                    .is_err(),
+                "{kind}"
+            );
+        }
+        assert_eq!(std::fs::read(&previous).unwrap(), kept, "{kind}");
+        assert_eq!(
+            std::fs::read_dir(output.path()).unwrap().count(),
+            1,
+            "{kind}"
+        );
+        assert!(source.create_meeting("再開").is_ok());
+    }
+}
+
+/// 同じ段階の中で進み具合が戻らないことを確かめ、段階の並びを返す。
+fn stages(run: impl FnOnce()) -> Vec<String> {
+    let seen = std::rc::Rc::new(RefCell::new(Vec::<mon_core::observation::Progress>::new()));
+    let record = seen.clone();
+    let scope = mon_core::observation::Scope::enter("data", move |p| record.borrow_mut().push(p));
+    run();
+    drop(scope);
+    let seen = seen.borrow();
+    let mut names: Vec<String> = Vec::new();
+    for pair in seen.windows(2) {
+        if pair[0].stage == pair[1].stage {
+            assert!(pair[1].completed >= pair[0].completed, "{}", pair[1].stage);
+        }
+    }
+    for progress in seen.iter() {
+        if names.last() != Some(&progress.stage) {
+            names.push(progress.stage.clone());
+        }
+    }
+    names
+}
+
+#[test]
+fn backup_and_restore_progress_uses_existing_stages_and_never_moves_back() {
+    let (_root, source) = voice_source();
+    let output = tempfile::tempdir().unwrap();
+    let path = output.path().join("progress.monbackup");
+    let backup = stages(|| {
+        source
+            .create_backup_archive(&path, &crate::storage::test_support::never_cancelled)
+            .unwrap();
+    });
+    assert_eq!(
+        backup,
+        [
+            "collecting_meetings",
+            "checking_source",
+            "building_meetings",
+            "writing_backup",
+            "verifying_backup",
+            "checking_source"
+        ]
+    );
+    let f = voice_fixture();
+    let selected = prepared(&f);
+    let restore = stages(|| {
+        publish(&f, &selected).unwrap();
+    });
+    assert_eq!(
+        restore,
+        [
+            "building_meetings",
+            "checking_restore",
+            "publishing_restore",
+            "copying_restore",
+            "checking_restore",
+            "publishing_restore"
+        ]
+    );
+}

@@ -252,6 +252,63 @@ fn device_number_refresh_reconciles_an_existing_review_on_the_same_startup() {
     assert!(!b.open_storage().unwrap().data_write_blocked());
 }
 
+/// 起動1回で、DB全体の検査を行った回数。
+fn inspections_in_one_start(f: &Fixture) -> usize {
+    let before = mon_storage::test_support::rebinding_inspections();
+    let (b, s) = f.start();
+    drop(s);
+    drop(b);
+    mon_storage::test_support::rebinding_inspections() - before
+}
+
+#[test]
+fn full_inspection_runs_only_on_the_recovered_start_and_while_review_remains() {
+    let f = Fixture::new();
+    let (b, s) = f.start();
+    let database = b.root().join("meetings.sqlite3");
+    let meeting = s.create_meeting("復旧後も保持").unwrap();
+    let operation = Uuid::new_v4().to_string();
+    mon_storage::test_support::database::seed_revision_prune_attention(&s, &operation);
+    drop(s);
+    drop(b);
+    f.change_birth();
+    // 復旧した起動は、写しの検査と開くときの検査を行う。
+    assert_eq!(inspections_in_one_start(&f), 2);
+    // 確認が残っている間は、再起動しても同じ。
+    assert_eq!(inspections_in_one_start(&f), 2);
+
+    let db = rusqlite::Connection::open(database).unwrap();
+    assert_eq!(
+        db.execute(
+            "UPDATE maintenance_operations SET state='completed', updated_at=updated_at+1 WHERE id=?1 AND state='attention'",
+            [&operation]
+        )
+        .unwrap(),
+        1
+    );
+    drop(db);
+    // 確認が済んだことを確かめる起動は、その確かめの1回だけ。
+    assert_eq!(inspections_in_one_start(&f), 1);
+    // 以後の起動は、通常の起動と同じで全体の検査をしない。
+    assert_eq!(inspections_in_one_start(&f), 0);
+    assert_eq!(inspections_in_one_start(&f), 0);
+    let (b, s) = f.start();
+    assert_eq!(s.list_meetings().unwrap(), vec![meeting]);
+    assert!(!s.data_write_blocked());
+    assert!(!b.recovery_view().unwrap().unwrap().review_required);
+}
+
+#[test]
+fn a_recovery_without_review_is_inspected_only_on_that_start() {
+    let f = Fixture::new();
+    let (b, s) = f.start();
+    drop(s);
+    drop(b);
+    f.change_birth();
+    assert_eq!(inspections_in_one_start(&f), 2);
+    assert_eq!(inspections_in_one_start(&f), 0);
+}
+
 #[test]
 fn pending_move_is_archived_without_activating_or_erasing_destination() {
     let f = Fixture::new();

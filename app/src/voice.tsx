@@ -10,6 +10,7 @@ import {useEffect,useRef,useState} from "react";
 import {CommonModal} from "./common-modal";
 import {useActionConfirmation} from "./confirmation-service";
 import {flushPendingEdits} from "./draft-save";
+import {voiceJobKinds} from "./job-kinds.ts";
 import {voiceMatchLabel,voiceStartRequest,voiceWindowKey,initialVoiceSelection,voiceModelName,voicePersonModels,voiceModelOptions,filterVoicePeople,keepVoiceModel,type VoiceContext,type VoicePerson,type VoiceWindow} from "./voice-state";
 import type {Speaker} from "./transcript-state";
 import type {AnalysisJob} from "./analysis-state";
@@ -17,7 +18,6 @@ import "./voice.css";
 import { useStableState } from "./stable-state";
 
 type VoiceJob=AnalysisJob&{meetingId:string;operationId:string};
-const voiceJobKinds=["voice_registration","voice_matching","speaker_completion"];
 const runningStates=["queued","running","pausing"];
 
 /** 話者一覧の印、話者のモーダルの「声」、登録モーダルが共有する状態。

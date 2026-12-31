@@ -10,6 +10,7 @@ import { IconButton } from "./action-icon";
 import { InfoPopover } from "./info-popover";
 import { IssueNotice, ToastNotice } from "./toast";
 import { DraftSaveQueue, registerPendingEdits, TranscriptOperationBusy } from "./draft-save";
+import { hasUnsavedEdits } from "./transcript-unsaved";
 import { SpeakerLabel } from "./speaker-label";
 import { TranscriptRows, timeLabel, type TranscriptRowActions } from "./transcript-rows";
 import { TranscriptScrollRegion } from "./transcript-scroll-region";
@@ -95,6 +96,9 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
   const nameOpener = useRef<HTMLElement | null>(null), addOpener = useRef<HTMLElement | null>(null);
   const mounted = useRef(true), running = useRef(false), barrier = useRef(async (_keepName = false) => {});
   const bodyFocus = useRef<HTMLElement | null>(null);
+  // 未保存の編集の判定に使う入力。描画時点の値と、非同期の処理の後に読む最新の値。
+  const openEdits = { texts, name: nameEditor, assignment: assignmentEditor, structure: structureEditor, adding };
+  const latestEdits = () => ({ texts: textRef.current, name: nameRef.current, assignment: assignmentRef.current, structure: structureRef.current, adding: addingRef.current });
   const [jumpRequest,setJumpRequest]=useState<{id:string}|null>(null);
   const [speakerMount] = useState(() => { const node = document.createElement("div"); node.className = "workspace-panel-body speaker-panel-body"; return node; });
   const [speakerFilter, setSpeakerFilter] = useState(""), [query, setQuery] = useState("");
@@ -189,7 +193,7 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
     if (addingRef.current) throw Error("話者の作成を保存するか、閉じてから操作してください。");
     const inputs = { ...textRef.current }, editing = nameRef.current;
     const name = editing && (!keepName || editing.value !== editing.initial) ? { ...editing } : null;
-    if (!sourceWritable.current && (Object.keys(inputs).length || name || queue.snapshot().dirty)) throw Error("文字起こしの下書きの保存状態を確認できません。入力を保持しています。");
+    if (!sourceWritable.current && hasUnsavedEdits(queue.snapshot(), { ...latestEdits(), texts: inputs, name }, { name: "open", saving: false, error: false })) throw Error("文字起こしの下書きの保存状態を確認できません。入力を保持しています。");
     if (!Object.keys(inputs).length && !name) { await queue.flush(); return; }
     running.current = true; setBusy(true);
     try { await saveInputs(inputs, name, false, keepName); } finally { running.current = false; if (mounted.current) setBusy(false); }
@@ -199,8 +203,7 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
     const unsubscribe = queue.subscribe(() => { if (mounted.current) setSnapshot(queue.snapshot()); });
     const unregister = registerPendingEdits(() => barrier.current(), () => {
       const current = queue.snapshot();
-      return current.dirty || current.saving || running.current || composingInput.current
-        || Object.keys(textRef.current).length > 0 || !!(nameRef.current || structureRef.current || assignmentRef.current || addingRef.current);
+      return running.current || composingInput.current || hasUnsavedEdits(current, latestEdits(), { name: "open", saving: true, error: false });
     }, () => {
       if (composingInput.current) throw Error("文字起こしの日本語入力を確定してから退避してください。");
       return { kind: "transcript", meetingId, input: {
@@ -217,8 +220,8 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
     return () => { mounted.current = false; unsubscribe(); unregister(); speakerMount.remove(); };
   }, [meetingId, queue, speakerMount]);
   useEffect(()=>{
-    if(!analysis||!view||disabled||!visible||running.current||snapshot.error||snapshot.saving||snapshot.dirty
-      ||Object.keys(texts).length||nameEditor||assignmentEditor||structureEditor||adding||overlayOpen())return;
+    if(!analysis||!view||disabled||!visible||running.current||overlayOpen()
+      ||hasUnsavedEdits(snapshot,openEdits,{name:"open",saving:true,error:true}))return;
     const key=`${analysis.id}:${snapshot.draft?.contentHash??""}:${consolidationRetry}`;
     if(consolidationAttempt.current===key)return;
     if(consolidationCandidate.current?.view!==view){
@@ -392,17 +395,16 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
     }));
     return()=>{disposed=true;for(const subscription of subscriptions)void subscription.then(unlisten=>unlisten());};
   },[meetingId]);
-  const nameDirty = !!nameEditor && nameEditor.value !== nameEditor.initial;
   useEffect(()=>{
     // Keep incoming heads pending while there is an unfinished local edit.
     if(!isTauri()||refreshKey===appliedRefresh.current||busy||(!visible&&appliedRefresh.current!==null)||running.current
-      ||snapshot.dirty||snapshot.saving||snapshot.error||Object.keys(texts).length||nameDirty||adding||assignmentEditor||structureEditor)return;
+      ||hasUnsavedEdits(snapshot,openEdits,{name:"changed",saving:true,error:true}))return;
     let disposed=false;
     const current=queue.snapshot();
     const canApply = () => {
       const latest=queue.snapshot();
       return !disposed&&mounted.current&&!running.current&&latest.draft===current.draft&&latest.payload===current.payload
-        &&!latest.dirty&&!latest.saving&&!latest.error&&!Object.keys(textRef.current).length&&!(nameRef.current&&nameRef.current.value!==nameRef.current.initial)&&!addingRef.current&&!assignmentRef.current&&!structureRef.current;
+        &&!hasUnsavedEdits(latest,latestEdits(),{name:"changed",saving:true,error:true});
     };
     sourceWritable.current=false; setReadOnly(true);
     // Start both reads together. Only the editing gate waits for the draft.
@@ -447,9 +449,16 @@ export function TranscriptEditor({ meetingId, sourceEpoch = 0, writeProtected = 
     })();
     return()=>{disposed=true;};
   },[refreshKey,meetingId,queue,busy,visible,snapshot.draft,snapshot.payload,snapshot.dirty,snapshot.saving,snapshot.error,texts,nameEditor,adding,assignmentEditor,structureEditor]);
+  // 声の情報は本文を使わないので、保存済みの下書きのうち話者に関わる部分だけを版に含める。
+  // 登録候補に出す本文は、話者の編集を開くときと声の操作の前に読み直す。
+  const savedSpeakers = useMemo(() => {
+    if (!analysis) return "";
+    const saved = projectTranscript(analysis, snapshot.draft?.baseAnalysisId === analysis.id ? snapshot.draft.payload : null);
+    return JSON.stringify([saved.utterances.map(row => [row.id, [...row.speakerIds].sort()]), saved.speakers.map(speaker => [speaker.id, speaker.displayName])]);
+  }, [analysis, snapshot.draft]);
   const voice = useSpeakerVoice({
     meetingId, visible, locked: disabled || !!snapshot.error || !visible,
-    revision: analysis && separated ? `${analysis.id}:${analysis.contentHash}:${snapshot.draft?.contentHash??""}:${transcriptRefresh}` : null,
+    revision: analysis && separated ? `${analysis.id}:${analysis.contentHash}:${savedSpeakers}:${transcriptRefresh}` : null,
     beforeOperation: () => barrier.current(true), onChanged: reloadVoice,
     onPlay: async window => {
       if(!audio?.canPlay||audio.locked||audio.durationUs===null||!analysis)throw Error("登録元の音声を再生できません。");

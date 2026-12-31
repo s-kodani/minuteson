@@ -1,4 +1,4 @@
-//! 現行の会議DB形式（schema 47）を判定する。発言に文字ごとの時刻の列と、中身を消した
+//! 会議DB形式 schema 47 を判定する。発言に文字ごとの時刻の列と、中身を消した
 //! 解析版の記録の表を足す。
 //!
 //! 時刻は、話者分離で発言を話者の交代の位置で分けるために使う（[`super::speaker_split`]）。
@@ -6,6 +6,9 @@
 use super::{schema_40::Layout, schema_46, *};
 
 pub(super) const PREVIOUS_VERSION: usize = schema_46::SCHEMA_VERSION;
+pub(super) const SCHEMA_VERSION: usize = 47;
+const LF_CHECKSUM: &str = "764a32d8069fcc5826cddcb91747a83f77306f74ef724079418bb29cec8404d1";
+const CRLF_CHECKSUM: &str = "40f81fe78169a39be48812cff84167b2b5048b8672cbb1f5ea88ff5e5cdd1b16";
 /// `ALTER TABLE` が書く形のまま `schema.sql` に置く。移行したDBと新しいDBの定義が一致する。
 pub(super) const CHAR_TIMES_COLUMN: &str = ", char_times BLOB";
 /// 中身を消した解析版の記録の表。会議の削除では、解析版の行と一緒に消える。
@@ -14,23 +17,23 @@ const REMOVALS_BEGIN: &str = "CREATE TABLE analysis_content_removals (";
 const REMOVALS_END: &str = "\n);\n\n";
 
 /// schema 47 で足した表の定義だけ。
-pub(super) fn removals_sql() -> &'static str {
-    let sql = canonical_schema_sql();
+pub(super) fn removals_sql() -> String {
+    let sql = current_sql(Layout::Lf);
     let start = sql.find(REMOVALS_BEGIN).expect("記録の表の開始位置");
     let end =
         sql[start..].find(REMOVALS_END).expect("記録の表の終了位置") + start + REMOVALS_END.len();
-    &sql[start..end]
+    sql[start..end].to_owned()
 }
 
 pub(super) fn checksum_for(layout: Layout) -> String {
     match layout {
-        Layout::Lf => schema_checksum().to_owned(),
-        Layout::Crlf => mon_core::hash::sha256_hex(current_sql(layout).as_bytes()),
+        Layout::Lf => LF_CHECKSUM.to_owned(),
+        Layout::Crlf => CRLF_CHECKSUM.to_owned(),
     }
 }
 
 pub(super) fn current_sql(layout: Layout) -> String {
-    layout.with_line_endings(canonical_schema_sql())
+    schema_sql(SCHEMA_VERSION, layout).expect("一覧の schema 47 の定義")
 }
 
 pub(super) fn current_layout(db: &Connection) -> Result<Layout, Box<dyn Error>> {
@@ -90,7 +93,7 @@ pub(super) fn migrate(db: &mut Connection) -> Result<(), Box<dyn Error>> {
     tx.execute_batch(&format!(
         "ALTER TABLE utterances ADD COLUMN {};\n{}",
         CHAR_TIMES_COLUMN.trim_start_matches(", "),
-        layout.with_line_endings(removals_sql())
+        layout.with_line_endings(&removals_sql())
     ))?;
     let updated = tx.execute(
         "UPDATE schema_migrations SET version=?1, checksum=?2, applied_at=?3 WHERE version=?4",
@@ -203,18 +206,5 @@ mod tests {
             drop_schema_47(&db);
             schema_41::verify_objects(&db, &schema_46::current_sql(layout)).unwrap();
         }
-    }
-
-    #[test]
-    fn fresh_databases_are_schema_47_and_newer_ones_are_refused() {
-        let mut fresh = Connection::open_in_memory().unwrap();
-        initialize_database(&mut fresh).unwrap();
-        assert_eq!(current_layout(&fresh).unwrap(), Layout::Lf);
-        fresh
-            .execute("UPDATE schema_migrations SET version=48", [])
-            .unwrap();
-        let error = migrate(&mut fresh).unwrap_err().to_string();
-        assert!(!error.is_empty());
-        assert!(verify_startup(&fresh).is_err());
     }
 }

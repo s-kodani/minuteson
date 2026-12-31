@@ -1,4 +1,5 @@
 use super::*;
+use mon_native::file_verification::Fingerprint;
 
 fn fixture(bits: u16, valid_bits: Option<u16>, codec: u16, samples: &[u8]) -> Vec<u8> {
     let extended = valid_bits.is_some();

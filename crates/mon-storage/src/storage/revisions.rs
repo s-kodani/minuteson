@@ -84,10 +84,22 @@ impl Storage {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static CONTENT_HASHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+/// このスレッドで解析版の内容全体のハッシュを計算した回数。
+#[cfg(test)]
+pub(super) fn content_hashes() -> usize {
+    CONTENT_HASHES.get()
+}
+
 pub(super) fn analysis_content_hash(
     transaction: &Transaction<'_>,
     revision_id: &str,
 ) -> Result<String, String> {
+    #[cfg(test)]
+    CONTENT_HASHES.set(CONTENT_HASHES.get() + 1);
     let mut hasher = Sha256::new();
     hasher.update(b"mon-analysis-content-v1");
     for (marker, sql) in [

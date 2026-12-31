@@ -679,7 +679,7 @@ fn current_request(s: &Storage, m: &str, operation: &str) -> MinutesJobRequest {
 }
 
 #[test]
-fn current_playback_rejects_changed_speaker_segments() {
+fn changed_speaker_segments_are_rejected_on_transcript_load_but_not_on_playback() {
     let root = tempfile::tempdir().unwrap();
     let (s, m, c, r) = fixture(root.path(), true);
     let job = enqueue(&s, r, c);
@@ -705,11 +705,21 @@ fn current_playback_rejects_changed_speaker_segments() {
     assert_eq!(audio.total_frames(), 12_800);
     disable_segment_edit_guard(&s);
     change_segment_end(&s, &id);
-    assert!(s
+    // 再生は対象の発言の行だけを読むので、書き換え前と同じ区間を再生できる。
+    let replay = s
         .prepare_utterance_audio_cancellable(&m, &id, &u.id, &|| false)
-        .err()
-        .unwrap()
-        .contains("変更"));
+        .unwrap();
+    assert_eq!(
+        (replay.start_us, replay.end_us, replay.total_frames()),
+        (audio.start_us, audio.end_us, audio.total_frames())
+    );
+    // 版の内容の書き換えは、次に文字起こしを読み込むときに見つける。
+    for loaded in [
+        s.load_current_analysis(&m),
+        s.load_visible_analysis(&m, &id),
+    ] {
+        assert_eq!(loaded.unwrap_err(), "解析版の内容が変更されています");
+    }
 }
 
 #[test]

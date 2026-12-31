@@ -1,4 +1,5 @@
 mod legacy;
+use super::audio_publication::cleanup::{observe, RetiredAudio};
 use super::*;
 use crate::audio::VerifiedAudio;
 use crate::audio_import::{
@@ -7,7 +8,6 @@ use crate::audio_import::{
 };
 use mon_native::file_verification::{Fingerprint, StableFile};
 use rusqlite::TransactionBehavior;
-use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{Read, Seek, Write};
 
@@ -22,6 +22,74 @@ pub struct ImportSnapshot {
     pub error_code: Option<String>,
     pub error_message: Option<String>,
 }
+/// How an import that did not finish ended.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ImportError {
+    /// Stopped on request.
+    Cancelled,
+    Failed(String),
+}
+impl ImportError {
+    /// Sorts the error that ended an import. A checkpoint that saw
+    /// the request returns one of the cancellation messages; the request alone
+    /// cannot tell it from a failure that happened at the same time.
+    pub fn of_unsaved(error: String, cancel_requested: bool) -> Self {
+        if cancel_requested && is_cancellation_error(&error) {
+            Self::Cancelled
+        } else {
+            Self::Failed(error)
+        }
+    }
+}
+
+/// The managed copy and the saved WAV as the running import read them. What
+/// follows compares size, modification time and file ID instead of hashing again.
+pub(in crate::storage) struct ImportFiles {
+    original: RetiredAudio,
+    audio: RetiredAudio,
+}
+impl ImportFiles {
+    pub(in crate::storage) fn original(&self) -> RetiredAudio {
+        self.original.clone()
+    }
+    pub(in crate::storage) fn require_audio(
+        &self,
+        storage: &Storage,
+        meeting: &str,
+        size: i64,
+        hash: &str,
+    ) -> Result<(), String> {
+        if u64::try_from(size).ok() != Some(self.audio.bytes) || hash != self.audio.hash {
+            return Err("取り込みWAVの形式と保存記録が一致しません".into());
+        }
+        self.audio.require_unchanged(storage, meeting)
+    }
+}
+
+/// Reads the written and synced WAV back once: its hash, its format, and the
+/// frames and size that the decoder reported.
+fn read_back_wav(
+    storage: &Storage,
+    meeting: &str,
+    relative: &str,
+    expected: &SavedAudio,
+    cancelled: &impl Fn() -> bool,
+) -> Result<RetiredAudio, String> {
+    check_cancelled(cancelled)?;
+    let observed = observe(storage, meeting, relative, &|| false)?;
+    let proof = Fingerprint::capture(&storage.managed_path(Path::new(relative))?, cancelled)?;
+    let mut file = File::open(&proof.path).map_err(|e| e.to_string())?;
+    let format = mon_media::pcm::wav_format(&mut file, proof.size)?;
+    if !expected.matches(&format) || !crate::audio::wave::valid_size(expected.frames, proof.size) {
+        return Err("解析用PCMの形式・長さが復号結果と一致しません".into());
+    }
+    observed.record(&file, proof.size, proof.sha256)
+}
+
+fn unfinished(error: &str) -> String {
+    format!("取り込み音声の保存を完了できませんでした。元音声は保持しています: {error}")
+}
+
 fn read(db: &Connection, id: &str) -> Result<ImportSnapshot, String> {
     let row: (String,String,String,String,String,Option<String>,Option<String>) = db.query_row(
         "SELECT i.id,i.meeting_id,i.state,i.original_file_name,p.info_json,i.error_code,p.error_message FROM audio_imports i JOIN audio_import_commits p ON p.import_id=i.id AND p.meeting_id=i.meeting_id WHERE i.id=?1",
@@ -226,6 +294,18 @@ impl Storage {
         tx.commit().map_err(|e| e.to_string())?;
         Ok(())
     }
+    /// An import that is already ready stays ready: only the publication of its
+    /// WAV is left, which the next start finishes. The failure is still reported.
+    fn unfinished_if_ready(&self, id: &str, error: String) -> String {
+        if self
+            .audio_import(id)
+            .is_ok_and(|import| import.state == "ready")
+        {
+            unfinished(&error)
+        } else {
+            error
+        }
+    }
     /// Reconcile a crashed worker by its existing operation, never create or
     /// decode another import. A complete manifest is the recovery boundary.
     pub fn reconcile_audio_import_operation(
@@ -259,6 +339,7 @@ impl Storage {
         crate::audio_finalization::complete(&|| cancelled() || self.data_write_blocked(), || {
             self.recover_audio_import_cancellable(&id, cancelled)
         })
+        .map_err(|error| self.unfinished_if_ready(&id, error))
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn finalize_audio_import(&self, id: &str) -> Result<ImportSnapshot, String> {
@@ -269,7 +350,7 @@ impl Storage {
         id: &str,
         cancelled: &impl Fn() -> bool,
     ) -> Result<ImportSnapshot, String> {
-        self.finalize_audio_import_with(id, cancelled, &|_, _| Ok(()))
+        self.finalize_audio_import_with(id, cancelled, &|_, _| Ok(()), None)
     }
 
     fn finalize_audio_import_with(
@@ -277,6 +358,8 @@ impl Storage {
         id: &str,
         cancelled: &impl Fn() -> bool,
         prepare: &impl Fn(&ImportSnapshot, &Path) -> Result<(), String>,
+        // Without them (recovery), the files are read and compared by hash.
+        files: Option<&ImportFiles>,
     ) -> Result<ImportSnapshot, String> {
         mon_core::observation::stage("import_checking_audio", None, "bytes");
         if cancelled() {
@@ -285,7 +368,7 @@ impl Storage {
         let before = self.audio_import(id)?;
         let _owner = self.begin_meeting_work(&before.meeting_id, "import", None)?;
         if before.state == "ready" {
-            self.publish_import_wav(&before.meeting_id, cancelled)?;
+            self.publish_import_wav(&before.meeting_id, files)?;
             return Ok(before);
         }
         if before.state != "converting"
@@ -332,24 +415,43 @@ impl Storage {
         }
         manifest.info.validate()?;
         let original_path = base.join(format!("original.{}", manifest.info.detected_format));
-        self.checked_import_file(&original_path, Some(&manifest.original), cancelled)?;
         let decoded_path = base.join("recording.wav");
-        self.checked_import_file(&decoded_path, Some(&manifest.audio), cancelled)?;
-        let mut audio = VerifiedAudio::open_cancellable(
-            File::open(&decoded_path).map_err(|e| e.to_string())?,
-            manifest.audio.size,
-            &manifest.audio.sha256,
-            cancelled,
-        )?;
-        audio.require_wav()?;
         let saved = manifest
             .saved_audio
             .as_ref()
             .ok_or("取り込みの保存形式がありません")?;
-        if !saved.matches(&audio.format) {
-            return Err("取り込み音声の実音声と固定条件が一致しません".into());
+        match files {
+            Some(files) => {
+                if manifest.original.size != files.original.bytes
+                    || manifest.original.sha256 != files.original.hash
+                {
+                    return Err("取り込み音声のサイズ・ハッシュが一致しません".into());
+                }
+                files.original.require_unchanged(self, &before.meeting_id)?;
+                files.require_audio(
+                    self,
+                    &before.meeting_id,
+                    i64::try_from(manifest.audio.size).map_err(|e| e.to_string())?,
+                    &manifest.audio.sha256,
+                )?;
+                crate::native_fs::sync_path(&original_path)?;
+                crate::native_fs::sync_path(&decoded_path)?;
+            }
+            None => {
+                self.checked_import_file(&original_path, Some(&manifest.original), cancelled)?;
+                self.checked_import_file(&decoded_path, Some(&manifest.audio), cancelled)?;
+                let mut audio = VerifiedAudio::open_cancellable(
+                    File::open(&decoded_path).map_err(|e| e.to_string())?,
+                    manifest.audio.size,
+                    &manifest.audio.sha256,
+                    cancelled,
+                )?;
+                audio.require_wav()?;
+                if !saved.matches(&audio.format) {
+                    return Err("取り込み音声の実音声と固定条件が一致しません".into());
+                }
+            }
         }
-        drop(audio);
         // Recheck immutable evidence immediately before opening the DB commit.
         self.checked_import_file(&manifest_path, Some(&evidence), cancelled)?;
         if cancelled() {
@@ -415,18 +517,30 @@ impl Storage {
         let result = read(&tx, id)?;
         tx.commit().map_err(|e| e.to_string())?;
         drop(db);
-        self.publish_import_wav(&before.meeting_id, cancelled)?;
+        self.publish_import_wav(&before.meeting_id, files)?;
         Ok(result)
     }
-    fn publish_import_wav(
-        &self,
-        meeting: &str,
-        cancelled: &impl Fn() -> bool,
-    ) -> Result<(), String> {
+    /// The audio is saved from the commit on, so a request to stop no longer
+    /// applies here. Only a block on writing stops the publication.
+    fn publish_import_wav(&self, meeting: &str, files: Option<&ImportFiles>) -> Result<(), String> {
         mon_core::observation::stage("import_creating_wav", None, "frames");
-        self.publish_single_wav(meeting, cancelled, &|completed, total| {
-            mon_core::observation::report("import_creating_wav", completed, total, "frames");
-        })
+        // The cleanup keeps the WAV that was read back; no need to read it again.
+        let verified = files.map(|files| {
+            move || {
+                files.audio.require_unchanged(self, meeting)?;
+                self.canonical_audio_plan(meeting)
+            }
+        });
+        self.publish_wav_with_cleanup(
+            meeting,
+            &|| self.data_write_blocked(),
+            &|completed, total| {
+                mon_core::observation::report("import_creating_wav", completed, total, "frames");
+            },
+            true,
+            verified.as_ref().map(|verified| verified as _),
+            files,
+        )
     }
     fn checked_import_file(
         &self,
@@ -561,13 +675,14 @@ impl Storage {
                     .try_exists()
                     .map_err(|error| error.to_string())?
                 {
-                    match crate::audio_finalization::complete(
+                    let result = crate::audio_finalization::complete(
                         &|| cancelled() || self.data_write_blocked(),
                         || self.recover_audio_import_cancellable(&id, cancelled),
-                    ) {
+                    );
+                    match result {
                         Ok(saved) => Ok(Some(saved)),
                         Err(error) => {
-                            if !cancelled() {
+                            if !cancelled() && self.audio_import(&id)?.state != "ready" {
                                 self.fail_audio_import(&id, "interrupted", &error)?;
                             }
                             Err(error)
@@ -616,9 +731,31 @@ fn insert_asset(
 
 pub fn import_configured(
     storage: &Storage,
+    file: File,
+    file_name: &str,
+    proof: &Fingerprint,
+    source: &StableFile,
+    info: &AudioInfo,
+    title: &str,
+    operation: &str,
+    options: &ImportOptions,
+    cancelled: &impl Fn() -> bool,
+    progress: &impl Fn(&str, u64),
+    decode: impl FnOnce(&Path, Option<&Path>, &Path) -> Result<AudioInfo, String>,
+) -> Result<ImportSnapshot, ImportError> {
+    import_steps(
+        storage, file, file_name, proof, source, info, title, operation, options, cancelled,
+        progress, decode,
+    )
+    .map_err(|error| ImportError::of_unsaved(error, cancelled()))
+}
+
+fn import_steps(
+    storage: &Storage,
     mut file: File,
     file_name: &str,
     proof: &Fingerprint,
+    source: &StableFile,
     info: &AudioInfo,
     title: &str,
     operation: &str,
@@ -652,14 +789,21 @@ pub fn import_configured(
     };
     let original = base.join(format!("original.{}", info.detected_format));
     let result = (|| -> Result<ImportSnapshot, String> {
-        let watch = StableFile::watch(proof)?;
+        // Only the file hashed at the selection is copied: the same size,
+        // modification time and file ID before and after, on the handle and the path.
+        let require_source = |file: &File, error: &str| {
+            source
+                .verify()
+                .and_then(|()| source.verify_open(file))
+                .map_err(|_| error.to_owned())
+        };
+        require_source(&file, "選んだ後に元音声が変更または移動されました")?;
         file.rewind().map_err(|e| e.to_string())?;
         let mut output = File::options()
             .write(true)
             .create_new(true)
             .open(&original)
             .map_err(|e| e.to_string())?;
-        let mut hash = Sha256::new();
         let mut buffer = [0; 65536];
         let mut size = 0;
         loop {
@@ -675,40 +819,55 @@ pub fn import_configured(
             output
                 .write_all(&buffer[..count])
                 .map_err(|e| e.to_string())?;
-            hash.update(&buffer[..count]);
             progress("copying", size);
         }
         output.sync_all().map_err(|e| e.to_string())?;
         drop(output);
-        watch.verify()?;
-        if size != proof.size || mon_core::hash::sha256_output_hex(hash.finalize()) != proof.sha256
-        {
-            return Err("管理コピーのハッシュが元音声と一致しません".into());
+        require_source(&file, "コピー中に元音声が変更されました")?;
+        if size != proof.size {
+            return Err("コピー中に元音声が変更されました".into());
         }
         storage.audio_import_converting(&snapshot.id)?;
         check_cancelled(cancelled)?;
         if available_bytes(&base)? < info.required_bytes(0)? {
             return Err("変換用音声を保存する容量が不足しています".into());
         }
-        let caf = base.join("recording.wav");
+        let relative = |name: &str| {
+            format!(
+                "meetings/{}/imports/{}/{name}",
+                snapshot.meeting_id, snapshot.id
+            )
+        };
+        let copy = observe(
+            storage,
+            &snapshot.meeting_id,
+            &relative(&format!("original.{}", info.detected_format)),
+            &|| false,
+        )?;
+        let wav = base.join("recording.wav");
         progress("decoding", 0);
-        let decoded = decode(&original, Some(&caf), &base)?;
+        let decoded = decode(&original, Some(&wav), &base)?;
         if decoded != *info {
             return Err("管理コピーの復号結果が確認した音声と一致しません".into());
         }
-        let decoded_proof = Fingerprint::capture(&caf, cancelled)?;
-        let mut audio = VerifiedAudio::open_cancellable(
-            File::open(&caf).map_err(|e| e.to_string())?,
-            decoded_proof.size,
-            &decoded_proof.sha256,
+        // The copy holds what was hashed at the selection.
+        let copy = copy.record(
+            &File::open(&original).map_err(|e| e.to_string())?,
+            proof.size,
+            proof.sha256.clone(),
+        )?;
+        let saved_audio = SavedAudio::for_source(&decoded)?;
+        let audio = read_back_wav(
+            storage,
+            &snapshot.meeting_id,
+            &relative("recording.wav"),
+            &saved_audio,
             cancelled,
         )?;
-        audio.require_wav()?;
-        let saved_audio = SavedAudio::for_source(&decoded)?;
-        if !saved_audio.matches(&audio.format) {
-            return Err("解析用PCMの形式・長さが復号結果と一致しません".into());
-        }
-        drop(audio);
+        let files = ImportFiles {
+            original: copy,
+            audio,
+        };
         progress("converting", decoded.frames);
         check_cancelled(cancelled)?;
         let manifest = ImportManifest {
@@ -724,8 +883,8 @@ pub fn import_configured(
                 sha256: proof.sha256.clone(),
             },
             audio: FileEvidence {
-                size: decoded_proof.size,
-                sha256: decoded_proof.sha256,
+                size: files.audio.bytes,
+                sha256: files.audio.hash.clone(),
             },
         };
         let mut pending = tempfile::Builder::new()
@@ -743,18 +902,25 @@ pub fn import_configured(
         crate::native_fs::sync_directory(&base)?;
         progress("saving", decoded.frames);
         crate::audio_finalization::complete(&|| cancelled() || storage.data_write_blocked(), || {
-            storage.finalize_audio_import_cancellable(&snapshot.id, cancelled)
+            storage.finalize_audio_import_with(
+                &snapshot.id,
+                cancelled,
+                &|_, _| Ok(()),
+                Some(&files),
+            )
         })
     })();
     match result {
         Ok(saved) => Ok(saved),
         Err(error) => {
-            let cancellation = cancelled() && is_cancellation_error(&error);
+            if storage.audio_import(&snapshot.id)?.state == "ready" {
+                return Err(unfinished(&error));
+            }
+            let cancellation =
+                ImportError::of_unsaved(error.clone(), cancelled()) == ImportError::Cancelled;
             if base.join("manifest.json").exists() && !cancellation {
                 storage.audio_import_pending_finalization(&snapshot.id, &error)?;
-                Err(format!(
-                    "取り込み音声の保存を完了できませんでした。元音声は保持しています: {error}"
-                ))
+                Err(unfinished(&error))
             } else {
                 storage.fail_audio_import(
                     &snapshot.id,

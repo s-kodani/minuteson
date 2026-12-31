@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
+pub mod record;
 pub mod verification;
 
 /// Identity of the file's data as far as metadata can tell: object identity,
@@ -87,12 +88,32 @@ impl Fingerprint {
     }
 }
 
+/// The size, modification time and identity of a file, for telling later
+/// whether it is still the file that was read. No content is read.
 pub struct StableFile {
     path: PathBuf,
     metadata: crate::fs::Metadata,
 }
 
 impl StableFile {
+    pub fn observe(path: &Path) -> Result<Self, String> {
+        let path = path.canonicalize().map_err(|e| e.to_string())?;
+        let metadata = crate::fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+        Ok(Self { path, metadata })
+    }
+
+    /// Hashes the file. What it looked like before the read is adopted only if
+    /// it still does afterwards.
+    pub fn capture(
+        path: &Path,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<(Fingerprint, Self), String> {
+        let before = Self::observe(path)?;
+        let proof = Fingerprint::capture(&before.path, cancelled)?;
+        before.verify()?;
+        Ok((proof, before))
+    }
+
     pub fn watch(proof: &Fingerprint) -> Result<Self, String> {
         let metadata = crate::fs::symlink_metadata(&proof.path).map_err(|e| e.to_string())?;
         if !metadata.is_file()
@@ -107,8 +128,17 @@ impl StableFile {
         })
     }
 
+    /// Compares the path with what was observed.
     pub fn verify(&self) -> Result<(), String> {
-        let current = crate::fs::symlink_metadata(&self.path).map_err(|e| e.to_string())?;
+        self.require_same(&crate::fs::symlink_metadata(&self.path).map_err(|e| e.to_string())?)
+    }
+
+    /// Compares an open handle with what was observed.
+    pub fn verify_open(&self, file: &File) -> Result<(), String> {
+        self.require_same(&crate::fs::metadata(file).map_err(|e| e.to_string())?)
+    }
+
+    fn require_same(&self, current: &crate::fs::Metadata) -> Result<(), String> {
         if current.len() != self.metadata.len()
             || current.modified().map_err(|e| e.to_string())?
                 != self.metadata.modified().map_err(|e| e.to_string())?

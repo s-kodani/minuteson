@@ -416,7 +416,7 @@ fn flow_row(storage: &Storage, meeting: &str) -> Option<String> {
 /// Closes the database, gives it the earlier version's schema 44 definition
 /// without touching any row, and starts the current version on it.
 fn update_from_schema_44(storage: &mut Storage) {
-    use crate::storage::{schema_44, schema_45, schema_47};
+    use crate::storage::{current_schema, revert_to_schema_46, schema_44, schema_45};
     let root = storage.root().to_path_buf();
     let spare = tempfile::tempdir().unwrap();
     drop(std::mem::replace(
@@ -425,8 +425,8 @@ fn update_from_schema_44(storage: &mut Storage) {
     ));
     {
         let db = rusqlite::Connection::open(root.join("meetings.sqlite3")).unwrap();
-        let layout = schema_47::current_layout(&db).unwrap();
-        schema_47::drop_schema_47(&db);
+        let layout = current_schema::current_layout(&db).unwrap();
+        revert_to_schema_46(&db);
         db.execute_batch("PRAGMA legacy_alter_table=ON").unwrap();
         schema_45::replace_flow_table(&db, &schema_44::current_sql(layout), layout).unwrap();
         db.execute(
@@ -440,7 +440,7 @@ fn update_from_schema_44(storage: &mut Storage) {
         schema_44::verify_44(&db).unwrap();
     }
     *storage = Storage::open(root).unwrap();
-    schema_47::current_layout(&storage.connection.lock().unwrap()).unwrap();
+    current_schema::current_layout(&storage.connection.lock().unwrap()).unwrap();
 }
 
 /// Interrupted while the database still had the schema 44 definition, with the

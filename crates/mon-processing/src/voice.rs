@@ -61,8 +61,8 @@ pub fn run(context: &JobContext<'_>) -> Result<Option<String>, String> {
     {
         return Err("声の処理条件が不正です".into());
     }
-    let cancelled =
-        || context.stopping() || context.snapshot().map_or(true, |j| j.state != "running");
+    let cancellation = context.cancellation();
+    let cancelled = || cancellation.requested();
     let transient_progress = context.progress_scope();
     let speaker_count = plan
         .windows
@@ -117,7 +117,7 @@ pub fn run(context: &JobContext<'_>) -> Result<Option<String>, String> {
         let temporary = tempfile::tempdir().map_err(|e| e.to_string())?;
         let mut features = Vec::new();
         for (i, window) in plan.windows.iter().enumerate() {
-            if cancelled() {
+            if cancellation.requested_now() {
                 return Ok(None);
             }
             let dir = temporary.path().join(i.to_string());
@@ -136,7 +136,7 @@ pub fn run(context: &JobContext<'_>) -> Result<Option<String>, String> {
     if context.snapshot()?.state == "succeeded" {
         return result;
     }
-    if cancelled() {
+    if cancellation.requested_now() {
         let job = context.snapshot()?;
         if matches!(job.state.as_str(), "running" | "pausing") {
             if job.state == "running" {

@@ -178,7 +178,8 @@ async (page, capturePath, detailUI) => {
   await focusWindow();
   check(await reads() === again, "a second window focus within a second reloaded the list");
   await openMeeting();
-  check(await readsFor(() => nav("会議一覧")) === 1, "returning from a meeting did not reload exactly once");
+  // 開いて閉じるだけでは読み直さない。開いている間の変更は meeting-list-load で確かめる。
+  check(await readsFor(() => nav("会議一覧")) === 0, "closing an unchanged meeting reloaded the list");
   await settle();
   await page.evaluate(() => { window.header.hold = true; });
   const pending = await reads();
@@ -187,7 +188,7 @@ async (page, capturePath, detailUI) => {
   await focusWindow();
   check(await reads() === pending + 1, "a reload overlapped the one in progress");
   await page.evaluate(() => { window.header.hold = false; window.header.release.splice(0).forEach(resolve => resolve()); });
-  results.push("list reloads once on return from other screens and on window focus, never overlapping");
+  results.push("list reloads once on return from other screens and on window focus, not on closing a meeting, never overlapping");
 
   // 取得に失敗したときだけ「再読込」。
   const reload = page.getByRole("button", { name: "再読込", exact: true });

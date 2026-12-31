@@ -193,6 +193,7 @@ impl Storage {
         let plan = self.canonical_audio_plan(meeting)?;
         let c = &plan.tracks[0].chunks[0];
         self.verify_meeting_asset_hash(meeting, &c.asset_id, &c.hash, cancelled, retain)?;
+        mon_core::observation::absorb(c.size as u64, 0);
         let path = self.meeting_mix_path(meeting, &plan.tracks[0])?;
         let mut f = std::fs::File::open(path).map_err(|e| e.to_string())?;
         let layout = crate::audio::wave::inspect(&mut f, c.size as u64)?;

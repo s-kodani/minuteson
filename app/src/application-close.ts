@@ -7,7 +7,7 @@ export interface CloseActivity { analysisBusy: boolean; modelPreparationBusy: bo
 export interface CloseContext { recording: RecordingSnapshot; importing: ImportSnapshot; data: DataSnapshot; activity: CloseActivity; recovery?: RecoverySnapshot }
 const text = (v: unknown) => v === null || typeof v === "string" && !!v && !v.includes("\0");
 const count = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
-export const recordingActive = (s: RecordingSnapshot) => ["preparing", "recording", "stopping", "saving"].includes(s.phase);
+export const recordingActive = (s: Pick<RecordingSnapshot, "phase">) => ["preparing", "recording", "stopping", "saving"].includes(s.phase);
 export const importNeedsConsent = (s: ImportSnapshot) => s.busy || s.phase === "ready";
 export const dataNeedsConsent = (s: DataSnapshot) => s.busy || s.retryAllowed || !!(s.deletionPreview?.pending || s.audioDeletionPreview?.pending);
 export function assertCloseRecording(s: RecordingSnapshot) {

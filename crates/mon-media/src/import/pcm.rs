@@ -1,7 +1,8 @@
 //! Shared streaming import for PCM WAV and strictly verified FLAC. The
 //! meeting-mix WAV reader intentionally remains restricted to its fixed format.
 use super::*;
-use mon_native::file_verification::{Fingerprint, StableFile};
+use crate::audio::VerifiedAudio;
+use mon_native::file_verification::StableFile;
 use std::io::SeekFrom;
 struct Wave {
     rate: u32,
@@ -146,19 +147,19 @@ pub(super) fn decode(
     output: Option<&Path>,
     cancelled: &impl Fn() -> bool,
 ) -> Result<AudioInfo, String> {
-    let proof = Fingerprint::capture(input, cancelled)?;
-    let watch = StableFile::watch(&proof)?;
+    let watch = StableFile::observe(input)?;
     let mut file = File::open(input).map_err(|e| e.to_string())?;
+    watch.verify_open(&file)?;
+    let size = file.metadata().map_err(|e| e.to_string())?.len();
     let mut magic = [0; 4];
     file.read_exact(&mut magic).map_err(|e| e.to_string())?;
     file.rewind().map_err(|e| e.to_string())?;
     let mut flac = None;
     let mut wav = None;
     let (rate, channels, frames, format, codec) = if &magic == b"fLaC" {
-        let audio = VerifiedAudio::open_cancellable(
+        let audio = VerifiedAudio::open_source_flac(
             file.try_clone().map_err(|e| e.to_string())?,
-            proof.size,
-            &proof.sha256,
+            size,
             cancelled,
         )?;
         let values = (
@@ -222,7 +223,7 @@ pub(super) fn decode(
         w.finish()?;
     }
     watch.verify()?;
-    proof.verify(cancelled)?;
+    watch.verify_open(&file)?;
     Ok(info)
 }
 

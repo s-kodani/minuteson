@@ -5,12 +5,12 @@ import { acceptRecovery, recoveryMeetingState, type RecoverySnapshot } from "./r
 import { usePublishJobReadStatus } from "./operation-progress";
 import { IssueNotice, ToastNotice } from "./toast";
 import type { RecoverySnapshot as Snapshot } from "./recording-recovery-state";
-import type { RecordingSnapshot } from "./session";
+import type { RecordingStatus } from "./session";
 import { useStableState } from "./stable-state";
 import { browserRecoveryFocus, browserSchedule } from "./snapshot-browser";
 import { observeSnapshots } from "./snapshot-resource";
 
-export function RecordingRecoveryNotifications({ snapshot, recording, recordingError }: { snapshot: Snapshot | null; recording: RecordingSnapshot | null; recordingError?: string | null }) {
+export function RecordingRecoveryNotifications({ snapshot, recording, recordingError }: { snapshot: Snapshot | null; recording: RecordingStatus | null; recordingError?: string | null }) {
   const fallback = recording && !snapshot?.items.some(item => item.sessionId === recording.sessionId) ? recording.errorMessage || recordingError : null;
   const representedError = snapshot?.items.some(item => item.phase === "failed" && item.error === snapshot.error && (snapshot.origin === "startup" || item.sessionId === snapshot.targetSessionId));
   return <>

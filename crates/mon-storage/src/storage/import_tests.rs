@@ -491,6 +491,189 @@ fn options() -> audio_import::ImportOptions {
     audio_import::ImportOptions { num_speakers: None }
 }
 
+#[cfg(test)]
+/// An import through the product path, with a decoder that writes the canonical
+/// WAV of `info()` as the platform decoder would.
+fn import_decoded(
+    s: &Storage,
+    root: &Path,
+    cancelled: &impl Fn() -> bool,
+    progress: &impl Fn(&str, u64),
+    write: &dyn Fn(&Path),
+) -> Result<ImportSnapshot, super::ImportError> {
+    let original = root.join("source.wav");
+    std::fs::write(&original, wav()).unwrap();
+    let original = original.canonicalize().unwrap();
+    let (proof, observed) = mon_native::file_verification::StableFile::capture(
+        &original,
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
+    super::import_configured(
+        s,
+        std::fs::File::open(&original).unwrap(),
+        "会議.wav",
+        &proof,
+        &observed,
+        &info(),
+        "取り込み会議",
+        "cancel",
+        &audio_import::ImportOptions::default(),
+        cancelled,
+        progress,
+        |_, output, _| {
+            if let Some(output) = output {
+                write(output);
+            }
+            Ok(info())
+        },
+    )
+}
+
+#[test]
+fn a_cancellation_after_the_audio_is_saved_still_publishes_it() {
+    use std::rc::Rc;
+    for stage in [
+        "import_creating_wav",
+        "import_verifying_audio",
+        "import_cleaning_intermediates",
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let s = Storage::open(root.path().join("data")).unwrap();
+        let stop = Rc::new(Cell::new(false));
+        let requested = stop.clone();
+        let observations = crate::operation_observation::Scope::enter("import", move |p| {
+            if p.stage == stage {
+                requested.set(true);
+            }
+        });
+        let result = import_decoded(
+            &s,
+            root.path(),
+            &|| stop.get(),
+            &|_, _| {},
+            &write_voice_wav,
+        );
+        drop(observations);
+        assert!(stop.get(), "{stage}");
+        let saved = result.unwrap_or_else(|error| panic!("{stage}: {error:?}"));
+        assert_eq!(saved.state, "ready", "{stage}");
+        assert_eq!(s.audio_import(&saved.id).unwrap(), saved, "{stage}");
+        // Readable without waiting for the next start.
+        assert_eq!(phase(&s, &saved.meeting_id), "cleaned", "{stage}");
+        s.verify_canonical_audio(&saved.meeting_id, &|| false)
+            .unwrap();
+    }
+}
+
+#[cfg(test)]
+fn phase(s: &Storage, meeting: &str) -> String {
+    s.connection
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT phase FROM meeting_audio_commits WHERE meeting_id=?1",
+            [meeting],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+#[test]
+fn a_failure_after_the_audio_is_saved_is_reported_and_finished_on_the_next_start() {
+    let fail_publication = "CREATE TRIGGER reject_import_wav BEFORE INSERT ON meeting_audio_commits BEGIN SELECT RAISE(ABORT,'injected canonical commit failure'); END;";
+    let unfinished = "取り込み音声の保存を完了できませんでした。元音声は保持しています: injected canonical commit failure";
+    let root = tempfile::tempdir().unwrap();
+    let s = Storage::open(root.path().join("data")).unwrap();
+    let execute = |sql: &str| s.connection.lock().unwrap().execute_batch(sql).unwrap();
+    execute(fail_publication);
+    assert_eq!(
+        import_decoded(&s, root.path(), &|| false, &|_, _| {}, &write_voice_wav),
+        Err(super::ImportError::Failed(unfinished.into()))
+    );
+    let meeting = s.list_meetings().unwrap().remove(0).id;
+    let id: String = s
+        .connection
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT id FROM audio_imports WHERE meeting_id=?1",
+            [&meeting],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(s.audio_import(&id).unwrap().state, "ready");
+    assert_eq!(
+        s.reconcile_audio_import_operation("cancel", &|| false),
+        Err(unfinished.into())
+    );
+    execute("DROP TRIGGER reject_import_wav;");
+    s.finish_pending_import_audio().unwrap();
+    s.verify_canonical_audio(&meeting, &|| false).unwrap();
+
+    // The recovery of an interrupted import fails in the same place.
+    let (pending, _, _) = pending_wav(&s, "recovered");
+    s.audio_import_pending_finalization(&pending.id, "earlier failure")
+        .unwrap();
+    execute(fail_publication);
+    assert_eq!(s.recover_audio_imports().unwrap(), vec![]);
+    let saved = s.audio_import(&pending.id).unwrap();
+    assert_eq!((saved.state.as_str(), saved.error_code), ("ready", None));
+    execute("DROP TRIGGER reject_import_wav;");
+    s.finish_pending_import_audio().unwrap();
+    s.verify_canonical_audio(&pending.meeting_id, &|| false)
+        .unwrap();
+}
+
+#[test]
+fn a_cancellation_before_the_audio_is_saved_is_reported_as_cancelled() {
+    for phase in ["copying", "decoding", "converting", "saving"] {
+        let root = tempfile::tempdir().unwrap();
+        let s = Storage::open(root.path().join("data")).unwrap();
+        let stop = Cell::new(false);
+        let result = import_decoded(
+            &s,
+            root.path(),
+            &|| stop.get(),
+            &|stage, _| {
+                if stage == phase {
+                    stop.set(true);
+                }
+            },
+            &write_voice_wav,
+        );
+        assert_eq!(result, Err(super::ImportError::Cancelled), "{phase}");
+        let meeting = s.list_meetings().unwrap().remove(0);
+        assert_eq!(count(&s, "file_assets", &meeting.id), 0, "{phase}");
+    }
+}
+
+#[test]
+fn a_wav_that_differs_from_what_the_decoder_reported_is_not_saved() {
+    for damage in ["cut off", "shorter than reported"] {
+        let root = tempfile::tempdir().unwrap();
+        let s = Storage::open(root.path().join("data")).unwrap();
+        let result = import_decoded(&s, root.path(), &|| false, &|_, _| {}, &|path| {
+            if damage == "cut off" {
+                write_voice_wav(path);
+                let file = std::fs::File::options().write(true).open(path).unwrap();
+                file.set_len(file.metadata().unwrap().len() - 100).unwrap();
+            } else {
+                // A complete WAV of half the reported frames.
+                let mut writer = audio_import::VoiceWavWriter::new(path, 16000, 2).unwrap();
+                writer.push(&vec![0.25; 64000]).unwrap();
+                writer.finish().unwrap();
+            }
+        });
+        assert!(
+            matches!(result, Err(super::ImportError::Failed(_))),
+            "{damage}: {result:?}"
+        );
+        let meeting = s.list_meetings().unwrap().remove(0);
+        assert_eq!(count(&s, "file_assets", &meeting.id), 0, "{damage}");
+    }
+}
+
 #[test]
 fn import_options_are_atomic_checked_and_idempotent() {
     let root = tempfile::tempdir().unwrap();

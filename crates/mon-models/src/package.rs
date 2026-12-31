@@ -136,12 +136,34 @@ impl Source {
     }
 }
 
+/// Where the SHA-256 of each file in a report comes from.
+#[derive(Clone, Copy)]
+enum Content {
+    /// Read the file, unless its record still holds.
+    Verify,
+    /// The declared one, which the writer of the file has already checked.
+    Written,
+}
 pub fn inspect(directory: &Path, cancelled: &impl Fn() -> bool) -> Result<Report, String> {
     inspect_for_target(directory, Target::current()?, cancelled)
+}
+/// The report of a package whose every file was checked against its declared
+/// SHA-256 while it was written, as a download does. The content is not read
+/// back; the manifest, the links and the sizes are still checked.
+pub fn inspect_written(directory: &Path, cancelled: &impl Fn() -> bool) -> Result<Report, String> {
+    read_package(directory, Target::current()?, Content::Written, cancelled)
 }
 fn inspect_for_target(
     directory: &Path,
     target: Target,
+    cancelled: &impl Fn() -> bool,
+) -> Result<Report, String> {
+    read_package(directory, target, Content::Verify, cancelled)
+}
+fn read_package(
+    directory: &Path,
+    target: Target,
+    content: Content,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Report, String> {
     check(cancelled)?;
@@ -166,7 +188,7 @@ fn inspect_for_target(
         .map_err(|e| e.to_string())?;
     manifest_file.verify()?;
     let manifest = decode_manifest(&bytes)?;
-    let report = inspect_bytes(&root, manifest, &bytes, target, cancelled)?;
+    let report = inspect_bytes(&root, manifest, &bytes, target, content, cancelled)?;
     manifest_file.verify()?;
     Ok(report)
 }
@@ -194,6 +216,7 @@ pub fn inspect_declared(
         manifest.clone(),
         &bytes,
         Target::current()?,
+        Content::Verify,
         cancelled,
     )
 }
@@ -203,6 +226,7 @@ fn inspect_bytes(
     manifest: PackageManifest,
     bytes: &[u8],
     target: Target,
+    content: Content,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Report, String> {
     if bytes.len() > MAX_MANIFEST {
@@ -217,12 +241,18 @@ fn inspect_bytes(
         let mut source = Source::open(root, &entry.relative_path)?;
         let size = source.before.len();
         check_file_size(entry, size)?;
-        let actual_hash = mon_native::file_verification::verification::hash(
-            &source.path,
-            &mut source.file,
-            cancelled,
-            true,
-        )?;
+        let actual_hash = match content {
+            Content::Verify => mon_native::file_verification::verification::hash(
+                &source.path,
+                &mut source.file,
+                cancelled,
+                true,
+            )?,
+            Content::Written => entry
+                .expected_hash
+                .clone()
+                .ok_or("書き込み時に照合するSHAがありません")?,
+        };
         source.verify()?;
         let file = FileReport::from_observation(entry, size, actual_hash)?;
         total = total

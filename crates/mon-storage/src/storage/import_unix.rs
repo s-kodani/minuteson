@@ -1,5 +1,5 @@
 //! Unix import tests drive a helper process directly. Product decoding stays in Desktop.
-use super::{import_configured, ImportSnapshot};
+use super::{import_configured, ImportError, ImportSnapshot};
 use crate::audio_import::{AudioInfo, SavedAudio};
 use mon_media::import::{check_cancelled, decode as decode_container};
 use mon_native::file_verification::{Fingerprint, StableFile};
@@ -17,6 +17,7 @@ pub(crate) struct SelectedAudio {
     pub file_name: String,
     pub info: AudioInfo,
     file: File,
+    observed: StableFile,
 }
 
 pub(crate) fn inspect(
@@ -25,9 +26,9 @@ pub(crate) fn inspect(
     scratch: &Path,
     cancelled: &impl Fn() -> bool,
 ) -> Result<SelectedAudio, String> {
-    let proof = Fingerprint::capture(input, cancelled)?;
-    let watch = StableFile::watch(&proof)?;
+    let (proof, observed) = StableFile::capture(input, cancelled)?;
     let file = File::open(&proof.path).map_err(|e| e.to_string())?;
+    observed.verify_open(&file)?;
     let file_name = input
         .file_name()
         .and_then(|name| name.to_str())
@@ -37,14 +38,14 @@ pub(crate) fn inspect(
         return Err("音声ファイル名が長すぎるか制御文字を含んでいます".into());
     }
     let info = decode(helper, &proof.path, None, scratch, cancelled)?;
-    mon_media::import::verify_input(&info, &file, proof.size, &proof.sha256, cancelled)?;
-    watch.verify()?;
-    proof.verify(cancelled)?;
+    observed.verify()?;
+    observed.verify_open(&file)?;
     Ok(SelectedAudio {
         proof,
         file_name,
         info,
         file,
+        observed,
     })
 }
 
@@ -56,18 +57,20 @@ pub(crate) fn import(
     operation: &str,
     cancelled: &impl Fn() -> bool,
     progress: &impl Fn(&str, u64),
-) -> Result<ImportSnapshot, String> {
+) -> Result<ImportSnapshot, ImportError> {
     let SelectedAudio {
         proof,
         file_name,
         info,
         file,
+        observed,
     } = selected;
     import_configured(
         storage,
         file,
         &file_name,
         &proof,
+        &observed,
         &info,
         title,
         operation,

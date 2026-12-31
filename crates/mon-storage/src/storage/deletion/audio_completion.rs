@@ -67,10 +67,7 @@ pub(in crate::storage::deletion::audio::intent) fn verify_available_state_inner(
     if database::audio_tables(db, r.saved.meeting(), check)? != *expected {
         return Err("削除済み音声の資産・区間・トラック履歴が変更されています".into());
     }
-    let available:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM file_assets WHERE meeting_id=?1 AND media_type LIKE 'audio/%' AND state!='missing') OR EXISTS(SELECT 1 FROM audio_chunks WHERE meeting_id=?1 AND state!='missing') OR EXISTS(SELECT 1 FROM audio_tracks WHERE meeting_id=?1 AND state!='failed')",params![r.saved.meeting()],|r|r.get(0)).map_err(|e|e.to_string())?;
-    if available {
-        return Err("削除済み音声の利用状態が復活しています".into());
-    }
+    require_unavailable(db, r.saved.meeting())?;
     super::super::super::cancel(check)
 }
 // Presence/identity only, not a body scan or an execution permission. Text
@@ -228,6 +225,25 @@ fn verify_completed_for_meeting(
         }
     }
     Ok(())
+}
+
+/// 削除した音声の資産・区間・トラックが、使える状態に戻っていないことを確かめる。
+fn require_unavailable(db: &Connection, meeting: &str) -> Result<(), String> {
+    let available:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM file_assets WHERE meeting_id=?1 AND media_type LIKE 'audio/%' AND state!='missing') OR EXISTS(SELECT 1 FROM audio_chunks WHERE meeting_id=?1 AND state!='missing') OR EXISTS(SELECT 1 FROM audio_tracks WHERE meeting_id=?1 AND state!='failed')",params![meeting],|r|r.get(0)).map_err(|e|e.to_string())?;
+    if available {
+        return Err("削除済み音声の利用状態が復活しています".into());
+    }
+    Ok(())
+}
+
+/// 表示用。完了した削除の記録と、その会議の音声の状態だけを読み、記録も DB 全体も照合しない。
+/// 記録があるのに音声が使える状態なら、削除済みとは判断せず失敗にする。
+pub(in crate::storage) fn recorded(db: &Connection, meeting: &str) -> Result<bool, String> {
+    if completed_for_meeting(db, meeting, true)?.is_empty() {
+        return Ok(false);
+    }
+    require_unavailable(db, meeting)?;
+    Ok(true)
 }
 
 pub(in crate::storage) fn deleted(db: &Connection, meeting: &str) -> Result<bool, String> {

@@ -614,9 +614,9 @@ fn stage_with_control(
         progress(completed, transfer_total);
     }
     check(cancelled)?;
-    // Re-read all physical files through the existing no-link preflight. The
-    // fetched bytes/destination path may have been changed before completion.
-    let report = model_inspection::inspect(payload.path(), cancelled)?;
+    // Every file was checked against its SHA while it was written, and is read
+    // back once after placement. Links, sizes and the manifest are checked here.
+    let report = model_inspection::inspect_written(payload.path(), cancelled)?;
     if report.total_bytes != total || report.manifest_hash != manifest_hash {
         return Err("ダウンロード後のmanifest・合計容量が確認内容と一致しません".into());
     }

@@ -63,6 +63,7 @@ const switchDraft = (nextId) => {
 };
 window.isTauri = true;
 fixture.emitNotification = (payload = {}) => emit("analysis-job-changed", payload);
+fixture.emitJobProgress = payload => emit("analysis-job-progress", payload);
 fixture.changeRecording = async patch => {
   fixture.recording = { ...fixture.recording, ...patch, revision: (fixture.recording?.revision ?? 0) + 1 };
   await emit("session-changed", structuredClone(fixture.recording));

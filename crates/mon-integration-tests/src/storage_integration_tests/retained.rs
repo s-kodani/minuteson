@@ -82,6 +82,7 @@ mod model_profiles {
     mod vad {
         desktop_tests!(mon_storage::storage::model_profiles::tests::vad;
             vad_tuning_is_atomic_and_keeps_fixed_jobs_and_other_settings,
+            vad_tuning_reads_no_weights_of_an_installed_model_and_rejects_changed_ones,
             vad_tuning_rejects_foreign_engine_invalid_ranges_and_cancellation,
         );
     }

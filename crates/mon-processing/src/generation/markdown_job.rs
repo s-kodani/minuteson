@@ -1194,8 +1194,8 @@ pub(super) fn run(
     };
     let tokens = super::optimization::Scope::enter(&token_engine, p.optimization.as_ref())?;
     let mut checkpoint = checked_checkpoint(&context.snapshot()?, &p, value)?;
-    let cancelled =
-        || context.stopping() || context.snapshot().map_or(true, |j| j.state != "running");
+    let cancellation = context.cancellation();
+    let cancelled = || cancellation.requested();
     let current_job = context.snapshot()?;
     let preflight = super::runtime::Observer::new(
         &current_job,
@@ -1261,7 +1261,7 @@ pub(super) fn run(
         }
         preflight_ms = Some(started.elapsed().as_millis());
         for index in checkpoint.outputs.len()..p.plan.nodes.len() {
-            if cancelled() {
+            if cancellation.requested_now() {
                 return Ok(None);
             }
             let (text, batches) = match &p.plan.nodes[index] {
@@ -1295,7 +1295,7 @@ pub(super) fn run(
                         });
                     }
                     loop {
-                        if cancelled() {
+                        if cancellation.requested_now() {
                             return Ok(None);
                         }
                         let Some((text, invalid, artifacts)) = infer(
@@ -1367,7 +1367,7 @@ pub(super) fn run(
                 return Ok(None);
             }
         }
-        if cancelled() {
+        if cancellation.requested_now() {
             return Ok(None);
         }
         let verification_started = Instant::now();
@@ -1412,7 +1412,7 @@ pub(super) fn run(
     if let Ok(Some(_)) = &attempt {
         return attempt;
     }
-    if cancelled() {
+    if cancellation.requested_now() {
         let job = context.snapshot()?;
         if job.state == "running" && context.stopping() {
             context.request_exit_pause()?;

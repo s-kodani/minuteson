@@ -21,7 +21,7 @@ import { JobNotifications } from "./job-notifications";
 import { RecorderOperationProvider, RecorderOperationNotifications } from "./recorder-operation-notices";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { formatElapsed, useRecordingSession } from "./session";
+import { RecordingElapsed, recordingRevision, useRecordingStatus } from "./session";
 import { phaseLabel } from "./recording-phase";
 import { meetingStatusLabel } from "./meeting-status";
 import { meetingAudioUnavailable, meetingDiagnosticPresentation, meetingDiagnosticSummary } from "./meeting-diagnostics";
@@ -68,12 +68,13 @@ import {useCaptureScope} from "./capture-applications";
 import { assertCloseRecording, recordingActive } from "./application-close";
 import { useAppName } from "./window-environment";
 import { useMeetingList } from "./meeting-list";
+import { useSelectedMeeting } from "./selected-meeting";
 import { StorageRecoveryNotice } from "./salvage";
 
 function MainWindow() {
   const appName = useAppName();
   const platform = usePlatform();
-  const state = useRecordingSession();
+  const state = useRecordingStatus();
   const recordingBlocksPanelActions = state.kind !== "ready" || recordingActive(state.snapshot);
   const recordingDecision = useRecordingConfirmation("main");
   const dataOperation = useDataOperation();
@@ -93,7 +94,8 @@ function MainWindow() {
   const [originReadFailure] = useState(() => backgroundReadFailure("restore_labels"));
   const originRequest = useRef(0);
   const meetingList = useMeetingList();
-  const { meetings, refresh: refreshMeetings } = meetingList;
+  const { meetings, refresh: refreshMeetings, markStale: markMeetingsStale } = meetingList;
+  const meetingRows = useRef(meetings); meetingRows.current = meetings;
   const writeStateUnverified = isTauri() && dataOperation.writeState === null;
   const storageReadOnly = dataOperation.writeState?.readOnly === true;
   const savingRecording = state.kind === "ready" ? state.snapshot : null;
@@ -108,7 +110,7 @@ function MainWindow() {
   const tagEditReturn = useRef<HTMLElement | null>(null);
   const [meetingError, setMeetingError] = useState("");
   const [meetingBusy, setMeetingBusy] = useState(false);
-  const [selectedMeeting, setSelectedMeeting] = useState<Meeting | null>(null);
+  const { selectedMeeting, setSelectedMeeting, selected, reloadSelected } = useSelectedMeeting();
   const selectedDiagnostics = selectedMeeting ? meetingList.byMeeting.get(selectedMeeting.id) : undefined;
   const selectedNotices = selectedDiagnostics?.filter(item => item.reason !== "audio_recovery");
   const selectedDiagnosticSummary = meetingDiagnosticSummary(selectedNotices);
@@ -286,51 +288,42 @@ function MainWindow() {
   useEffect(() => {
     if (!isTauri()) return;
     let active = true;
-    let unlisten: (() => void) | null = null;
-    let stopCleanup: (() => void) | undefined;
-    void listen("background-cleanup-finished", () => {
-      if (!active) return;
+    const stops: (() => void)[] = [];
+    const report = (error: unknown) => { if (active) setMeetingError(String(error)); };
+    const on = <T,>(event: string, handle: (payload: T) => void) => listen<T>(event, ({ payload }) => { if (active) handle(payload); })
+      .then(stop => { if (active) stops.push(stop); else stop(); });
+    const reread = () => { void refreshMeetings(); void reloadSelected().catch(report); };
+    void on("background-cleanup-finished", reread).catch(report);
+    void on<string[]>("recordings-recovered", ids => {
       void refreshMeetings();
-      if (selectedMeeting) void invoke<Meeting | null>("get_meeting", { id: selectedMeeting.id }).then(item => { if (active) setSelectedMeeting(item); }).catch(error => { if (active) setMeetingError(String(error)); });
-    }).then(stop => { if (active) stopCleanup = stop; else stop(); }).catch(error => { if (active) setMeetingError(String(error)); });
-    void listen<string[]>("recordings-recovered", (event) => {
-      if (!active) return;
-      void refreshMeetings();
-      if (selectedMeeting && event.payload.some((id) => id === selectedMeeting.id)) {
-        void invoke<Meeting | null>("get_meeting", { id: selectedMeeting.id }).then((item) => { if (active) setSelectedMeeting(item); }).catch((error: unknown) => { if (active) setMeetingError(String(error)); });
-      }
-    }).then((stop) => {
-      if (!active) { stop(); return; }
-      unlisten = stop;
-      // Also refresh after subscribing in case recovery finished before the listener existed.
-      void refreshMeetings();
-      if (selectedMeeting) void invoke<Meeting | null>("get_meeting", { id: selectedMeeting.id }).then((item) => { if (active) setSelectedMeeting(item); }).catch((error: unknown) => { if (active) setMeetingError(String(error)); });
-    }).catch((error: unknown) => { if (active) setMeetingError(String(error)); });
-    return () => { active = false; unlisten?.(); stopCleanup?.(); };
-  }, [selectedMeeting?.id]);
+      if (ids.some(id => id === selected.current?.id)) void reloadSelected().catch(report);
+    // Also refresh after subscribing in case recovery finished before the listener existed.
+    }).then(() => { if (active) reread(); }).catch(report);
+    // 会議を開いている間などに、裏で一覧の中身が変わる操作。一覧へ戻るときに1回だけ読み直す。
+    // 文字起こし・話者分離の反映と話者の補完、音声の取り込みの終了、処理の失敗の診断。
+    void on("analysis-version-changed", markMeetingsStale).catch(report);
+    void on<{ stage?: string }>("analysis-flow-changed", flow => { if (flow?.stage === "review") markMeetingsStale(); }).catch(report);
+    void on<{ busy?: boolean }>("audio-import-changed", snapshot => { if (!snapshot?.busy) markMeetingsStale(); }).catch(report);
+    void on("analysis-worker-error", markMeetingsStale).catch(report);
+    return () => { active = false; stops.splice(0).forEach(stop => stop()); };
+  }, []);
   const recoveredSessions = JSON.stringify(recovery.snapshot?.items.filter(item => item.phase === "succeeded").map(item => item.sessionId).sort() ?? []);
+  // Polling reconciles completion even if recordings-recovered was missed.
   useEffect(() => {
-    if (!isTauri() || recoveredSessions === "[]") return;
-    let active = true;
-    // Polling reconciles completion even if recordings-recovered was missed.
-    void refreshMeetings();
-    if (selectedMeeting && recovery.snapshot?.items.some(item => item.meetingId === selectedMeeting.id && item.phase === "succeeded")) {
-      void invoke<Meeting | null>("get_meeting", { id: selectedMeeting.id }).then(item => { if (active) setSelectedMeeting(item); }).catch(error => { if (active) setMeetingError(String(error)); });
+    if (isTauri() && recoveredSessions !== "[]") void refreshMeetings();
+  }, [recoveredSessions]);
+  useEffect(() => {
+    if (isTauri() && recovery.snapshot?.items.some(item => item.meetingId === selectedMeeting?.id && item.phase === "succeeded")) {
+      void reloadSelected().catch(error => setMeetingError(String(error)));
     }
-    return () => { active = false; };
   }, [recoveredSessions, selectedMeeting?.id]);
   useEffect(() => {
     const phase = state.kind === "ready" ? state.snapshot.phase : null;
     if (priorPhase.current && priorPhase.current !== phase && (phase === "idle" || phase === "error") && isTauri()) {
       void refreshMeetings();
-      if (selectedMeeting) {
-        const owner=selectedMeeting.id;
-        void invoke<Meeting | null>("get_meeting", { id: owner }).then(meeting=>{
-          if(root.current.selectedMeeting?.id!==owner)return;
-          setSelectedMeeting(meeting);
-          if(phase==="idle"&&meeting?.lifecycle==="recorded"&&root.current.screen==="recording")setScreen("overview");
-        }).catch((error: unknown) => setMeetingError(String(error)));
-      }
+      void reloadSelected().then(meeting => {
+        if(phase==="idle"&&meeting?.lifecycle==="recorded"&&root.current.screen==="recording")setScreen("overview");
+      }).catch((error: unknown) => setMeetingError(String(error)));
     }
     priorPhase.current = phase;
   }, [state, selectedMeeting]);
@@ -354,10 +347,11 @@ function MainWindow() {
   const openRecordingMeeting = async (meetingId?: string) => {
     const expected = state.kind === "ready" ? state.snapshot : null;
     if (!expected?.meetingId || (meetingId && expected.meetingId !== meetingId) || !expected.sessionId || !recordingActive(expected) || navigationLocked) return;
+    const revision = recordingRevision();
     await navigate(async () => {
       const current = await invoke<RecordingSnapshot>("get_recording_snapshot");
       assertCloseRecording(current);
-      if (!recordingActive(current) || current.sessionId !== expected.sessionId || current.meetingId !== expected.meetingId || current.revision < expected.revision) throw Error("録音の対象が変更されています。最新のヘッダーから開き直してください。");
+      if (!recordingActive(current) || current.sessionId !== expected.sessionId || current.meetingId !== expected.meetingId || current.revision < revision) throw Error("録音の対象が変更されています。最新のヘッダーから開き直してください。");
       const meeting = await invoke<Meeting | null>("get_meeting", { id: current.meetingId });
       if (!meeting || meeting.id !== current.meetingId) throw Error("録音中の会議が見つかりません。録音は停止していません。");
       setSelectedMeeting(meeting); setRenameTitle(meeting.title); setPreparation(null); setScreen("recording");
@@ -426,30 +420,27 @@ function MainWindow() {
     await withSavedEdits(async () => {
       await refreshMeetings();
       await loadOrigins();
-      if (selectedMeeting) {
-        const current = await invoke<Meeting | null>("get_meeting", { id: selectedMeeting.id });
-        setSelectedMeeting(current);
-        setRenameTitle(current?.title ?? "");
-      }
+      const current = await reloadSelected();
+      if (current !== undefined) setRenameTitle(current?.title ?? "");
     });
   };
   const shownMeetings = meetings.filter(meeting => (!restoredFilter || restoredFilter.includes(meeting.id)) && meeting.title.toLocaleLowerCase("ja-JP").includes(meetingQuery.toLocaleLowerCase("ja-JP"))
     && (!selectedTags.length || (tagState.byMeeting[meeting.id] ?? []).some(name => selectedTags.includes(name))));
   const meetingScreen = screen === "overview" || screen === "meetings";
   const detail = screen === "overview" && !!selectedMeeting;
-  // 会議一覧へ戻ったときと、一覧を表示中にウィンドウへ戻ったときは読み直す。
+  // ほかの画面から会議一覧へ戻ったときと、一覧を表示中にウィンドウへ戻ったときは読み直す。
+  // 会議詳細を閉じて戻るときは、開いている間に中身が変わった場合だけ読み直す。
   const meetingListShown = meetingScreen && !detail;
+  const leftForDetail = useRef(false);
+  if (!meetingListShown) leftForDetail.current = detail;
   const rereadList = useRef(() => {});
   rereadList.current = () => { if (meetingList.revalidate()) void loadOrigins(); };
-  const rereadSelection = useRef(selectedMeeting?.id);
   useEffect(() => {
-    // 会議の選択が変わるときは録音の回復の監視が読み直すので、重ねて読まない。
-    const sameSelection = rereadSelection.current === selectedMeeting?.id;
-    rereadSelection.current = selectedMeeting?.id;
     if (!isTauri() || !meetingListShown) return;
-    if (sameSelection) rereadList.current();
+    if (leftForDetail.current) meetingList.refreshIfStale();
+    else rereadList.current();
     return browserRecoveryFocus(() => rereadList.current());
-  }, [meetingListShown, selectedMeeting?.id]);
+  }, [meetingListShown]);
   // Keep the data operation mounted and reveal its controls after the model panel above it.
   const settingsReady = screen === "settings" && modelProgressOwnerReady;
   const dataWorkActive = ["backup", "restore"].includes(dataOperation.snapshot?.kind ?? "") && !!dataOperation.snapshot?.busy;
@@ -491,7 +482,7 @@ function MainWindow() {
         <RecordingRecoveryNotifications snapshot={recovery.snapshot} recording={savingRecording} recordingError={recordingDecision.snapshot?.phase === "failed" ? recordingDecision.snapshot.errorMessage : null} />
         <ThemeNotifications locked={writeLocked} />
 
-        <header className="topbar"><nav className="screen-navigation" aria-label="画面の移動">{history.previous && <IconButton label="前の画面へ戻る" icon="previous" data-screen-navigation disabled={navigationLocked} onClick={() => void goBack()} />}{detail ? <div className="topbar-title"><h1 title={selectedMeeting.title}>{selectedMeeting.title}</h1><IconButton ref={renameOpener} label="会議名を変更" icon="edit" disabled={selectedWriteLocked || meetingBusy} onClick={() => { setRenameTitle(selectedMeeting.title); setRenameOpen(true); }} /></div> : <div className="topbar-title"><h1 className="topbar-screen-name">{screen === "recording" ? preparation ? "新しい録音" : "録音" : screen === "overview" || screen === "meetings" ? "会議一覧" : screen === "jobs" ? "ジョブ一覧" : screen === "logs" ? "内部ログ" : screen === "voices" ? "ボイス一覧" : screen === "prompts" ? "プロンプト" : "設定"}</h1><span ref={setScreenInfoHost} className="topbar-screen-info" /></div>}</nav><div className="topbar-actions">{!(state.kind === "ready" && state.snapshot.phase === "idle") && <div className="header-recording" aria-label="共通録音状態"><span className="header-status"><span className={`status-dot ${state.kind === "ready" && state.snapshot.phase === "recording" ? "live" : ""}`} />{phaseLabel(state)}{state.kind === "ready" && recordingActive(state.snapshot) && screen!=="recording" && <span className="header-timer">{formatElapsed(state.snapshot.elapsedMs)}</span>}</span>{state.kind === "ready" && recordingActive(state.snapshot) && screen!=="recording" && <button type="button" className="small-secondary" data-screen-navigation disabled={navigationLocked} onClick={() => void openRecordingMeeting()}>録音画面へ</button>}{state.kind === "ready" && ["preparing", "recording"].includes(state.snapshot.phase) && screen!=="recording" && <button type="button" className="stop-button" disabled={captureBusy || navigationBusy || recordingDecision.requestBusy || recordingDecision.visible || !recordingDecision.connected} onClick={event => void stopRecording(event.currentTarget)}>録音を終了</button>}</div>}{detail && <RowMenu label="会議の操作" key={selectedMeeting.id} disabled={navigationLocked} onOpenChange={open => trackDeletionMenu(selectedMeeting.id, open)}>{deletionMenu(selectedMeeting)}</RowMenu>}<NotificationPopover open={notificationsOpen} onOpenChange={setNotificationsOpen}><NotificationList visible={notificationsOpen} onOpen={openNotifiedMeeting} locked={navigationLocked}/></NotificationPopover></div><ToastHost docked={detail}/></header>
+        <header className="topbar"><nav className="screen-navigation" aria-label="画面の移動">{history.previous && <IconButton label="前の画面へ戻る" icon="previous" data-screen-navigation disabled={navigationLocked} onClick={() => void goBack()} />}{detail ? <div className="topbar-title"><h1 title={selectedMeeting.title}>{selectedMeeting.title}</h1><IconButton ref={renameOpener} label="会議名を変更" icon="edit" disabled={selectedWriteLocked || meetingBusy} onClick={() => { setRenameTitle(selectedMeeting.title); setRenameOpen(true); }} /></div> : <div className="topbar-title"><h1 className="topbar-screen-name">{screen === "recording" ? preparation ? "新しい録音" : "録音" : screen === "overview" || screen === "meetings" ? "会議一覧" : screen === "jobs" ? "ジョブ一覧" : screen === "logs" ? "内部ログ" : screen === "voices" ? "ボイス一覧" : screen === "prompts" ? "プロンプト" : "設定"}</h1><span ref={setScreenInfoHost} className="topbar-screen-info" /></div>}</nav><div className="topbar-actions">{!(state.kind === "ready" && state.snapshot.phase === "idle") && <div className="header-recording" aria-label="共通録音状態"><span className="header-status"><span className={`status-dot ${state.kind === "ready" && state.snapshot.phase === "recording" ? "live" : ""}`} />{phaseLabel(state)}{state.kind === "ready" && recordingActive(state.snapshot) && screen!=="recording" && <span className="header-timer"><RecordingElapsed /></span>}</span>{state.kind === "ready" && recordingActive(state.snapshot) && screen!=="recording" && <button type="button" className="small-secondary" data-screen-navigation disabled={navigationLocked} onClick={() => void openRecordingMeeting()}>録音画面へ</button>}{state.kind === "ready" && ["preparing", "recording"].includes(state.snapshot.phase) && screen!=="recording" && <button type="button" className="stop-button" disabled={captureBusy || navigationBusy || recordingDecision.requestBusy || recordingDecision.visible || !recordingDecision.connected} onClick={event => void stopRecording(event.currentTarget)}>録音を終了</button>}</div>}{detail && <RowMenu label="会議の操作" key={selectedMeeting.id} disabled={navigationLocked} onOpenChange={open => trackDeletionMenu(selectedMeeting.id, open)}>{deletionMenu(selectedMeeting)}</RowMenu>}<NotificationPopover open={notificationsOpen} onOpenChange={setNotificationsOpen}><NotificationList visible={notificationsOpen} onOpen={openNotifiedMeeting} locked={navigationLocked}/></NotificationPopover></div><ToastHost docked={detail}/></header>
         <CommonOperationProgress onOpenJobs={showJobs} />
         {detail && <MeetingEditorHeader meeting={selectedMeeting} durationUs={meetingAudioUnavailable(meetingList.byMeeting.get(selectedMeeting.id)) ? null : meetings.find(meeting => meeting.id === selectedMeeting.id)?.audioDurationUs ?? null} meetingError={meetingError} activeTab={detailTab}
           navigationLocked={navigationLocked} onSwitchTab={switchDetailTab}
@@ -550,7 +541,7 @@ function MainWindow() {
             <RecordingShell
               preparation={preparation && { id: preparation.id, title: preparation.title, submitted: preparation.submitted }}
               meeting={selectedMeeting && { title: selectedMeeting.title }}
-              snapshot={savingRecording && { meetingId: savingRecording.meetingId, sessionId: savingRecording.sessionId, phase: savingRecording.phase, elapsedMs: savingRecording.elapsedMs }}
+              snapshot={savingRecording && { meetingId: savingRecording.meetingId, sessionId: savingRecording.sessionId, phase: savingRecording.phase }}
               owner={captureOwner} locked={selectedWriteLocked}
               canStart={!modelCleanupActive&&isTauri()&&captureAvailable&&!!captureInputs.selected&&!!captureScope.scope&&!selectedWriteLocked&&state.kind==="ready"&&["idle","error"].includes(state.snapshot.phase)&&(preparation?validRecordingPreparation(preparation):selectedMeeting?.lifecycle==="draft"&&selectedMeeting.sourceType==null)}
               canStop={!captureBusy&&!navigationBusy&&!recordingDecision.requestBusy&&!recordingDecision.visible&&recordingDecision.connected&&state.kind==="ready"&&["preparing","recording"].includes(state.snapshot.phase)}
@@ -582,19 +573,20 @@ function MainWindow() {
               openModels: async () => { await openSettings(); },
               headChanged: async (id, read) => {
                 setAnalysisEpoch(value => value + 1);
-                const [meeting] = await Promise.all([
-                  read("get_meeting", () => invoke<Meeting | null>("get_meeting", { id })),
-                  refreshMeetings(() => read("list_meetings", () => invoke<Meeting[]>("list_meetings"))),
-                ]);
-                setSelectedMeeting(meeting);
+                const meeting = await reloadSelected(owner => read("get_meeting", () => invoke<Meeting | null>("get_meeting", { id: owner })));
+                if (meeting === undefined) { markMeetingsStale(); return; }
+                // 会議を開いただけでも呼ばれる。一覧は、この会議の行が変わっていたときだけ読み直す。
+                const row = meetingRows.current.find(item => item.id === id);
+                if (!meeting || !row || row.lockVersion !== meeting.lockVersion || row.updatedAt !== meeting.updatedAt) {
+                  await refreshMeetings(() => read("list_meetings", () => invoke<Meeting[]>("list_meetings")));
+                }
               },
               loaded: (id, present, readOnly) => {
                 setTranscriptMeeting(present ? id : null);
                 setVerifiedTranscript(readOnly ? null : id);
               },
-              consolidated: async id => {
-                const [meeting] = await Promise.all([invoke<Meeting | null>("get_meeting", { id }), refreshMeetings()]);
-                setSelectedMeeting(meeting);
+              consolidated: async () => {
+                await Promise.all([reloadSelected(), refreshMeetings()]);
                 setAnalysisEpoch(value => value + 1);
               },
             }}

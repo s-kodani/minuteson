@@ -10,7 +10,10 @@ use std::time::{Duration, Instant};
 use mon_media::import::{check_cancelled, AudioInfo, ImportOptions, SavedAudio};
 use mon_native::file_verification::{Fingerprint, StableFile};
 use mon_native::process::Purpose;
-use mon_storage::storage::{imports::ImportSnapshot, Storage};
+use mon_storage::storage::{
+    imports::{ImportError, ImportSnapshot},
+    Storage,
+};
 
 const PROCESS_POLICY: mon_native::process::Policy = Purpose::Import.policy();
 
@@ -19,6 +22,8 @@ pub struct SelectedAudio {
     pub file_name: String,
     pub info: AudioInfo,
     file: File,
+    /// 選んだ時点のサイズ・更新日時・ファイルID。
+    observed: StableFile,
 }
 
 struct RunningImport {
@@ -47,9 +52,10 @@ pub fn inspect(
     scratch: &Path,
     cancelled: &impl Fn() -> bool,
 ) -> Result<SelectedAudio, String> {
-    let proof = Fingerprint::capture(input, cancelled)?;
-    let watch = StableFile::watch(&proof)?;
+    // 元のファイルのハッシュはここの1回だけ。以後はサイズ・更新日時・ファイルIDを比べる。
+    let (proof, observed) = StableFile::capture(input, cancelled)?;
     let file = File::open(&proof.path).map_err(|e| e.to_string())?;
+    observed.verify_open(&file)?;
     let file_name = input
         .file_name()
         .and_then(|n| n.to_str())
@@ -59,14 +65,14 @@ pub fn inspect(
         return Err("音声ファイル名が長すぎるか制御文字を含んでいます".into());
     }
     let info = decode(helper, &proof.path, None, scratch, cancelled)?;
-    mon_media::import::verify_input(&info, &file, proof.size, &proof.sha256, cancelled)?;
-    watch.verify()?;
-    proof.verify(cancelled)?;
+    observed.verify()?;
+    observed.verify_open(&file)?;
     Ok(SelectedAudio {
         proof,
         file_name,
         info,
         file,
+        observed,
     })
 }
 
@@ -228,7 +234,7 @@ pub fn import(
     operation: &str,
     cancelled: &impl Fn() -> bool,
     progress: &impl Fn(&str, u64),
-) -> Result<ImportSnapshot, String> {
+) -> Result<ImportSnapshot, ImportError> {
     import_configured(
         storage,
         selected,
@@ -250,18 +256,20 @@ pub fn import_configured(
     options: &ImportOptions,
     cancelled: &impl Fn() -> bool,
     progress: &impl Fn(&str, u64),
-) -> Result<ImportSnapshot, String> {
+) -> Result<ImportSnapshot, ImportError> {
     let SelectedAudio {
         proof,
         file_name,
         info,
         file,
+        observed,
     } = selected;
     mon_storage::storage::imports::import_configured(
         storage,
         file,
         &file_name,
         &proof,
+        &observed,
         &info,
         title,
         operation,
@@ -271,3 +279,6 @@ pub fn import_configured(
         |input, output, scratch| decode(helper, input, output, scratch, cancelled),
     )
 }
+
+#[cfg(test)]
+mod tests;

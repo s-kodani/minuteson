@@ -10,9 +10,12 @@ impl Storage {
         id: &str,
         cancelled: &impl Fn() -> bool,
     ) -> Result<ImportSnapshot, String> {
-        self.finalize_audio_import_with(id, cancelled, &|before, base| {
-            upgrade(self, before, base, cancelled)
-        })
+        self.finalize_audio_import_with(
+            id,
+            cancelled,
+            &|before, base| upgrade(self, before, base, cancelled),
+            None,
+        )
     }
 }
 

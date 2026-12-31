@@ -216,5 +216,31 @@ async page => {
   await page.evaluate(()=>window.monBrowserFixture.emitNotification());
   check(await history().locator("[data-history-id]").count()===54,"deleted history returned on read");await noWork();
   results.push("55 historical failures stay quiet and accessible; menu deletion does not reappear on refresh");
+
+  // 進み具合だけの通知は、その中身で表示を更新し、一覧を読み直さない。
+  const frames=completed=>({phase:"reazon_continuous",completed,total:16000,phaseCompleted:1,phaseTotal:16000});
+  await boot();await start({state:"running",executionProgress:frames(1600)});
+  await page.getByRole("button",{name:"ジョブ一覧",exact:true}).click();
+  const content=page.locator("main.content"),shows=text=>content.getByText(text).first().waitFor();
+  await shows("1,600 / 16,000 フレーム");
+  await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now())+100));
+  const progress=patch=>page.evaluate(patch=>{const f=window.monBrowserFixture;return f.emitJobProgress({...f.notificationJobs[0],...patch});},patch);
+  const reads=await calls("get_analysis_notification_jobs");
+  for(let step=2;step<=6;step++)await progress({executionProgress:frames(step*1600)});
+  await shows("9,600 / 16,000 フレーム");
+  // ウィンドウを隠している間の通知も反映する。
+  await page.evaluate(()=>{Object.defineProperty(document,"visibilityState",{configurable:true,value:"hidden"});document.dispatchEvent(new Event("visibilitychange"));});
+  await progress({executionProgress:frames(11200)});
+  await page.evaluate(()=>{delete document.visibilityState;});
+  await shows("11,200 / 16,000 フレーム");
+  // 一覧にまだ無い処理、状態の違う処理の通知は使わない。
+  await progress({id:"unknown-job",executionProgress:frames(14400)});
+  await progress({state:"pausing",executionProgress:frames(14400)});
+  check(await content.getByText("11,200 / 16,000 フレーム").count()===1&&await content.getByText("14,400").count()===0,"a progress event for another job or state was shown");
+  // 進み具合の表示を終えた通知では、前の数値を残さない。
+  await progress({executionProgress:undefined});
+  await content.getByText("フレーム").first().waitFor({state:"hidden"});
+  check(await calls("get_analysis_notification_jobs")===reads,`progress events reread the jobs ${await calls("get_analysis_notification_jobs")-reads} times`);
+  results.push("progress events update the job list without rereading it, also while hidden");
   return {passed:results.length,results};
 }

@@ -103,7 +103,8 @@ pub use draft_splits::DraftUtteranceAudioRequest;
 pub use drafts::{TranscriptDraft, TranscriptDraftPayload};
 pub use exports::ExportRecord;
 pub use jobs::{
-    ExecutionProgress, JobKind, JobSnapshot, JobSpec, NotificationJob, NotificationOutput,
+    Cancellation, ExecutionProgress, JobKind, JobSnapshot, JobSpec, NotificationJob,
+    NotificationOutput,
 };
 pub use meeting_playback::{
     MeetingAudioSummary, MeetingIntervalRequest, MeetingListItem, MeetingPlaybackMode,
@@ -121,7 +122,14 @@ pub(crate) use revisions::CommittedAnalysis;
 pub use transcription::{RecordedAudioPlan, TrackPlan};
 pub use ui_preferences::{UiPreferences, UiPreferencesSnapshot};
 
-pub(crate) const SCHEMA_VERSION: usize = 47;
+// 会議DBの現在の形式への入口と、番号ごとの定義の一覧。
+// 番号を1つ上げるときは、新しい schema_NN.rs と schema.sql のほかに、ここだけを直す。
+// 48 を足すときの例:
+//   1. `mod schema_48;` を足し、`current_schema` を `schema_48` にする。
+//   2. 一覧の 47 の行の `sql` を、48 の定義から 48 で足した分を除く関数（`schema_48` に置く）に
+//      変える。schema_47 の SQL はこの行から引くので、schema_47.rs と固定の照合値は変えない。
+//   3. 48 の行を足す。`sql` は `canonical_sql`。
+//   4. `revert_to_schema_46` で、先に 48 で足した分を戻す。
 mod schema_40;
 mod schema_41;
 mod schema_42;
@@ -130,6 +138,90 @@ mod schema_44;
 mod schema_45;
 mod schema_46;
 mod schema_47;
+/// 現在の形式の入口。起動・更新・バックアップ・削除は、ここから現在の形式を使う。
+use schema_47 as current_schema;
+pub(crate) const SCHEMA_VERSION: usize = current_schema::SCHEMA_VERSION;
+
+struct SchemaDefinition {
+    version: usize,
+    /// その版の会議DBの定義SQL。
+    sql: fn(schema_40::Layout) -> Result<String, Box<dyn Error>>,
+    /// その版の会議DBから書き出したバックアップの format。
+    backup_format: u32,
+}
+
+/// 読める形式の一覧。古い順。
+const SCHEMAS: &[SchemaDefinition] = &[
+    SchemaDefinition {
+        version: 39,
+        sql: schema_40::previous_sql_for,
+        backup_format: 8,
+    },
+    SchemaDefinition {
+        version: 40,
+        sql: schema_40::current_sql,
+        backup_format: 8,
+    },
+    SchemaDefinition {
+        version: 41,
+        sql: |layout| Ok(schema_41::current_sql(layout)),
+        backup_format: 8,
+    },
+    SchemaDefinition {
+        version: 42,
+        sql: |layout| Ok(schema_42::current_sql(layout)),
+        backup_format: 8,
+    },
+    SchemaDefinition {
+        version: 43,
+        sql: |layout| Ok(schema_43::current_sql(layout)),
+        backup_format: 9,
+    },
+    SchemaDefinition {
+        version: 44,
+        sql: |layout| Ok(schema_44::current_sql(layout)),
+        backup_format: 10,
+    },
+    SchemaDefinition {
+        version: 45,
+        sql: |layout| Ok(schema_45::current_sql(layout)),
+        backup_format: 11,
+    },
+    SchemaDefinition {
+        version: 46,
+        sql: |layout| Ok(schema_46::current_sql(layout)),
+        backup_format: 12,
+    },
+    SchemaDefinition {
+        version: 47,
+        sql: canonical_sql,
+        backup_format: 13,
+    },
+];
+// 一覧の最後の行は、現在の形式。
+const _: () = assert!(SCHEMAS[SCHEMAS.len() - 1].version == SCHEMA_VERSION);
+/// 現在の形式で書き出すバックアップの format。
+pub(crate) const BACKUP_FORMAT: u32 = SCHEMAS[SCHEMAS.len() - 1].backup_format;
+
+/// 現在の定義（schema.sql）。
+fn canonical_sql(layout: schema_40::Layout) -> Result<String, Box<dyn Error>> {
+    Ok(layout.with_line_endings(canonical_schema_sql()))
+}
+
+fn schema_sql(version: usize, layout: schema_40::Layout) -> Result<String, Box<dyn Error>> {
+    let definition = SCHEMAS
+        .iter()
+        .find(|definition| definition.version == version)
+        .ok_or("会議DBの形式の定義がありません")?;
+    (definition.sql)(layout)
+}
+
+/// 試験用の現在の形式のDBを、schema 46 の定義へ戻す。以前の形式を作る起点にする。
+#[cfg(test)]
+fn revert_to_schema_46(db: &Connection) {
+    schema_47::drop_schema_47(db);
+}
+
 const SCHEMA_SQL: &str = include_str!("schema.sql");
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -535,6 +627,8 @@ impl Storage {
     #[cfg(any(target_os = "macos", windows))]
     fn validate_rebinding(db: &Connection) -> Result<Vec<String>, String> {
         deletion::database::trusted_schema(db)?;
+        #[cfg(any(test, feature = "test-support"))]
+        test_support::count_rebinding_inspection();
         let integrity: String = db
             .query_row("PRAGMA integrity_check", [], |r| r.get(0))
             .map_err(|e| e.to_string())?;
@@ -673,7 +767,11 @@ impl Storage {
         if let Some(admission) = recovery {
             // Verify again through SQLite before any mutable startup work.
             // Admission checks only metadata and never closes another live DB FD.
-            Self::validate_rebinding_before_migration(&connection)?;
+            // Once the recovery needs no review, later launches check the DB
+            // like a normal launch instead of reading all of it every time.
+            if admission.requires_inspection() {
+                Self::validate_rebinding_before_migration(&connection)?;
+            }
             recovery_hold = admission.pending();
             admission.verify()?;
             recovery_content
@@ -696,6 +794,8 @@ impl Storage {
         }
         #[cfg(any(unix, windows))]
         let native_models_root = models_root.unwrap_or_else(|| root.join("models"));
+        // Placed weights are not read again while they stay the same files.
+        mon_models::verified_weights::register();
         initialize_database_with_guidance(&mut connection, true)
             .map_err(|e| format!("会議DBの初期化に失敗しました: {e:?}"))?;
         let mut startup_write_holds = Vec::new();
@@ -1251,7 +1351,7 @@ fn empty_or_current_database(connection: &Connection) -> Result<bool, Box<dyn Er
         |row| row.get(0),
     )?;
     if !empty {
-        schema_47::verify_startup(connection)?;
+        current_schema::verify_startup(connection)?;
     }
     Ok(empty)
 }
@@ -1265,7 +1365,7 @@ fn initialize_database_with_guidance(
     guidance: bool,
 ) -> Result<(), Box<dyn Error>> {
     if !empty_or_current_database(connection)? {
-        schema_47::migrate(connection)?;
+        current_schema::migrate(connection)?;
         return salvage_schema::migrate(connection);
     }
     let transaction =
@@ -1297,7 +1397,7 @@ fn schema_checksum() -> &'static str {
 }
 
 pub(crate) fn verify_database_schema(connection: &Connection) -> Result<(), Box<dyn Error>> {
-    schema_47::current_layout(connection).map(|_| ())
+    current_schema::current_layout(connection).map(|_| ())
 }
 
 fn hash_file(path: &Path) -> Result<(i64, String), String> {

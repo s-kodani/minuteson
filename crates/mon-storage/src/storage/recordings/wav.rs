@@ -311,7 +311,17 @@ impl CommittedAudio {
         storage: &Storage,
         session: &RecordingSession,
     ) -> Result<bool, String> {
-        let plan = storage.canonical_audio_plan(&session.meeting_id)?;
+        self.require_unchanged(storage, &session.meeting_id)?;
+        storage.recording_save_committed(&session.id, &session.meeting_id)
+    }
+
+    /// 照合して登録した音声が、そのまま登録されていることを確かめる。
+    pub(super) fn require_unchanged(
+        &self,
+        storage: &Storage,
+        meeting: &str,
+    ) -> Result<RecordedAudioPlan, String> {
+        let plan = storage.canonical_audio_plan(meeting)?;
         let chunk = &plan.tracks[0].chunks[0];
         if plan.manifest_hash != self.manifest_hash
             || chunk.hash != self.hash
@@ -320,8 +330,8 @@ impl CommittedAudio {
             return Err("録音WAVの登録結果が変更されています".into());
         }
         let paths = || -> Result<_, String> {
-            let audio = storage.meeting_mix_path(&session.meeting_id, &plan.tracks[0])?;
-            let manifest: String = storage.connection.lock().map_err(|_| "DBロックを取得できません")?.query_row("SELECT relative_path FROM file_assets WHERE id=?1 AND meeting_id=?2 AND content_hash=?3 AND state='ready'",params![plan.manifest_asset_id,session.meeting_id,self.manifest_hash],|row|row.get(0)).map_err(|error|error.to_string())?;
+            let audio = storage.meeting_mix_path(meeting, &plan.tracks[0])?;
+            let manifest: String = storage.connection.lock().map_err(|_| "DBロックを取得できません")?.query_row("SELECT relative_path FROM file_assets WHERE id=?1 AND meeting_id=?2 AND content_hash=?3 AND state='ready'",params![plan.manifest_asset_id,meeting,self.manifest_hash],|row|row.get(0)).map_err(|error|error.to_string())?;
             Ok((audio, storage.managed_path(Path::new(&manifest))?))
         };
         let expected_paths = (
@@ -337,11 +347,10 @@ impl CommittedAudio {
         self.manifest_stamp.require(
             &Directory::open(&self.manifest_directory)?.required(&self.manifest_name, false)?,
         )?;
-        if storage.canonical_audio_plan(&session.meeting_id)? != plan || paths()? != expected_paths
-        {
+        if storage.canonical_audio_plan(meeting)? != plan || paths()? != expected_paths {
             return Err("録音WAVの登録結果が変更されています".into());
         }
-        storage.recording_save_committed(&session.id, &session.meeting_id)
+        Ok(plan)
     }
 }
 
@@ -429,21 +438,30 @@ impl Storage {
             .join("audio")
             .join(&session.id);
         let root = Directory::open(&self.managed_path(&relative)?)?;
-        let selection =
-            generations::assemble(self, &session.id, &session.meeting_id, &root, cancelled)?;
+        let mut selection = generations::assemble(
+            self,
+            &session.id,
+            &session.meeting_id,
+            &root,
+            recover_saved_owner,
+            cancelled,
+        )?;
         if let Some(selection) = &selection {
             relative.push(&selection.relative);
         }
         let incomplete = selection.as_ref().is_some_and(|value| value.incomplete);
         let base = self.managed_path(&relative)?;
         let directory = Directory::open(&base)?;
-        let source = recovery::inspect(
-            self,
-            &directory,
-            &session.id,
-            recover_saved_owner,
-            cancelled,
-        )?;
+        let source = match selection.as_mut().and_then(|value| value.verified.take()) {
+            Some(verified) => verified,
+            None => recovery::inspect(
+                self,
+                &directory,
+                &session.id,
+                recover_saved_owner,
+                cancelled,
+            )?,
+        };
         let original = recovery::document(&directory, "manifest.json")?;
         let source_document = original.as_ref().and_then(|(value, _, _)| value.as_ref());
         if let Some(document) = source_document {
@@ -597,7 +615,7 @@ impl Storage {
                     drop(pinned);
                     pinned = PinnedWav::open(&directory, "recording.wav", true)?;
                     source.stamp.require(&pinned.file)?;
-                    pinned.repair(&actual, &header, size, &source.pcm_hash, cancelled)?;
+                    pinned.repair(&actual, &header, size)?;
                 }
                 let hash = match source.full_hash.as_deref().filter(|_| !repair) {
                     Some(hash) => hash.to_owned(),
@@ -755,8 +773,10 @@ impl Storage {
             // A publication resumed from an existing manifest may still contain this field.
             recovery.remove("unknownGapFrames");
         }
+        // つないだ音声を読み戻して全体を確認できないときは、元の音声を消さない。
         let retired = selection
             .as_ref()
+            .filter(|_| !source.truncated)
             .map(|value| value.retired.as_slice())
             .unwrap_or_default();
         let cleanup = serde_json::to_string(retired).map_err(|error| error.to_string())?;
@@ -823,30 +843,35 @@ impl Storage {
         let saved = load_session(&tx, &session.id)?.ok_or("録音セッションがありません")?;
         tx.commit().map_err(|error| error.to_string())?;
         drop(db);
+        let committed = CommittedAudio {
+            directory: audio_directory.path,
+            audio_name,
+            audio_stamp,
+            #[cfg(windows)]
+            _audio_pin: audio_pin,
+            manifest_directory: base,
+            manifest_name: proof
+                .relative
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+            manifest_stamp: canonical_stamp,
+            manifest_hash: proof.hash,
+            hash,
+            frames: tip.frames,
+        };
         if !retired.is_empty() {
-            self.publish_wav_with_cleanup(&session.meeting_id, cancelled, &|_, _| {}, false)?;
+            self.publish_wav_with_cleanup(
+                &session.meeting_id,
+                cancelled,
+                &|_, _| {},
+                false,
+                Some(&|| committed.require_unchanged(self, &session.meeting_id)),
+                None,
+            )?;
         }
-        Ok((
-            saved,
-            CommittedAudio {
-                directory: audio_directory.path,
-                audio_name,
-                audio_stamp,
-                #[cfg(windows)]
-                _audio_pin: audio_pin,
-                manifest_directory: base,
-                manifest_name: proof
-                    .relative
-                    .file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .into_owned(),
-                manifest_stamp: canonical_stamp,
-                manifest_hash: proof.hash,
-                hash,
-                frames: tip.frames,
-            },
-        ))
+        Ok((saved, committed))
     }
 }
 
