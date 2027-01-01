@@ -37,9 +37,11 @@ struct InputLevelTrack: Encodable {
     _ track: InputLevelTrack, snapshot: MonWaveformSnapshot?, nowNanoseconds: Int64,
     connected: Bool
   ) -> InputLevelTrack {
-    let recent = track.state == "measured" && track.ageMs.map { $0 <= 500 } == true
+    let recent: Bool =
+      track.state == "measured"
+      && track.ageMs.map { $0 <= CaptureCore.quietMeasurementMilliseconds } == true
     guard connected, !recent, let snapshot, snapshot.available, snapshot.has_quiet,
-      snapshot.quiet_through_ns >= nowNanoseconds - 1_000_000_000
+      snapshot.quiet_through_ns >= nowNanoseconds - CaptureCore.quietRangeNanoseconds
     else { return track }
     return .quiet
   }

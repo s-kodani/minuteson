@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {waveformBinMs} from "../src/recorder-waveform-state.ts";
 import {checkedInputLevels,InputLevelClock,InputLevelSession,visibleLevel,type LevelTrack} from "../src/input-level-state.ts";
 const id="735027d4-a03e-43d3-830a-21e767dfaf88",other="735027d4-a03e-43d3-830a-21e767dfaf89";
 const measured:LevelTrack={state:"measured",windowFrames:1024,ageMs:20,rms:0.5,peak:1};
@@ -9,6 +11,16 @@ const wave=()=>({binMs:250,elapsedMs:5000,microphone:{firstBin:10,bins:[312,0,nu
 const report=()=>({schemaVersion:2,ownerId:id,revision:1,reportAgeMs:30,microphone:{...measured},system:{...waiting},waveform:wave()});
 test("bounded telemetry keeps both independent tracks without inferring connection or silence",()=>{
   const r=checkedInputLevels(report(),id);assert.deepEqual(r.microphone,measured);assert.deepEqual(r.system,waiting);assert.deepEqual(r.waveform,wave());
+});
+test("the screen accepts the bin width and count that the recorder publishes",()=>{
+  const source=readFileSync(new URL("../../crates/mon-core/src/capture/waveform.rs",import.meta.url),"utf8");
+  const constant=(name:string)=>Number(source.match(new RegExp(`const ${name}: \\w+ = (\\d+);`))?.[1]);
+  // 16 kHz frames per millisecond.
+  const binMs=constant("WAVEFORM_BIN_FRAMES")/16,count=constant("WAVEFORM_BINS");
+  assert.equal(waveformBinMs,binMs);
+  const sized=(size:number)=>{const lane={firstBin:0,bins:Array(size).fill(0)};return {...report(),waveform:{binMs,elapsedMs:0,microphone:lane,system:lane}};};
+  assert.equal(checkedInputLevels(sized(count),id).waveform?.microphone.bins.length,count);
+  assert.throws(()=>checkedInputLevels(sized(count+1),id));
 });
 test("zero is measured silence with no fabricated finite decibel value",()=>{
   assert.deepEqual(visibleLevel({...measured,rms:0,peak:0},0,0),{state:"measured",rms:0,peak:0,rmsDbFS:null,peakDbFS:null,clipping:false});
