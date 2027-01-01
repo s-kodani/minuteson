@@ -11,7 +11,9 @@ function component(name: string): any {
   const source = readFileSync(new URL(`../src/${name}.tsx`, import.meta.url), "utf8");
   const compiled = ts.transpileModule(source, { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const module = { exports: {} };
-  new Function("require", "module", "exports", compiled)(require, module, module.exports);
+  // A component may import a plain module of src; load that real module.
+  const load = (id: string) => require(id.startsWith("./") ? `../src/${id.slice(2)}.ts` : id);
+  new Function("require", "module", "exports", compiled)(load, module, module.exports);
   return module.exports;
 }
 const { AudioDeletionConfirmation } = component("audio-deletion-confirmation");

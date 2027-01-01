@@ -69,6 +69,14 @@ import { useAppName } from "./window-environment";
 import { useMeetingList } from "./meeting-list";
 import { useSelectedMeeting } from "./selected-meeting";
 import { StorageRecoveryNotice } from "./salvage";
+import { hasSavedAudio, showsMeetingPlayer } from "./meeting-playback-state";
+
+type Screen = "overview" | "meetings" | "settings" | "recording" | "jobs" | "logs" | "voices" | "prompts";
+// The heading of each screen. A new screen does not type-check until it has one.
+const SCREEN_TITLES: Record<Screen, string> = {
+  overview: "会議一覧", meetings: "会議一覧", recording: "録音", jobs: "ジョブ一覧",
+  logs: "内部ログ", voices: "ボイス一覧", prompts: "プロンプト", settings: "設定",
+};
 
 function MainWindow() {
   const appName = useAppName();
@@ -121,7 +129,7 @@ function MainWindow() {
   const selectedAudioUnavailable = !!selectedDiagnostics?.some(item => ["audio_recovery", "audio_deletion_pending", "audio_unavailable", "audio_missing", "audio_unreadable"].includes(item.reason)) ||
     (!!selectedMeeting && dataOperation.snapshot?.audioDeletionPreview?.pending === true && dataOperation.snapshot.audioDeletionPreview.meetingId === selectedMeeting.id);
   const [preparation,setPreparation]=useState<RecordingPreparation|null>(null);
-  const [screen, setScreen] = useState<"overview" | "meetings" | "settings" | "recording" | "jobs" | "logs" | "voices" | "prompts">("meetings");
+  const [screen, setScreen] = useState<Screen>("meetings");
   const [detailTab, setDetailTab] = useState<DetailTab>("transcript");
   const [minutesOwner, setMinutesOwner] = useState<string | null>(null);
   const [history] = useState(() => new ScreenHistory<{ screen: typeof screen; meeting: Meeting | null; preparation: RecordingPreparation | null; filter: string[] | null }>());
@@ -470,14 +478,14 @@ function MainWindow() {
     <MeetingPlaybackSurface host={playbackHost} meetingId={selectedMeeting?.id ?? null} title={selectedMeeting?.title}>
     <MeetingAudioProvider meetingId={selectedMeeting?.id ?? null} sourceType={selectedMeeting?.sourceType} navigationLocked={navigationLocked} storageReadOnly={storageReadOnly} unavailable={selectedAudioUnavailable}
       audioDeleted={selectedMeeting ? deletion.audioAvailability.rows.get(selectedMeeting.id)?.audioDeleted ?? null : null}
-      active={!!selectedMeeting && !["settings", "recording", "jobs", "logs", "voices", "prompts"].includes(screen) && ["recorded", "imported", "archived"].includes(selectedMeeting.lifecycle) && !!selectedMeeting.sourceType}>
+      active={!!selectedMeeting && meetingScreen && showsMeetingPlayer(selectedMeeting.lifecycle) && !!selectedMeeting.sourceType}>
     <ScreenInfoHost.Provider value={screenInfoHost}>
     <div className="app-layout" data-navigation-arrow={navigationArrow || undefined} data-write-navigation-arrow={writeNavigationArrow || undefined}>
       <aside className="sidebar">
         <div className="brand"><span className="brand-mark" aria-hidden="true"><img src={appIconUrl} alt="" /></span><span className="brand-name">{appName}</span></div>
         <nav aria-label="メインナビゲーション">
           <button type="button" className="new-recording-nav" data-screen-navigation={isTauri() && state.kind === "ready" && canStartRecording(state.snapshot.phase) ? "write" : undefined} aria-label="新しい録音" title="新しい録音" disabled={!isTauri() || writeLocked || state.kind !== "ready" || !canStartRecording(state.snapshot.phase)} onClick={() => void navigate(prepareNewRecording)}><span className="nav-glyph" aria-hidden="true">＋</span><span className="nav-label">新しい録音</span></button>
-          <button type="button" aria-label="会議一覧" title="会議一覧" aria-current={screen === "meetings" || screen === "overview" ? "page" : undefined} className={`nav-item ${screen === "meetings" || screen === "overview" ? "selected" : ""}`} data-screen-navigation disabled={navigationLocked} onClick={openMeetingList}><span className="nav-glyph" aria-hidden="true"><ActionIcon name="table" /></span><span className="nav-label">会議一覧</span></button>
+          <button type="button" aria-label="会議一覧" title="会議一覧" aria-current={meetingScreen ? "page" : undefined} className={`nav-item ${meetingScreen ? "selected" : ""}`} data-screen-navigation disabled={navigationLocked} onClick={openMeetingList}><span className="nav-glyph" aria-hidden="true"><ActionIcon name="table" /></span><span className="nav-label">会議一覧</span></button>
           <button type="button" aria-label="ジョブ一覧" title="ジョブ一覧" aria-current={screen === "jobs" ? "page" : undefined} className={`nav-item ${screen === "jobs" ? "selected" : ""}`} data-screen-navigation disabled={navigationLocked && !dataWorkActive} onClick={showJobs}><span className="nav-glyph" aria-hidden="true"><ActionIcon name="list" /></span><span className="nav-label">ジョブ一覧</span><JobCount /></button>
           <button type="button" aria-label="ボイス一覧" title="ボイス一覧" aria-current={screen === "voices" ? "page" : undefined} className={`nav-item ${screen === "voices" ? "selected" : ""}`} data-screen-navigation disabled={navigationLocked} onClick={() => void navigate(() => {  setScreen("voices"); })}><span className="nav-glyph" aria-hidden="true"><ActionIcon name="voice" /></span><span className="nav-label">ボイス一覧</span></button>
           <button type="button" aria-label="プロンプト" title="プロンプト" aria-current={screen === "prompts" ? "page" : undefined} className={`nav-item ${screen === "prompts" ? "selected" : ""}`} data-screen-navigation disabled={navigationLocked} onClick={() => void navigate(() => {  setScreen("prompts"); })}><span className="nav-glyph" aria-hidden="true"><ActionIcon name="edit" /></span><span className="nav-label">プロンプト</span></button>
@@ -494,7 +502,7 @@ function MainWindow() {
         <RecordingRecoveryNotifications snapshot={recovery.snapshot} recording={savingRecording} recordingError={recordingDecision.snapshot?.phase === "failed" ? recordingDecision.snapshot.errorMessage : null} />
         <ThemeNotifications locked={writeLocked} />
 
-        <header className="topbar"><nav className="screen-navigation" aria-label="画面の移動">{history.previous && <IconButton label="前の画面へ戻る" icon="previous" data-screen-navigation disabled={navigationLocked} onClick={() => void goBack()} />}{detail ? <div className="topbar-title"><h1 title={selectedMeeting.title}>{selectedMeeting.title}</h1><IconButton ref={renameOpener} label="会議名を変更" icon="edit" disabled={selectedWriteLocked || meetingBusy} onClick={() => { setRenameTitle(selectedMeeting.title); setRenameOpen(true); }} /></div> : <div className="topbar-title"><h1 className="topbar-screen-name">{screen === "recording" ? preparation ? "新しい録音" : "録音" : screen === "overview" || screen === "meetings" ? "会議一覧" : screen === "jobs" ? "ジョブ一覧" : screen === "logs" ? "内部ログ" : screen === "voices" ? "ボイス一覧" : screen === "prompts" ? "プロンプト" : "設定"}</h1><span ref={setScreenInfoHost} className="topbar-screen-info" /></div>}</nav><div className="topbar-actions">{!(state.kind === "ready" && state.snapshot.phase === "idle") && <div className="header-recording" aria-label="共通録音状態"><span className="header-status"><span className={`status-dot ${state.kind === "ready" && state.snapshot.phase === "recording" ? "live" : ""}`} />{phaseLabel(state)}{state.kind === "ready" && recordingActive(state.snapshot) && screen!=="recording" && <span className="header-timer"><RecordingElapsed /></span>}</span>{state.kind === "ready" && recordingActive(state.snapshot) && screen!=="recording" && <button type="button" className="small-secondary" data-screen-navigation disabled={navigationLocked} onClick={() => void openRecordingMeeting()}>録音画面へ</button>}{state.kind === "ready" && isCapturingPhase(state.snapshot.phase) && screen!=="recording" && <button type="button" className="stop-button" disabled={captureBusy || navigationBusy || recordingDecision.requestBusy || recordingDecision.visible || !recordingDecision.connected} onClick={event => void stopRecording(event.currentTarget)}>録音を終了</button>}</div>}{detail && <RowMenu label="会議の操作" key={selectedMeeting.id} disabled={navigationLocked} onOpenChange={open => trackDeletionMenu(selectedMeeting.id, open)}>{deletionMenu(selectedMeeting)}</RowMenu>}<NotificationPopover open={notificationsOpen} onOpenChange={setNotificationsOpen}><NotificationList visible={notificationsOpen} onOpen={openNotifiedMeeting} locked={navigationLocked}/></NotificationPopover></div><ToastHost docked={detail}/></header>
+        <header className="topbar"><nav className="screen-navigation" aria-label="画面の移動">{history.previous && <IconButton label="前の画面へ戻る" icon="previous" data-screen-navigation disabled={navigationLocked} onClick={() => void goBack()} />}{detail ? <div className="topbar-title"><h1 title={selectedMeeting.title}>{selectedMeeting.title}</h1><IconButton ref={renameOpener} label="会議名を変更" icon="edit" disabled={selectedWriteLocked || meetingBusy} onClick={() => { setRenameTitle(selectedMeeting.title); setRenameOpen(true); }} /></div> : <div className="topbar-title"><h1 className="topbar-screen-name">{screen === "recording" && preparation ? "新しい録音" : SCREEN_TITLES[screen]}</h1><span ref={setScreenInfoHost} className="topbar-screen-info" /></div>}</nav><div className="topbar-actions">{!(state.kind === "ready" && state.snapshot.phase === "idle") && <div className="header-recording" aria-label="共通録音状態"><span className="header-status"><span className={`status-dot ${state.kind === "ready" && state.snapshot.phase === "recording" ? "live" : ""}`} />{phaseLabel(state)}{state.kind === "ready" && recordingActive(state.snapshot) && screen!=="recording" && <span className="header-timer"><RecordingElapsed /></span>}</span>{state.kind === "ready" && recordingActive(state.snapshot) && screen!=="recording" && <button type="button" className="small-secondary" data-screen-navigation disabled={navigationLocked} onClick={() => void openRecordingMeeting()}>録音画面へ</button>}{state.kind === "ready" && isCapturingPhase(state.snapshot.phase) && screen!=="recording" && <button type="button" className="stop-button" disabled={captureBusy || navigationBusy || recordingDecision.requestBusy || recordingDecision.visible || !recordingDecision.connected} onClick={event => void stopRecording(event.currentTarget)}>録音を終了</button>}</div>}{detail && <RowMenu label="会議の操作" key={selectedMeeting.id} disabled={navigationLocked} onOpenChange={open => trackDeletionMenu(selectedMeeting.id, open)}>{deletionMenu(selectedMeeting)}</RowMenu>}<NotificationPopover open={notificationsOpen} onOpenChange={setNotificationsOpen}><NotificationList visible={notificationsOpen} onOpen={openNotifiedMeeting} locked={navigationLocked}/></NotificationPopover></div><ToastHost docked={detail}/></header>
         <CommonOperationProgress onOpenJobs={showJobs} />
         {detail && <MeetingEditorHeader meeting={selectedMeeting} durationUs={meetingAudioUnavailable(meetingList.byMeeting.get(selectedMeeting.id)) ? null : meetings.find(meeting => meeting.id === selectedMeeting.id)?.audioDurationUs ?? null} meetingError={meetingError} activeTab={detailTab}
           navigationLocked={navigationLocked} onSwitchTab={switchDetailTab}
@@ -571,7 +579,7 @@ function MainWindow() {
               errors={{ capture: captureError, confirmation: recordingDecision.error, meeting: meetingError }} />
           </> : <MeetingEditorShell detail={detail} activeTab={detailTab}
             meeting={selectedMeeting && {
-              id: selectedMeeting.id, title: selectedMeeting.title, recorded: ["recorded", "imported"].includes(selectedMeeting.lifecycle),
+              id: selectedMeeting.id, title: selectedMeeting.title, recorded: hasSavedAudio(selectedMeeting.lifecycle),
               audioDeleted: deletion.audioAvailability.rows.get(selectedMeeting.id)?.audioDeleted ?? null,
             }}
             minutesMounted={!!selectedMeeting && minutesOwner === selectedMeeting.id} recordingActive={recordingBlocksPanelActions}
@@ -628,7 +636,7 @@ function MainWindow() {
             actions={{ select: selectMeeting, reload: reloadMeetings, clearRestoredFilter: () => void navigate(() => setRestoredFilter(null)), trackMenu: trackDeletionMenu,
               editTags: id => { tagEditReturn.current = rowMenuReturnTarget(document.activeElement as HTMLElement | null); setTagEditId(id); } }}
             bulk={{
-              rows: meetings.map(meeting => ({ id: meeting.id, title: meeting.title, hasAudio: ["recorded", "imported"].includes(meeting.lifecycle) })),
+              rows: meetings.map(meeting => ({ id: meeting.id, title: meeting.title, hasAudio: hasSavedAudio(meeting.lifecycle) })),
               gate: kind => kind === "delete" ? deletion.bulkReason : audioDeletion.bulkReason,
               run: (kind, targets, progress, signal) => kind === "delete" ? deletion.runBulkDeletion(targets, progress, signal) : audioDeletion.runBulkAudioDeletion(targets, progress, signal),
             }}
@@ -637,7 +645,7 @@ function MainWindow() {
         </main>
         <div ref={setAudioDropHost} className="audio-drop-host" />
         </div>
-        <div ref={setPlaybackHost} className="meeting-playback-dock" role="region" aria-label="会議の共通音声プレーヤー" hidden={!selectedMeeting || screen === "settings" || screen === "recording" || screen === "jobs" || screen === "logs" || screen === "voices" || screen === "prompts"} />
+        <div ref={setPlaybackHost} className="meeting-playback-dock" role="region" aria-label="会議の共通音声プレーヤー" hidden={!selectedMeeting || !meetingScreen} />
       </div>
     </div>
     </ScreenInfoHost.Provider>

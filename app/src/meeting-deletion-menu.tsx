@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { hasSavedAudio } from "./meeting-playback-state";
 
 export function MeetingDeletionMenu({ meeting, recoveryPhase, deletion, audioDeletion, onOpenJobs, onOpenRecording }: {
   recoveryPhase?: "queued" | "running";
@@ -8,7 +9,7 @@ export function MeetingDeletionMenu({ meeting, recoveryPhase, deletion, audioDel
   audioDeletion: { canReviewNewId: (id: string) => boolean; meetingReviewReason: (id: string) => string | null; reviewNew: (id: string) => unknown };
 }) {
   const note = useId();
-  const hasAudio = ["recorded", "imported"].includes(meeting.lifecycle);
+  const hasAudio = hasSavedAudio(meeting.lifecycle);
   const nativeReason = deletion.meetingReviewReason(meeting.id);
   const blockers = deletion.meetingBlockers(meeting.id);
   const recordingBlocked = blockers.some(blocker => blocker.kind === "recording");

@@ -37,6 +37,9 @@ export interface AudioPacket {
   frames: number;
 }
 
+/** Speeds the player offers; any other speed is ignored. */
+export const PLAYBACK_RATES: readonly number[] = [0.75, 1, 1.25, 1.5, 2];
+
 export function playbackStartFrame(info: PlaybackInfo, absoluteUs: number): number {
   if (!Number.isSafeInteger(absoluteUs) || absoluteUs < info.startUs || absoluteUs >= info.endUs || info.totalFrames < 1) throw Error("再生開始位置が音声の範囲外です。");
   return Math.min(info.totalFrames-1,Number(BigInt(absoluteUs-info.startUs)*BigInt(info.sampleRate)/1000000n));
@@ -172,7 +175,7 @@ export class ChunkPlayer {
   }
 
   setRate(rate: number) {
-    if (![0.75, 1, 1.25, 1.5, 2].includes(rate)) return;
+    if (!PLAYBACK_RATES.includes(rate)) return;
     const resume = this.playing;
     this.pause();
     this.rate = rate;
