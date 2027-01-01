@@ -206,7 +206,7 @@ macOSで`make test-rust-heavy`や`make test-rust`（全件）を実行すると�
 
 通常側はQAビルドなしで実行できます。`TAURI_CONFIG`で配布用リソースの準備を無効化し、bin・統合検査とデスクトップのdoc testも含める場合は`--all-targets`を指定します。共有クレートを含むワークスペース全体を、1回のコマンドで確認します。
 
-cargo-nextestが必要です（[入れ方](#通常重い検証全件の使い分け)）。同時に実行するテスト数は`--threads`で指定します。省略時はCPU数で、CIの通常側はWindowsが`--threads 16`、macOSが`--threads 8`です。
+cargo-nextestが必要です（[入れ方](#通常重い検証全件の使い分け)）。同時に実行するテスト数は`--threads`で指定します。省略時はCPU数で、CIの通常側は`--threads 8`です。
 
 ```powershell
 $env:TAURI_CONFIG = '{"bundle":{"resources":null,"externalBin":null,"active":false}}'
