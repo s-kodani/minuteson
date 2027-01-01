@@ -12,6 +12,16 @@ use std::path::{Path, PathBuf};
 pub const MISSING_RUNTIME: &str =
     "この処理は以前の形式で作成されたため実行できません。新しい処理として実行し直してください";
 
+// The bundled C++ workers repeat these values; a test below compares them.
+/// The longest audio of one utterance that the worker accepts, in seconds. The most
+/// for a model is its default. Jobs saved by older versions have 15.
+pub const UTTERANCE_SECONDS: std::ops::RangeInclusive<u64> = 10..=30;
+/// The most 16 kHz frames of one transcription request.
+pub const ASR_INPUT_FRAMES: u64 = 124 * 16_000;
+/// The most 16 kHz frames of one speaker feature request.
+pub const EMBEDDING_FRAMES: u64 = 30 * 16_000;
+pub const SHERPA_ONNX_VERSION: &str = "1.13.8";
+
 listed!(
     /// Which inference worker a saved identity names. Saved jobs and the
     /// runtime index hold [`WorkerEngine::id`].
@@ -952,6 +962,51 @@ mod worker_list_tests {
             assert_eq!(compared_kinds(source), requests, "{}", engine.id());
             let named = format!("\"{}\": \"{}\"", engine.id(), engine.binary_name());
             assert!(build.contains(&named), "{named}");
+        }
+    }
+
+    #[test]
+    fn the_bundled_workers_repeat_the_same_limits_and_sherpa_version() {
+        macro_rules! worker_source {
+            ($name:literal) => {
+                (
+                    $name,
+                    include_str!(concat!("../../../../probes/inference-worker/", $name)),
+                )
+            };
+        }
+        let asr_seconds = ASR_INPUT_FRAMES / 16_000;
+        for ((name, source), expected) in [
+            (
+                worker_source!("transducer-continuous.hpp"),
+                format!("model_seconds = {};", UTTERANCE_SECONDS.end()),
+            ),
+            (
+                worker_source!("transducer-continuous.hpp"),
+                format!("seconds < {} ||", UTTERANCE_SECONDS.start()),
+            ),
+            (
+                worker_source!("transducer-main.cpp"),
+                format!("end-first>{asr_seconds}ULL*16000)"),
+            ),
+            (
+                worker_source!("pcm-input.hpp"),
+                format!("end-mon_pcm_first>{asr_seconds}ULL*16000)"),
+            ),
+            (
+                worker_source!("sherpa.cpp"),
+                format!("end-first>{EMBEDDING_FRAMES})"),
+            ),
+            (
+                worker_source!("sherpa.cpp"),
+                format!("{{\"engineVersion\",\"{SHERPA_ONNX_VERSION}\"}}"),
+            ),
+            (
+                worker_source!("sherpa-api.hpp"),
+                format!("!= \"{SHERPA_ONNX_VERSION}\")"),
+            ),
+        ] {
+            assert!(source.contains(&expected), "{name}: {expected}");
         }
     }
 }

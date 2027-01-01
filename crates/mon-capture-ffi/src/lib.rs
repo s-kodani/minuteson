@@ -7,7 +7,7 @@
 #![allow(clippy::missing_safety_doc)]
 use mon_core::capture::commit::RawPrefix;
 use mon_core::capture::wav::{LiveMixer, RecordingInputError, RecordingInputIssue, WavPrefix};
-use mon_core::capture::waveform::{WAVEFORM_BINS, WAVEFORM_GAP};
+use mon_core::capture::waveform::{WAVEFORM_BINS, WAVEFORM_BIN_MILLISECONDS, WAVEFORM_GAP};
 use mon_core::capture::{limits, request, supervisor::InputLifecycle};
 use mon_core::media::voice::VoiceConverter;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -754,6 +754,10 @@ pub extern "C" fn mon_capture_limit(key: u32) -> u64 {
         18 => limits::PCM_TIMEOUT_NANOSECONDS,
         19 => limits::CHECKPOINT_FRAMES,
         20 => limits::MAX_LEVEL_LINE_BYTES,
+        21 => limits::QUIET_RANGE_NANOSECONDS,
+        22 => limits::QUIET_MEASUREMENT_NANOSECONDS,
+        23 => WAVEFORM_BIN_MILLISECONDS,
+        24 => WAVEFORM_BINS as u64,
         _ => 0,
     }
 }

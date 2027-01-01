@@ -162,16 +162,30 @@ impl SherpaConfig {
         Ok(())
     }
 
+    /// The settings that run: 0 stands for the default clustering threshold and minimum
+    /// durations. The arguments, the output check and the analysis record use these.
+    pub fn effective_settings(&self) -> SherpaSettings {
+        let or = |value, default| if value == 0 { default } else { value };
+        SherpaSettings {
+            threads: self.threads,
+            cluster_threshold_milli: or(self.cluster_threshold_milli, 500),
+            window_shift_milli: self.window_shift_milli,
+            min_duration_on_ms: or(self.min_duration_on_ms, 300),
+            min_duration_off_ms: or(self.min_duration_off_ms, 500),
+        }
+    }
+
     // Source protocol (including config echo):
     // sherpa-onnx/csrc/{offline-speaker-diarization,fast-clustering-config}.cc
     // A changed CLI protocol must be explicitly supported, not guessed.
     pub fn expected_header(&self, num_speakers: Option<u32>) -> String {
+        let effective = self.effective_settings();
         format!(
             "OfflineSpeakerDiarizationConfig(segmentation=OfflineSpeakerSegmentationModelConfig(pyannote=OfflineSpeakerSegmentationPyannoteModelConfig(model=\"{}\", window_shift_ratio={}), num_threads={}, debug=False, provider=\"cpu\"), embedding=SpeakerEmbeddingExtractorConfig(model=\"{}\", num_threads={}, debug=False, provider=\"cpu\"), clustering=FastClusteringConfig(num_clusters={}, threshold={}, compute_confidence=False), min_duration_on={}, min_duration_off={})",
             self.segmentation_model.path.display(), decimal(self.window_shift_milli),
             self.threads, self.embedding_model.path.display(), self.threads,
-            num_speakers.map_or(-1, |n| n as i32), decimal(if self.cluster_threshold_milli==0 {500}else{self.cluster_threshold_milli}),
-            decimal(if self.min_duration_on_ms==0 {300}else{self.min_duration_on_ms}), decimal(if self.min_duration_off_ms==0 {500}else{self.min_duration_off_ms})
+            num_speakers.map_or(-1, |n| n as i32), decimal(effective.cluster_threshold_milli),
+            decimal(effective.min_duration_on_ms), decimal(effective.min_duration_off_ms)
         )
     }
 }

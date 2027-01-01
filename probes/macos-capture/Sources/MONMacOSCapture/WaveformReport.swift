@@ -10,7 +10,7 @@ struct WaveformLane: Encodable {
 /// `input-levels.json` の波形。区間は保存用 WAV の合成処理が集計したものを写すだけで、
 /// 録音側では作らない。
 struct WaveformReport: Encodable {
-  let binMs = 250
+  let binMs: Int = CaptureCore.waveformBinMilliseconds
   /// 合成処理の時刻原点から発行時点までの経過ミリ秒。
   let elapsedMs: Int64
   let microphone: WaveformLane
@@ -19,7 +19,7 @@ struct WaveformReport: Encodable {
   /// 時刻原点が確定するまでは nil。
   static func make(_ s: MonWaveformSnapshot, nowNanoseconds: Int64) -> WaveformReport? {
     guard s.available else { return nil }
-    let count = Int(min(s.count, 120))
+    let count: Int = min(Int(s.count), CaptureCore.waveformBins)
     func lane<Values>(_ values: Values, lowest: Int16) -> WaveformLane {
       let bins = withUnsafeBytes(of: values) { bytes in
         bytes.bindMemory(to: Int16.self).prefix(count).map { $0 >= lowest ? Int($0) : nil }

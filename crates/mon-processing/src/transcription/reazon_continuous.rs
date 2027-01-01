@@ -15,7 +15,7 @@ use crate::{
     },
 };
 use mon_core::char_times::TimeSource;
-use mon_models::engine::asr::BuiltIn;
+use mon_models::engine::{asr::BuiltIn, resident::UTTERANCE_SECONDS};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
@@ -30,9 +30,6 @@ use std::{
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_LINE: u64 = 1024 * 1024;
 const MAX_UTTERANCES: usize = 100_000;
-// The longest audio of one utterance that the worker accepts. The most for a model is its
-// default. Jobs saved by older versions have 15.
-const DECODE_SECONDS: std::ops::RangeInclusive<u64> = 10..=30;
 const SILERO_SHA: &str = "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6";
 const CAPABILITY: &str = "continuous_vad_v1";
 
@@ -170,7 +167,7 @@ fn required_vad(engine: &AsrConfig) -> Result<VadOptions, String> {
 /// older versions can be from 1 to 120 s.
 fn decode_seconds(vad: &VadOptions, default: &VadOptions) -> u64 {
     let seconds = vad.max_speech_duration_s.min(default.max_speech_duration_s);
-    u64::from(seconds).max(*DECODE_SECONDS.start())
+    u64::from(seconds).max(*UTTERANCE_SECONDS.start())
 }
 
 #[cfg(test)]
@@ -218,7 +215,7 @@ fn the_longest_speech_setting_is_the_decoder_limit() {
                 ..Default::default()
             };
             assert_eq!(decode_seconds(&vad, &default), used, "{id}");
-            assert!(DECODE_SECONDS.contains(&used));
+            assert!(UTTERANCE_SECONDS.contains(&used));
         }
     }
 }
@@ -351,7 +348,7 @@ pub(super) fn run(context: &JobContext<'_>, spec: JobSpec) -> Result<Option<Stri
         } = parameters;
         let package = managed::read(&spec.profile_snapshot)?;
         if !certified(&engine, &resident_runtime, package.as_ref())
-            || !DECODE_SECONDS.contains(&decode_seconds)
+            || !UTTERANCE_SECONDS.contains(&decode_seconds)
             || spec.input_hash != source.manifest_hash
             || spec.total_units.is_some()
             || snapshot.completed_units != 0

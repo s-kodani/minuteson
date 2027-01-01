@@ -29,6 +29,10 @@ pub const PCM_TIMEOUT_NANOSECONDS: u64 = 3_000_000_000;
 pub const CHECKPOINT_FRAMES: u64 = 64_000;
 /// 入力レベルの1行の上限（改行を含む）。
 pub const MAX_LEVEL_LINE_BYTES: u64 = 16 * 1024;
+/// PC 音声の入力レベルを無音とするのは、合成処理の無音範囲が直近のこの時間に届き、
+pub const QUIET_RANGE_NANOSECONDS: u64 = 1_000_000_000;
+/// かつ直近のこの時間に測定値がないとき。
+pub const QUIET_MEASUREMENT_NANOSECONDS: u64 = 500_000_000;
 
 /// Test before creating the next receipt or advertising its prefix. Reserved
 /// bytes keep the terminal tip update within the same reader budget.

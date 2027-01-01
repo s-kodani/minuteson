@@ -6,13 +6,14 @@ use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-const LIMIT: u64 = 16 * 1024;
+use mon_core::capture::limits;
+use mon_core::capture::waveform::{WAVEFORM_BINS, WAVEFORM_BIN_MILLISECONDS, WAVEFORM_QUIET};
+
+const LIMIT: u64 = limits::MAX_LEVEL_LINE_BYTES;
 const SAFE: u64 = 9_007_199_254_740_991;
 const SCHEMA: u32 = 2;
-const BIN_MS: u32 = 250;
-const BINS: usize = 120;
+const BIN_MS: u32 = WAVEFORM_BIN_MILLISECONDS as u32;
 const PEAK: i16 = 1000;
-const QUIET: i16 = -1;
 /// 録音中の確認で開いてよいファイル名。両 OS で同じ。
 const CAPTURE_FILES: [&str; 10] = [
     "input-status.json",
@@ -132,7 +133,7 @@ pub struct WaveformLane {
 }
 impl WaveformLane {
     fn valid(&self, lowest: i16) -> bool {
-        self.bins.len() <= BINS
+        self.bins.len() <= WAVEFORM_BINS
             && self.first_bin <= SAFE - self.bins.len() as u64
             && self
                 .bins
@@ -167,7 +168,7 @@ impl Waveform {
         self.bin_ms == BIN_MS
             && self.elapsed_ms <= SAFE
             && self.microphone.valid(0)
-            && self.system.valid(QUIET)
+            && self.system.valid(WAVEFORM_QUIET)
             && self.microphone.end() == self.system.end()
     }
     fn follows(&self, earlier: &Self) -> bool {

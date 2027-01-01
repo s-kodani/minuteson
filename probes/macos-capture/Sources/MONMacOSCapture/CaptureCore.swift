@@ -20,6 +20,10 @@ enum CaptureCore {
   static let pcmTimeoutNanoseconds = Int64(mon_capture_limit(18))
   static let checkpointFrames = Int(mon_capture_limit(19))
   static let maximumLevelLineBytes = Int(mon_capture_limit(20))
+  static let quietRangeNanoseconds: Int64 = Int64(mon_capture_limit(21))
+  static let quietMeasurementMilliseconds: Int64 = Int64(mon_capture_limit(22) / 1_000_000)
+  static let waveformBinMilliseconds: Int = Int(mon_capture_limit(23))
+  static let waveformBins: Int = Int(mon_capture_limit(24))
 
   static func validOwner(_ value: String) -> Bool {
     Array(value.utf8).withUnsafeBufferPointer { bytes in

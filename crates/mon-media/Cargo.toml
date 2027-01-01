@@ -14,7 +14,6 @@ test-support = []
 [dependencies]
 crc = "=3.4.0"
 flacenc = { version = "=0.5.1", default-features = false }
-libc = "0.2"
 md-5 = "0.11"
 mon-core = { path = "../mon-core" }
 mon-native = { path = "../mon-native" }
@@ -24,6 +23,9 @@ sha2 = "0.11"
 symphonia = { version = "=0.5.5", default-features = false, features = ["flac", "mp3"] }
 tempfile = "3"
 uuid = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }

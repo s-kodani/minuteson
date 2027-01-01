@@ -130,7 +130,6 @@ pub struct Descriptor {
     /// Its longest speech is also the most that the setting can be: longer speech in one
     /// piece makes the model worse.
     pub default_vad: super::vad::VadOptions,
-    pub max_input_seconds: u32,
 }
 
 listed!(
@@ -253,7 +252,6 @@ impl BuiltIn {
             supports_vad: true,
             supports_vad_overlap: false,
             default_vad: model.default_vad,
-            max_input_seconds: 30,
         }
     }
 

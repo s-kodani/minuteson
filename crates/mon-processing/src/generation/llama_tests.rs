@@ -111,6 +111,41 @@ fn model_qwen3_and_qwen35_exact_bytes_use_non_thinking_template_and_recommended_
     }
 }
 
+// Without this, a minutes model added to the catalog runs at the fallback temperature of 0.
+#[test]
+fn model_every_catalog_minutes_model_has_its_own_generation_settings() {
+    let choices: Vec<serde_json::Value> = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../app/model-catalog/model-definitions.json"
+    )))
+    .unwrap();
+    let mut checked = 0;
+    for choice in choices
+        .iter()
+        .filter(|choice| choice["manifest"]["engine"] == "llama.cpp")
+    {
+        let file = choice["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|file| file["role"] == "llm")
+            .unwrap();
+        let model = Fingerprint {
+            path: "/not-run/model.gguf".into(),
+            size: file["expectedSize"].as_u64().unwrap(),
+            sha256: file["expectedHash"].as_str().unwrap().into(),
+        };
+        assert_ne!(
+            model_arguments(&model),
+            &["--temp", "0"],
+            "{} has no generation settings in model_arguments",
+            choice["id"]
+        );
+        checked += 1;
+    }
+    assert!(checked > 0);
+}
+
 #[test]
 fn incomplete_output_is_not_repaired_or_published_and_has_a_recoverable_message() {
     for source in [

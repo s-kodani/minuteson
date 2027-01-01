@@ -141,8 +141,8 @@ void event_driven_capture_waits_on_the_engine_event(){
     std::sort(latency.begin(),latency.end());
     require(latency[latency.size()/2]<5.0,"capture is not waking on the engine's event");
     // Stop wakes the wait at once instead of after its timeout.
-    const auto stopping=GetTickCount64();reader.stop();
-    require(GetTickCount64()-stopping<5,"stop waited for the event timeout");
+    const auto stopping=product::qpc();reader.stop();
+    require(product::qpc()-stopping<50000,"stop waited for the event timeout");
   }
   CloseHandle(wake);
 }
