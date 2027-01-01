@@ -958,7 +958,7 @@ fn file_removal_reserved_names_and_header_bounds_reject_overflow_without_adoptin
     bounded.validate_roots().unwrap();
     assert!(r
         .progress
-        .reconfirmation_roots(&bounded, &f.operation)
+        .reservation_roots(&bounded, &f.operation)
         .is_err());
     let mut invalid = bounded.clone();
     invalid

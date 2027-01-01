@@ -5,7 +5,7 @@ use super::{
     database,
     fs::{Identity, RootAnchor},
     intent::Prepared,
-    renewal, startup,
+    startup,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -216,7 +216,7 @@ impl<'a> Proof<'a> {
         let proof = Self::load_metadata(db, anchor, operation, check)?;
         let (original, files) =
             startup::supersession_source(db, &proof.header.delete_operation, check)?;
-        let roots = renewal::reconfirmation_roots(db, &original, &files, check)?;
+        let roots = files.reservation_roots(original.manifest(), original.operation())?;
         if !startup::absent(anchor, &proof.header.meeting, &roots)? {
             return Err("完全削除済みの会議範囲が再出現しています".into());
         }
@@ -312,7 +312,7 @@ impl<'a> Proof<'a> {
         {
             return Err("完全削除の確認対象と元の保守履歴が一致しません".into());
         }
-        renewal::reconfirmation_roots(db, &original, &files, check)?;
+        files.reservation_roots(original.manifest(), original.operation())?;
         let proof = Self { header: h, anchor };
         let mut expected = BTreeSet::new();
         let mut expected_kept = BTreeSet::new();

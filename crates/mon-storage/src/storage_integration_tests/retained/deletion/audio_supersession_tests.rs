@@ -548,13 +548,9 @@ pub(in crate::storage) fn audio_supersession_recreated_db_or_logical_or_reserved
                 &crate::storage::test_support::never_cancelled,
             )
             .unwrap();
-            let roots = renewal::reconfirmation_roots(
-                &db,
-                &original,
-                &files,
-                &crate::storage::test_support::never_cancelled,
-            )
-            .unwrap();
+            let roots = files
+                .reservation_roots(original.manifest(), original.operation())
+                .unwrap();
             let root = roots
                 .iter()
                 .find(|r| r.starts_with("meetings/.mon-delete-"))

@@ -3,16 +3,18 @@
 use super::super::{hash_file, usages, Entry, Observation};
 use super::{active, read_with_progress, Prepared};
 use crate::storage::deletion::fs::NativeProof as _;
-use crate::storage::deletion::fs::{Directory, Proof};
+use crate::storage::deletion::fs::{Directory, Identity, Proof};
 use crate::storage::{self, Storage};
 use mon_core::operation::MaintenanceAdmission;
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::Path, sync::atomic::Ordering};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    sync::atomic::Ordering,
+};
 
-#[path = "model_renewal.rs"]
-pub mod renewal;
-use renewal::Plan;
+const MAX_ROOTS: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -34,7 +36,9 @@ struct Progress {
     census_hash: String,
     next: usize,
     pending: Option<Pending>,
-    confirmation: Option<renewal::Reference>,
+    /// 以前の形式の再確認の参照。値がある記録は不正とする。保存済みの記録に
+    /// 項目があるため、`previously_completed` と合わせて書き方は変えない。
+    confirmation: Option<serde_json::Value>,
     previously_completed: bool,
 }
 impl Progress {
@@ -55,19 +59,16 @@ impl Progress {
         Ok(json)
     }
     fn state(&self) -> &'static str {
-        if self.phase == Phase::Completed || self.previously_completed {
+        if self.phase == Phase::Completed {
             "completed"
         } else {
             "installing"
         }
     }
-    fn validate(&self, saved: &Prepared, plan: &Plan) -> Result<(), String> {
-        let entries = &plan.observations;
+    fn validate(&self, saved: &Prepared, entries: &[Observation]) -> Result<(), String> {
         if self.version != 4
-            || match &self.confirmation {
-                None => self.previously_completed,
-                Some(r) => !r.valid(),
-            }
+            || self.confirmation.is_some()
+            || self.previously_completed
             || self.census_hash != saved.header.census_hash
             || self.next > entries.len()
             || (self.phase == Phase::Completed
@@ -101,30 +102,18 @@ impl Progress {
         Ok(())
     }
     fn reserved(&self, operation: &str, index: usize) -> String {
-        match &self.confirmation {
-            Some(reference) => format!(
-                ".mon-delete-model-{operation}-g{}-{index}",
-                reference.generation
-            ),
-            None => format!(".mon-delete-model-{operation}-{index}"),
-        }
+        format!(".mon-delete-model-{operation}-{index}")
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Receipt {
     saved: Prepared,
     progress: Progress,
-    plan: Plan,
+    observations: Vec<Observation>,
 }
 impl Receipt {
     pub(in crate::storage::deletion) fn operation(&self) -> &str {
         &self.saved.header.operation_id
-    }
-    pub(in crate::storage::deletion::models) fn startup_audits(
-        &self,
-        db: &Connection,
-    ) -> Result<Vec<String>, String> {
-        renewal::audit_ids(db, &self.saved, &self.progress)
     }
     pub(in crate::storage::deletion::models) fn recorded_policy(
         &self,
@@ -132,26 +121,24 @@ impl Receipt {
     ) -> Result<bool, String> {
         let db = storage.connection.observed_lock()?;
         self.verify_saved(&db)?;
-        renewal::recorded_policy(&db, &self.saved, &self.progress)
+        Ok(self.saved.include_unregistered())
     }
     pub(in crate::storage::deletion::models) fn confirmed(&self) -> &Prepared {
         &self.saved
     }
     pub(in crate::storage::deletion::models) fn entries(&self) -> Vec<Entry> {
-        self.plan
-            .observations
-            .iter()
-            .map(|o| o.entry.clone())
-            .collect()
+        self.observations.iter().map(|o| o.entry.clone()).collect()
     }
     pub(in crate::storage::deletion::models) fn processed_paths(&self) -> usize {
         self.progress.next
     }
-    pub(in crate::storage::deletion::models) fn previously_completed(&self) -> bool {
-        self.completed() || self.progress.previously_completed
-    }
     pub(in crate::storage::deletion::models) fn roots(&self) -> Result<Vec<String>, String> {
-        renewal::review_roots(&self.plan, &self.progress, &self.saved.header.operation_id)
+        review_roots(
+            &self.saved,
+            &self.observations,
+            &self.progress,
+            &self.saved.header.operation_id,
+        )
     }
     pub(in crate::storage::deletion::models) fn verify_live(
         &self,
@@ -180,12 +167,12 @@ impl Receipt {
             return Err("モデル削除の進捗が正規形式と一致しません".into());
         }
         let saved = read_with_progress(db, operation, Some((&state, &json)))?;
-        let plan = renewal::active_plan(db, &saved, &progress)?;
-        progress.validate(&saved, &plan)?;
+        let observations = original_observations(&saved);
+        progress.validate(&saved, &observations)?;
         Ok(Self {
             saved,
             progress,
-            plan,
+            observations,
         })
     }
     pub(in crate::storage::deletion) fn verify_saved(&self, db: &Connection) -> Result<(), String> {
@@ -200,7 +187,7 @@ impl Receipt {
     ) -> Result<(), String> {
         if storage.retired.load(Ordering::Acquire)
             || storage.maintenance.load(Ordering::Acquire)
-            || storage.managed_anchor.identity()? != self.plan.identity(&self.saved)
+            || storage.managed_anchor.identity()? != self.identity()
         {
             return Err("モデル削除の現在の削除要求・保存先・DB実体が一致しません".into());
         }
@@ -214,7 +201,7 @@ impl Receipt {
         if self.verify_anchor(storage).is_ok() {
             return Ok(());
         }
-        let identity = self.plan.identity(&self.saved);
+        let identity = self.identity();
         if storage.retired.load(Ordering::Acquire)
             || storage.maintenance.load(Ordering::Acquire)
             || !self.completed()
@@ -234,17 +221,21 @@ impl Receipt {
         db: &Connection,
         anchor: &crate::storage::deletion::fs::RootAnchor,
     ) -> Result<(), String> {
-        let identity = self.plan.identity(&self.saved);
+        let identity = self.identity();
         if !anchor.matches_history_root(db, self.operation(), &identity.0, &identity.1)? {
             return Err("モデル削除の有効な削除要求と保存領域が一致しません".into());
         }
         Ok(())
     }
+    fn identity(&self) -> (Identity, Identity) {
+        let snapshot = &self.saved.snapshot;
+        (snapshot.storage_root.clone(), snapshot.database.clone())
+    }
     pub fn completed(&self) -> bool {
         self.progress.phase == Phase::Completed
     }
     fn target(&self) -> Option<&Observation> {
-        self.plan.observations.iter().rev().nth(self.progress.next)
+        self.observations.iter().rev().nth(self.progress.next)
     }
     fn reserved(&self, index: usize) -> String {
         self.progress
@@ -254,16 +245,11 @@ impl Receipt {
         self.verify_anchor(storage)?;
         self.metadata_common(storage, db)
     }
-    fn metadata_review(&self, storage: &Storage, db: &Connection) -> Result<(), String> {
-        self.verify_review_anchor(storage, db)?;
-        self.metadata_common(storage, db)
-    }
     fn metadata_common(&self, storage: &Storage, db: &Connection) -> Result<(), String> {
         // Cold startup deliberately leaves unrelated stale SQL work unchanged.
         // Only previously completed sources may use this lane; all public
         // callers still require the actual active shared maintenance lease.
-        let cold_completed =
-            storage.deletion_resume_restart_required() && self.previously_completed();
+        let cold_completed = storage.deletion_resume_restart_required() && self.completed();
         if !cold_completed {
             crate::storage::deletion::database::stopped_for_model_consent(db)?;
         }
@@ -296,7 +282,7 @@ impl Receipt {
         next.drop_retired();
         self.verify_saved(db)?;
         self.metadata(storage, db)?;
-        next.validate(&self.saved, &self.plan)?;
+        next.validate(&self.saved, &self.observations)?;
         let valid = if next.next == self.progress.next + 1 {
             next.phase == Phase::Removing
                 && next.pending.is_none()
@@ -308,7 +294,7 @@ impl Receipt {
                         .is_some_and(|p| p.staged.is_some()))
         } else if next.next == self.progress.next && next.phase == Phase::Completed {
             self.progress.phase == Phase::Removing
-                && next.next == self.plan.observations.len()
+                && next.next == self.observations.len()
                 && next.pending.is_none()
                 && self.progress.pending.is_none()
         } else if next.next == self.progress.next && next.phase == Phase::Removing {
@@ -343,7 +329,89 @@ impl Receipt {
     }
 }
 
-fn parent(models: &Directory, plan: &Plan, path: &str) -> Result<Option<Directory>, String> {
+/// 確認した対象。パスはモデルの保存先からの相対パスにする。
+fn original_observations(saved: &Prepared) -> Vec<Observation> {
+    let package = &saved.header.package_id;
+    let observations = saved
+        .snapshot
+        .observations
+        .iter()
+        .cloned()
+        .map(|mut o| {
+            o.entry.relative_path = if o.entry.relative_path.is_empty() {
+                package.clone()
+            } else {
+                format!("{package}/{}", o.entry.relative_path)
+            };
+            o
+        })
+        .collect();
+    observations
+}
+fn review_roots(
+    saved: &Prepared,
+    observations: &[Observation],
+    progress: &Progress,
+    operation: &str,
+) -> Result<Vec<String>, String> {
+    let mut roots = BTreeSet::from([saved.header.package_id.clone()]);
+    for (index, o) in observations.iter().rev().enumerate() {
+        if !o.entry.relative_path.contains('/') {
+            roots.insert(progress.reserved(operation, index));
+        }
+    }
+    if roots.len() > MAX_ROOTS {
+        return Err("モデル削除の予約ルートが安全上限を超えています".into());
+    }
+    Ok(roots.into_iter().collect())
+}
+fn inventory(
+    models_root: &Directory,
+    saved: &Prepared,
+    roots: &[String],
+    check: &impl Fn() -> bool,
+) -> Result<Vec<Observation>, String> {
+    let mut all = BTreeMap::new();
+    for root in roots {
+        super::super::cancel(check)?;
+        if let Some(child) = models_root.child(root)? {
+            let registered = if *root == saved.header.package_id {
+                super::super::expected(&saved.snapshot.record)
+            } else {
+                BTreeMap::new()
+            };
+            let mut local = BTreeMap::new();
+            super::super::walk(
+                &child,
+                "",
+                &registered,
+                &mut local,
+                super::super::Content::Read,
+                check,
+            )?;
+            if all.len() + local.len() > super::super::MAX_ENTRIES {
+                return Err("モデル削除の全対象が256件の上限を超えています".into());
+            }
+            for (path, mut o) in local {
+                let full = if path.is_empty() {
+                    root.clone()
+                } else {
+                    format!("{root}/{path}")
+                };
+                o.entry.relative_path = full.clone();
+                all.insert(full, o);
+            }
+        }
+    }
+    models_root.verify()?;
+    Ok(all.into_values().collect())
+}
+
+fn parent(
+    models: &Directory,
+    observations: &[Observation],
+    path: &str,
+) -> Result<Option<Directory>, String> {
     if !path.contains('/') {
         return Ok(None);
     } // Exact selected root uses models itself.
@@ -356,8 +424,7 @@ fn parent(models: &Directory, plan: &Plan, path: &str) -> Result<Option<Director
         } else {
             format!("{relative}/{component}")
         };
-        let expected = plan
-            .observations
+        let expected = observations
             .iter()
             .find(|o| o.entry.relative_path == relative)
             .ok_or("モデル親の確認対象がありません")?;
@@ -426,7 +493,7 @@ fn verify_tree(
     let models = Directory::root(Path::new(&r.saved.header.models_root))?;
     super::super::verify_model_folder(&models, &r.saved.snapshot.models_root)?;
     if r.saved.snapshot.directory_scope {
-        let expected = r.plan.observations.first().and_then(|o| o.proof.as_ref());
+        let expected = r.observations.first().and_then(|o| o.proof.as_ref());
         crate::storage::deletion::directory_scope::verify(
             &models,
             &r.saved.header.package_id,
@@ -436,7 +503,7 @@ fn verify_tree(
                 .pending
                 .as_ref()
                 .map(|p| (&p.before, p.staged.as_ref())),
-            r.progress.next == r.plan.observations.len(),
+            r.progress.next == r.observations.len(),
         )?;
         for name in [r.saved.header.package_id.clone(), r.reserved(0)] {
             if let Some(package) = models.child(&name)? {
@@ -445,15 +512,14 @@ fn verify_tree(
         }
         return Ok(models);
     }
-    let roots = renewal::review_roots(&r.plan, &r.progress, &r.saved.header.operation_id)?;
-    let actual: BTreeMap<String, Observation> =
-        renewal::inventory(&models, &r.saved, &roots, check)?
-            .into_iter()
-            .map(|o| (o.entry.relative_path.clone(), o))
-            .collect();
+    let roots = r.roots()?;
+    let actual: BTreeMap<String, Observation> = inventory(&models, &r.saved, &roots, check)?
+        .into_iter()
+        .map(|o| (o.entry.relative_path.clone(), o))
+        .collect();
     // Inspect only the model and exact historical/current reservation roots.
     let mut expected = BTreeMap::new();
-    for (index, o) in r.plan.observations.iter().rev().enumerate() {
+    for (index, o) in r.observations.iter().rev().enumerate() {
         let path = &o.entry.relative_path;
         let reserved = r.reserved(index);
         let reserved_path = path.rsplit_once('/').map_or_else(
@@ -606,7 +672,7 @@ pub fn start(
         confirmation: None,
         previously_completed: false,
     };
-    progress.validate(&saved, &Plan::original(&saved))?;
+    progress.validate(&saved, &original_observations(&saved))?;
     for (index, o) in saved.snapshot.observations.iter().rev().enumerate() {
         let reserved = format!(".mon-delete-model-{operation}-{index}");
         let path = o
@@ -741,11 +807,7 @@ fn run_inner(
         resolve_unlocked(storage, &r, lease, &cancelled)?;
         return Ok(r);
     }
-    mon_core::observation::stage(
-        "deleting_files",
-        Some(r.plan.observations.len() as u64),
-        "paths",
-    );
+    mon_core::observation::stage("deleting_files", Some(r.observations.len() as u64), "paths");
     mon_core::observation::advance(r.progress.next as u64);
     while let Some(target) = r.target().cloned() {
         if target.entry.directory {
@@ -754,7 +816,7 @@ fn run_inner(
         active(lease, check)?;
         let models = verify_unlocked(storage, &r, &cancelled)?;
         if target.proof.is_some() {
-            let parent = parent(&models, &r.plan, &target.entry.relative_path)?;
+            let parent = parent(&models, &r.observations, &target.entry.relative_path)?;
             let dir = parent.as_ref().unwrap_or(&models);
             let name = leaf(&target.entry).to_string();
             let reserved = r.reserved(r.progress.next);
@@ -857,9 +919,7 @@ pub(in crate::storage) fn deleted(db: &Connection, package: &str) -> Result<bool
     }
     for id in &ids {
         let receipt = Receipt::load(db, id)?;
-        if !(receipt.completed() || receipt.progress.previously_completed)
-            || receipt.saved.header.package_id != package
-        {
+        if !receipt.completed() || receipt.saved.header.package_id != package {
             return Err("モデル削除の利用状態記録が不正です".into());
         }
     }

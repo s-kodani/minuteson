@@ -233,14 +233,11 @@ impl Work {
                                 progress("verifying_model_delete_scope");
                                 prepared.refresh(storage, lease, cancelled)?;
                             }
+                            // 残りへの再確認は音声の削除にだけある。
                             Action::ReviewRemaining => {
-                                progress("verifying_model_delete_scope");
-                                prepared.review_remaining(
-                                    storage,
-                                    lease,
-                                    &request.confirmation_id,
-                                    cancelled,
-                                )?;
+                                return Err(
+                                    "このモデル削除段階では残りへの再確認を開始できません".into()
+                                )
                             }
                             Action::Publish | Action::DeleteIncludingUnregistered => {
                                 completion.model_deletion = Some(prepared.execute(
@@ -334,15 +331,11 @@ impl Work {
                     let result = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
                         match request.action {
                             Action::Refresh => prepared.refresh(storage, cancelled)?,
-                            Action::ReviewRemaining => {
-                                progress("verifying_delete_scope");
-                                prepared.review_remaining(
-                                    storage,
-                                    admission.ok_or("再確認に必要な共有実行排他がありません")?,
-                                    &request.confirmation_id,
-                                    cancelled,
-                                )?;
-                            }
+                            // 残りへの再確認は音声の削除にだけある。
+                            Action::ReviewRemaining => return Err(
+                                "この段階の残り範囲は再確認できません。元の記録と対象を保持します"
+                                    .into(),
+                            ),
                             Action::Publish | Action::DeleteIncludingUnregistered => {
                                 completion.deletion = Some(prepared.execute(
                                     storage,

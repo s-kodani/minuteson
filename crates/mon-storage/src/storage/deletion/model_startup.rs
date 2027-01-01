@@ -1,13 +1,10 @@
 //! Completed model receipts are inspected before mutable startup recovery.
 //! Hints are memory-only; scope, consent and immutable history are never adopted.
-use super::{
-    intent::removal::{self, renewal},
-    Directory,
-};
+use super::{intent::removal, Directory};
 use crate::storage::deletion::startup::{archived, ArchivedReceipts};
 use crate::storage::Storage;
 use rusqlite::{params, Connection};
-use std::{collections::BTreeMap, path::Path};
+use std::path::Path;
 
 const REAPPEARED: &str = "model_completed_scope_reappeared";
 const INVALID: &str = "model_completed_receipt_invalid";
@@ -59,7 +56,6 @@ pub(in crate::storage) fn inspect_with_archive(
     let mut query = db.prepare("SELECT CASE WHEN typeof(id)='text' AND length(CAST(id AS BLOB))<=256 THEN id END,CASE WHEN length(CAST(target_manifest_json AS BLOB))<=65536 THEN target_manifest_json END,CASE WHEN length(CAST(progress_json AS BLOB))<=4096 THEN progress_json END,state,rowid,target_hash FROM maintenance_operations WHERE kind='delete_assets' AND state IN ('completed','recovered') AND rowid>=?1 ORDER BY rowid LIMIT 256").map_err(|e| e.to_string())?;
     let mut cursor = Some(i64::MIN);
     let mut attention = Vec::new();
-    let mut linked: BTreeMap<String, Result<Vec<String>, String>> = BTreeMap::new();
     while let Some(first_rowid) = cursor {
         let mut rows = query.query([first_rowid]).map_err(|e| e.to_string())?;
         let before = cursor;
@@ -133,18 +129,6 @@ pub(in crate::storage) fn inspect_with_archive(
                     db, anchor, &operation,
                 );
                 }
-                if progress == "{\"modelReconfirmationRecorded\":true}" {
-                    let parent = renewal::audit_source(&json)?;
-                    let audits = linked
-                        .entry(parent.clone())
-                        .or_insert_with(|| removal::Receipt::load(db, &parent)?.startup_audits(db))
-                        .as_ref()
-                        .map_err(Clone::clone)?;
-                    if !audits.contains(&operation) {
-                        return Err("元のモデル削除に接続していない確認記録です".into());
-                    }
-                    return Ok(None);
-                }
                 if progress
                     == crate::storage::deletion::audio::intent::removal::renewal::AUDIT_PROGRESS
                 {
@@ -161,8 +145,7 @@ pub(in crate::storage) fn inspect_with_archive(
                 }
                 let receipt = removal::Receipt::load(db, &operation)?;
                 receipt.verify_history_anchor(db, anchor)?;
-                // SQL completed is immutable even while a newly accepted v3 plan
-                // is removing. The persistent unfinished fence already covers it.
+                // The persistent unfinished fence already covers it.
                 if !receipt.completed() {
                     return Ok(None);
                 }

@@ -4,7 +4,7 @@ use super::{
     completion,
     database::Scope,
     files::{Census, Manifest},
-    intent, removal, renewal, verification,
+    intent, removal, verification,
 };
 use crate::storage::Storage;
 use mon_core::operation::MaintenanceAdmission;
@@ -72,14 +72,6 @@ enum Target {
     Fresh(Census),
     Unstarted(intent::Prepared),
     Files(removal::Receipt),
-    Reconfirmation {
-        files: removal::Receipt,
-        review: renewal::Review,
-    },
-    DatabaseReconfirmation {
-        database: completion::Receipt,
-        review: renewal::Review,
-    },
     Database(completion::Receipt),
     Kept(intent::Prepared),
 }
@@ -89,13 +81,7 @@ impl Target {
             Self::Fresh(c) => (c.manifest(), c.scope()),
             Self::Unstarted(p) | Self::Kept(p) => (p.manifest(), p.scope()),
             Self::Files(r) => (r.manifest(), r.confirmed().scope()),
-            Self::Reconfirmation { files, review } => {
-                (review.manifest(), files.confirmed().scope())
-            }
             Self::Database(r) => (r.manifest(), r.confirmed().scope()),
-            Self::DatabaseReconfirmation { database, review } => {
-                (review.manifest(), database.confirmed().scope())
-            }
         }
     }
     fn verify_live(&self, storage: &Storage, check: &impl Fn() -> bool) -> Result<(), String> {
@@ -103,11 +89,7 @@ impl Target {
             Self::Fresh(c) => c.verify(storage, check),
             Self::Unstarted(p) => p.verify_live(storage, check),
             Self::Files(r) => r.verify_live(storage, check),
-            Self::Reconfirmation { files, review } => review.verify_live(storage, files, check),
             Self::Database(r) => r.verify_resume(storage, check),
-            Self::DatabaseReconfirmation { database, review } => {
-                review.verify_database_live(storage, database, check)
-            }
             Self::Kept(_) => Err("この削除は未開始のまま保持・中止済みです".into()),
         }
     }
@@ -144,13 +126,7 @@ fn load(storage: &Storage, operation: &str, check: &impl Fn() -> bool) -> Result
     let target = match operation_state(storage, operation)?.as_str() {
         "prepared" => Target::Unstarted(intent::read(storage, operation, check)?),
         "installing" => Target::Files(removal::read(storage, operation, check)?),
-        "cleanup" | "completed" => {
-            if removal::is_database_files(storage, operation)? {
-                Target::Files(removal::read(storage, operation, check)?)
-            } else {
-                Target::Database(completion::read(storage, operation, check)?)
-            }
-        }
+        "cleanup" | "completed" => Target::Database(completion::read(storage, operation, check)?),
         "recovered" => Target::Kept(intent::read_keepable(storage, operation, check)?),
         _ => return Err("この削除記録は自動採用できません。対象を保持します".into()),
     };
@@ -305,28 +281,7 @@ impl Prepared {
             Target::Unstarted(_) => "not_started",
             Target::Files(r) => {
                 preview.processed_paths = r.processed_paths();
-                if let Some(phase) = r.progress.database_phase {
-                    preview.row_phase_committed = phase.rows_committed();
-                    "database_files"
-                } else {
-                    "files"
-                }
-            }
-            Target::Reconfirmation { files, .. } => {
-                preview.previous_processed_paths = Some(files.processed_paths());
-                preview.previous_path_count = Some(files.manifest().entries.len());
-                if let Some(phase) = files.progress.database_phase {
-                    preview.row_phase_committed = phase.rows_committed();
-                    "database_reconfirmation"
-                } else {
-                    "reconfirmation"
-                }
-            }
-            Target::DatabaseReconfirmation { database, .. } => {
-                preview.previous_processed_paths = Some(database.manifest().entries.len());
-                preview.previous_path_count = Some(database.manifest().entries.len());
-                preview.row_phase_committed = database.row_phase_committed();
-                "database_reconfirmation"
+                "files"
             }
             Target::Database(r) => {
                 preview.processed_paths = preview.path_count;
@@ -343,16 +298,6 @@ impl Prepared {
         match target.verify_live(storage, check) {
             Ok(()) => preview.execute_allowed = true,
             Err(reason) => preview.resume_reason = Some(reason),
-        }
-        if let Target::Files(files) = &target {
-            preview.reconfirmation_allowed = !m.directory_scope()
-                && !preview.execute_allowed
-                && renewal::Review::capture(storage, files, check).is_ok();
-        }
-        if let Target::Database(database) = &target {
-            preview.reconfirmation_allowed = !m.directory_scope()
-                && !preview.execute_allowed
-                && renewal::Review::capture_database(storage, database, check).is_ok();
         }
         cancelled(check)?;
         Ok(Self { preview, target })
@@ -405,31 +350,7 @@ impl Prepared {
     }
     pub fn refresh(&mut self, storage: &Storage, check: &impl Fn() -> bool) -> Result<(), String> {
         let _checks = verification::DatabaseScope::enter(storage);
-        let next = if let Target::Reconfirmation { files, .. } = &self.target {
-            let saved = removal::read(storage, files.confirmed().operation(), check)?;
-            let review = renewal::Review::capture(storage, &saved, check)?;
-            Self::build(
-                storage,
-                self.preview.operation_id.clone(),
-                Target::Reconfirmation {
-                    files: saved,
-                    review,
-                },
-                check,
-            )?
-        } else if let Target::DatabaseReconfirmation { database, .. } = &self.target {
-            let saved = completion::read(storage, database.confirmed().operation(), check)?;
-            let review = renewal::Review::capture_database(storage, &saved, check)?;
-            Self::build(
-                storage,
-                self.preview.operation_id.clone(),
-                Target::DatabaseReconfirmation {
-                    database: saved,
-                    review,
-                },
-                check,
-            )?
-        } else if matches!(self.target, Target::Fresh(_)) && !storage.data_write_blocked() {
+        let next = if matches!(self.target, Target::Fresh(_)) && !storage.data_write_blocked() {
             let capture = if self.target.fixed().0.directory_scope() {
                 Census::capture_directory
             } else {
@@ -445,43 +366,6 @@ impl Prepared {
         } else {
             Self::pending(storage, &self.preview.operation_id, check)?
         };
-        *self = next;
-        Ok(())
-    }
-    pub fn review_remaining(
-        &mut self,
-        storage: &Storage,
-        admission: &dyn MaintenanceAdmission,
-        confirmation: &str,
-        check: &impl Fn() -> bool,
-    ) -> Result<(), String> {
-        admission.validate_meeting(&self.preview.meeting_id)?;
-        let check = || check() || admission.cancelled();
-        let _checks = verification::DatabaseScope::enter(storage);
-        self.confirmation(confirmation)?;
-        if !self.preview.reconfirmation_allowed {
-            return Err("この段階の残り範囲は再確認できません。元の記録と対象を保持します".into());
-        }
-        let target = match &self.target {
-            Target::Files(files) => {
-                let saved = removal::read(storage, files.confirmed().operation(), &check)?;
-                let review = renewal::Review::capture(storage, &saved, &check)?;
-                Target::Reconfirmation {
-                    files: saved,
-                    review,
-                }
-            }
-            Target::Database(database) => {
-                let saved = completion::read(storage, database.confirmed().operation(), &check)?;
-                let review = renewal::Review::capture_database(storage, &saved, &check)?;
-                Target::DatabaseReconfirmation {
-                    database: saved,
-                    review,
-                }
-            }
-            _ => return Err("保存済み段階の状態を再確認してください".into()),
-        };
-        let next = Self::build(storage, self.preview.operation_id.clone(), target, &check)?;
         *self = next;
         Ok(())
     }
@@ -512,35 +396,7 @@ impl Prepared {
                 .clone()
                 .unwrap_or("削除対象を再確認してください".into()));
         }
-        let result = (|| {
-            let mut include = include_unregistered;
-            let renewed = match &mut self.target {
-                Target::Reconfirmation { files, review } => {
-                    progress("fixing_delete_scope");
-                    renewal::accept(storage, files, review, include, admission, &check)?;
-                    true
-                }
-                Target::DatabaseReconfirmation { database, review } => {
-                    progress("fixing_delete_scope");
-                    renewal::accept_database(
-                        storage, database, review, include, admission, &check,
-                    )?;
-                    true
-                }
-                _ => false,
-            };
-            if renewed {
-                *self = Self::build(
-                    storage,
-                    self.preview.operation_id.clone(),
-                    load(storage, &self.preview.operation_id, &|| false)?,
-                    &|| false,
-                )?;
-                progress("delete_scope_fixed");
-                include = false; // The just-recorded policy is fixed, not a new request choice.
-            }
-            self.execute_inner(storage, include, &check, progress)
-        })();
+        let result = self.execute_inner(storage, include_unregistered, &check, progress);
         if result.is_err() {
             // Recover durable progress even if a transition crossed its commit
             // before returning an error. Do not adopt changed observations.
@@ -648,16 +504,6 @@ impl Prepared {
 #[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 #[path = "../../storage_integration_tests/retained/deletion/operations_tests.rs"]
 pub(in crate::storage) mod tests;
-
-#[cfg(test)]
-pub(crate) fn reconfirmation_count(storage: &Storage) -> Result<i64, String> {
-    let db = storage
-        .connection
-        .lock()
-        .map_err(|_| "DBロックを取得できません")?;
-    storage.managed_anchor.verify()?;
-    db.query_row("SELECT count(*) FROM maintenance_operations WHERE meeting_id IS NULL AND kind='delete_meeting' AND progress_json='{\"confirmationRecorded\":true}'", [], |r| r.get(0)).map_err(|e| e.to_string())
-}
 
 #[cfg(all(any(unix, windows), any(test, feature = "test-support")))]
 #[path = "meeting_test_support.rs"]

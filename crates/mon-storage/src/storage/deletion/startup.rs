@@ -1,6 +1,6 @@
 //! Read-only completed-receipt discovery before mutable startup recovery.
 //! TEMP rows only hold attention hints; no scope or consent is rewritten.
-use super::{completion, database, fs::RootAnchor, intent::Prepared, removal, renewal};
+use super::{completion, database, fs::RootAnchor, intent::Prepared, removal};
 use crate::storage::Storage;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::BTreeMap;
@@ -85,15 +85,11 @@ pub(super) fn verify_completed_rows(
     // an absence check, not row deletion or a runtime-worker admission.
     // Native execution still requires the real shared maintenance lease.
     if storage.deletion_fence.resume_restart_required() {
-        // A new, explicitly accepted file review temporarily changes the
-        // source to installing. Its canonical progress must retain the fully
-        // finished DB phase, including after another cold restart when TEMP
-        // hints no longer exist. A hint never substitutes for this proof.
-        let (current, files) = source(db, original.operation())?;
+        // A hint never substitutes for the proof of a finished DB phase.
+        let (current, _) = source(db, original.operation())?;
         original.matches_saved(&current)?;
-        let finished = files.database_phase == Some(completion::Phase::Finished)
-            || completion::Receipt::load(db, original.operation(), check)
-                .is_ok_and(|receipt| receipt.completed());
+        let finished = completion::Receipt::load(db, original.operation(), check)
+            .is_ok_and(|receipt| receipt.completed());
         if finished {
             return database::verify_rows_absent(db, original.scope(), check);
         }
@@ -145,17 +141,14 @@ pub(super) fn absent(anchor: &RootAnchor, meeting: &str, roots: &[String]) -> Re
     Ok(true)
 }
 
-// Typed row-phase evidence, including a subsequent explicitly accepted v3
-// file reconfirmation. A raw completed/version label is never sufficient.
+// Typed row-phase evidence. A raw completed/version label is never sufficient.
 pub(super) fn supersession_source(
     db: &Connection,
     operation: &str,
     check: &impl Fn() -> bool,
 ) -> Result<(Prepared, removal::Progress), String> {
     let (original, files) = source(db, operation)?;
-    let committed = files.database_phase.is_some_and(|p| p.rows_committed())
-        || completion::Receipt::load(db, operation, check)?.row_phase_committed();
-    if !committed {
+    if !completion::Receipt::load(db, operation, check)?.row_phase_committed() {
         return Err("音声履歴の引継ぎより先に会議DB削除を確定してください".into());
     }
     database::verify_rows_absent(db, original.scope(), check)?;
@@ -169,15 +162,11 @@ pub(super) fn review_manifest(
     original: &Prepared,
     check: &impl Fn() -> bool,
 ) -> Result<(super::files::Manifest, bool), String> {
-    let (saved, files) = source(db, original.operation())?;
+    let (saved, _) = source(db, original.operation())?;
     original.matches_saved(&saved)?;
-    let finished = files.database_phase == Some(completion::Phase::Finished)
-        || completion::Receipt::load(db, original.operation(), check)
-            .is_ok_and(|receipt| receipt.completed());
-    Ok((
-        renewal::active_manifest(db, original, &files, check)?,
-        finished,
-    ))
+    let finished = completion::Receipt::load(db, original.operation(), check)
+        .is_ok_and(|receipt| receipt.completed());
+    Ok((original.manifest().clone(), finished))
 }
 
 pub(in crate::storage) type ArchivedReceipts = BTreeMap<String, String>;
@@ -291,7 +280,6 @@ fn inspect_completed_attention(
     if present {
         let mut query = db.prepare("SELECT CASE WHEN typeof(id)='text' AND length(CAST(id AS BLOB))<=256 THEN id END,CASE WHEN length(CAST(target_manifest_json AS BLOB))<=65536 THEN target_manifest_json ELSE '{}' END,CASE WHEN length(CAST(progress_json AS BLOB))<=4096 THEN progress_json ELSE '{}' END,state,rowid,target_hash FROM maintenance_operations WHERE kind='delete_meeting' AND state IN ('completed','recovered') AND rowid>=?1 ORDER BY rowid LIMIT 256").map_err(|e| e.to_string())?;
         let mut cursor = Some(i64::MIN);
-        let mut linked: BTreeMap<String, Result<Vec<renewal::Reference>, String>> = BTreeMap::new();
         while let Some(first_rowid) = cursor {
             let mut rows = query.query([first_rowid]).map_err(|e| e.to_string())?;
             let before = cursor;
@@ -335,21 +323,6 @@ fn inspect_completed_attention(
                         )?;
                         return Ok(None);
                     }
-                    if progress == "{\"confirmationRecorded\":true}" {
-                        let parent = renewal::audit_source(&json)?;
-                        let audits = linked
-                            .entry(parent.clone())
-                            .or_insert_with(|| {
-                                let (original, files) = source(db, &parent)?;
-                                renewal::audit_references(db, &original, &files)
-                            })
-                            .as_ref()
-                            .map_err(Clone::clone)?;
-                        if !audits.iter().any(|r| r.operation_id == operation) {
-                            return Err("元の削除計画に接続していない確認記録です".into());
-                        }
-                        return Ok(None);
-                    }
                     let (original, files) = source(db, &operation)?;
                     if !anchor.matches_history_root(
                         db,
@@ -359,16 +332,8 @@ fn inspect_completed_attention(
                     )? {
                         return Err("完了した会議削除の保存領域・DB実体が一致しません".into());
                     }
-                    // Canonical v3 file-only completion still awaits the DB
-                    // wrapper/acknowledgement. The existing unfinished fence
-                    // already covers it; do not label it a corrupt final receipt.
-                    if serde_json::from_str::<serde_json::Value>(&progress)
-                        .is_ok_and(|p| p["version"] == 4)
-                    {
-                        return Ok(None);
-                    }
                     database::verify_rows_absent(db, original.scope(), &|| false)?;
-                    let roots = renewal::reconfirmation_roots(db, &original, &files, &|| false)?;
+                    let roots = files.reservation_roots(original.manifest(), &operation)?;
                     match absent(anchor, &original.scope().meeting_id, &roots) {
                         Ok(true) => Ok(None),
                         Ok(false) => Ok(Some(REAPPEARED)),
@@ -414,8 +379,9 @@ pub(super) fn resolve(
         return Err("起動時検出した削除は未完了です".into());
     }
     verify_completed_rows(storage, db, receipt.confirmed(), check)?;
-    let roots =
-        renewal::reconfirmation_roots(db, receipt.confirmed(), receipt.file_progress(), check)?;
+    let roots = receipt
+        .file_progress()
+        .reservation_roots(receipt.confirmed().manifest(), operation)?;
     if check()
         || !absent(
             &storage.managed_anchor,

@@ -1,5 +1,4 @@
 //! Fixed, explicitly reviewed file removal with a bounded durable cursor.
-//! Reconfirmation appends evidence without changing the original intent.
 use super::{
     database::Scope,
     files::{Census, Entry, Manifest},
@@ -135,7 +134,9 @@ pub(super) struct Progress {
     consent_at: i64,
     next: usize,
     pending: Option<Pending>,
-    pub(super) confirmation: Option<super::renewal::Reference>,
+    /// 以前の形式の再確認の参照。値がある記録は不正とする。保存済みの記録に
+    /// 項目があるため、書き方は変えない。
+    pub(super) confirmation: Option<serde_json::Value>,
     pub(super) database_phase: Option<super::completion::Phase>,
 }
 impl Progress {
@@ -156,15 +157,11 @@ impl Progress {
             Ok(s)
         }
     }
-    pub(super) fn consent_at(&self) -> i64 {
-        self.consent_at
-    }
-    pub(super) fn validate(&self, p: &Prepared, manifest: &Manifest) -> Result<(), String> {
+    pub(super) fn validate(&self, p: &Prepared) -> Result<(), String> {
+        let manifest = p.manifest();
         if self.version != 4
-            || match &self.confirmation {
-                None => self.database_phase.is_some() || manifest != p.manifest(),
-                Some(reference) => !reference.valid(),
-            }
+            || self.confirmation.is_some()
+            || self.database_phase.is_some()
             || self.manifest_hash != manifest_hash(manifest)?
             || self.plan_hash != plan_hash(manifest, &self.policy)?
             || self.consent_at < p.consent_at()
@@ -206,49 +203,10 @@ impl Progress {
         }
         Ok(())
     }
-    pub(super) fn renewed(
-        p: &Prepared,
-        manifest: &Manifest,
-        confirmation: super::renewal::Reference,
-        include_unregistered: bool,
-        consent_at: i64,
-        database_phase: Option<super::completion::Phase>,
-    ) -> Result<Self, String> {
-        let policy = if include_unregistered {
-            Policy::ExplicitUnregistered
-        } else {
-            Policy::RegisteredOnly
-        };
-        let next = Self {
-            version: 4,
-            file_phase: Phase::Removing,
-            manifest_hash: manifest_hash(manifest)?,
-            plan_hash: plan_hash(manifest, &policy)?,
-            policy,
-            consent_at,
-            next: 0,
-            pending: None,
-            confirmation: Some(confirmation),
-            database_phase,
-        };
-        next.validate(p, manifest)?;
-        Ok(next)
-    }
-    pub(super) fn state(&self) -> &'static str {
-        self.database_phase
-            .map_or("installing", |phase| phase.state())
-    }
-    pub(super) fn removed(&self) -> bool {
-        self.file_phase == Phase::Removed
-    }
     fn reserved(&self, operation: &str, index: usize) -> String {
-        if let Some(c) = &self.confirmation {
-            format!(".mon-delete-{operation}-r{}-{index}", c.generation)
-        } else {
-            format!(".mon-delete-{operation}-{index}")
-        }
+        format!(".mon-delete-{operation}-{index}")
     }
-    pub(super) fn reconfirmation_roots(
+    pub(super) fn reservation_roots(
         &self,
         manifest: &Manifest,
         operation: &str,
@@ -278,13 +236,9 @@ impl Finished {
     pub(super) fn progress(&self) -> &Progress {
         &self.0
     }
-    pub(super) fn manifest(
-        &self,
-        db: &Connection,
-        confirmed: &Prepared,
-        check: &impl Fn() -> bool,
-    ) -> Result<Manifest, String> {
-        let manifest = super::renewal::active_manifest(db, confirmed, &self.0, check)?;
+    pub(super) fn manifest(&self, confirmed: &Prepared) -> Result<Manifest, String> {
+        self.0.validate(confirmed)?;
+        let manifest = confirmed.manifest().clone();
         if self.0.file_phase != Phase::Removed {
             return Err("ファイル段階の完了を確認できません".into());
         }
@@ -293,10 +247,9 @@ impl Finished {
     pub(super) fn verify_absent(
         &self,
         storage: &Storage,
-        db: &Connection,
         confirmed: &Prepared,
     ) -> Result<(), String> {
-        let manifest = self.manifest(db, confirmed, &|| false)?;
+        let manifest = self.manifest(confirmed)?;
         if storage.managed_anchor.identity()? != (manifest.root.clone(), manifest.database.clone())
         {
             return Err("削除確認時の管理領域・DBの実体が一致しません".into());
@@ -307,7 +260,7 @@ impl Finished {
         if meetings.optional_kind(&manifest.meeting_id)?.is_some() {
             return Err("削除済み会議フォルダーが再出現しています。削除せず保持します".into());
         }
-        let roots = super::renewal::reconfirmation_roots(db, confirmed, &self.0, &|| false)?;
+        let roots = self.0.reservation_roots(&manifest, confirmed.operation())?;
         for path in roots {
             if meetings
                 .optional_kind(
@@ -346,60 +299,6 @@ impl Receipt {
     }
     pub(super) fn manifest(&self) -> &Manifest {
         &self.manifest
-    }
-    pub(super) fn review_census(
-        &self,
-        storage: &Storage,
-        db: &Connection,
-        check: &impl Fn() -> bool,
-    ) -> Result<Census, String> {
-        let roots =
-            super::renewal::reconfirmation_roots(db, &self.confirmed, &self.progress, check)?;
-        self.current_census(storage, db, check, &roots)
-    }
-    pub(super) fn current_census(
-        &self,
-        storage: &Storage,
-        db: &Connection,
-        check: &impl Fn() -> bool,
-        roots: &[String],
-    ) -> Result<Census, String> {
-        self.verify_saved(db, check)?;
-        let p = &self.confirmed;
-        let other = super::fence::other_pending(db, Some(p.operation()))?;
-        if other {
-            return Err("別の未完了保守操作があります。再確認を進めません".into());
-        }
-        let census = if self
-            .progress
-            .database_phase
-            .is_some_and(|phase| phase.rows_committed())
-        {
-            Census::capture_deleted_locked(storage, db, p, check, None, roots)?
-        } else {
-            Census::capture_removal_locked(
-                storage,
-                db,
-                &p.scope().meeting_id,
-                p.operation(),
-                check,
-                None,
-                roots,
-            )?
-        };
-        if !p.scope().matches_current(census.scope()) {
-            return Err("元のDB範囲・起動時実体を再確認で変更できません".into());
-        }
-        super::renewal::verify_review_identity(
-            storage,
-            db,
-            p,
-            &self.manifest,
-            self.progress.database_phase == Some(super::completion::Phase::Finished),
-        )?;
-        self.verify_saved(db, check)?;
-        census.verify_tree_roots(storage)?;
-        Ok(census)
     }
     pub(super) fn matches_completion(
         &self,
@@ -440,13 +339,10 @@ impl Receipt {
             )
             .map_err(|e| e.to_string())?;
         let progress: Progress = serde_json::from_str(&json).map_err(|e| e.to_string())?;
-        let confirmed = if progress.database_phase.is_some() {
-            intent::read_database(db, operation, check)?
-        } else {
-            intent::read_removing(db, operation, check)?
-        };
-        confirmed.verify_metadata(db, &json, progress.database_phase)?;
-        let manifest = super::renewal::active_manifest(db, &confirmed, &progress, check)?;
+        let confirmed = intent::read_removing(db, operation, check)?;
+        confirmed.verify_metadata(db, &json)?;
+        progress.validate(&confirmed)?;
+        let manifest = confirmed.manifest().clone();
         if progress.encode()? != json {
             return Err("削除進捗が標準形式と一致しません".into());
         }
@@ -494,11 +390,8 @@ impl Receipt {
         storage.managed_anchor.verify()?;
         // Immutable path observations were fully validated before acquiring
         // the writer. This entire run owns Storage's mutex and SQL guards.
-        self.confirmed.verify_metadata(
-            db,
-            &self.progress.encode()?,
-            self.progress.database_phase,
-        )?;
+        self.confirmed
+            .verify_metadata(db, &self.progress.encode()?)?;
         if next.version != self.progress.version
             || next.manifest_hash != self.progress.manifest_hash
             || next.plan_hash != self.progress.plan_hash
@@ -541,31 +434,12 @@ impl Receipt {
         let tx = rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
         let old = self.progress.encode()?;
-        if tx.execute("UPDATE maintenance_operations SET progress_json=?2,error_code=NULL,updated_at=max(updated_at,?3) WHERE id=?1 AND kind='delete_meeting' AND state=?5 AND progress_json=?4",params![self.confirmed.operation(),next.encode()?,now_ms()?,old,self.progress.state()]).map_err(|e|e.to_string())?!=1 { return Err("削除進捗の確定対象が変更されています".into()); }
+        if tx.execute("UPDATE maintenance_operations SET progress_json=?2,error_code=NULL,updated_at=max(updated_at,?3) WHERE id=?1 AND kind='delete_meeting' AND state='installing' AND progress_json=?4",params![self.confirmed.operation(),next.encode()?,now_ms()?,old]).map_err(|e|e.to_string())?!=1 { return Err("削除進捗の確定対象が変更されています".into()); }
         cancel(check)?;
         tx.commit().map_err(|e| e.to_string())?;
         self.progress = next;
         Ok(())
     }
-}
-pub(super) fn verify_reservation_names(
-    operation: &str,
-    manifest: &Manifest,
-    progress: &Progress,
-) -> Result<(), String> {
-    let observed: BTreeSet<_> = manifest.entries.iter().map(|e| e.path.as_str()).collect();
-    for (index, target) in manifest.entries.iter().rev().enumerate() {
-        let parent = target.path.rsplit_once('/').ok_or("対象パスが不正です")?.0;
-        let reserved = format!("{parent}/{}", progress.reserved(operation, index));
-        if observed.contains(reserved.as_str()) {
-            return Err("再確認の削除予約名が既に存在します".into());
-        }
-    }
-    Ok(())
-}
-pub(super) fn is_database_files(storage: &Storage, operation: &str) -> Result<bool, String> {
-    let db = storage.connection.observed_lock()?;
-    db.query_row("SELECT json_extract(progress_json,'$.version')=4 FROM maintenance_operations WHERE id=?1 AND kind='delete_meeting'", params![operation], |r|r.get::<_, Option<bool>>(0)).map(|v|v.unwrap_or(false)).map_err(|e|e.to_string())
 }
 pub(super) fn read(
     storage: &Storage,
@@ -603,7 +477,7 @@ pub(super) fn start(
         confirmation: None,
         database_phase: None,
     };
-    progress.validate(confirmed, confirmed.manifest())?;
+    progress.validate(confirmed)?;
     // Reserve names must be absent even when the user explicitly included
     // unregistered objects. Never overwrite an already observed object.
     let observed: BTreeSet<_> = reviewed
@@ -743,24 +617,18 @@ fn verify_remaining(
         });
     // Inspect all names derived from the validated chain before any unlink,
     // without changing the fixed plan or adopting unexpected contents.
-    let roots = super::renewal::reconfirmation_roots(db, p, &receipt.progress, check)?;
-    let current = if receipt
+    let roots = receipt
         .progress
-        .database_phase
-        .is_some_and(|phase| phase.rows_committed())
-    {
-        Census::capture_deleted_locked(storage, db, p, check, reserved.as_deref(), &roots)?
-    } else {
-        Census::capture_removal_locked(
-            storage,
-            db,
-            &receipt.manifest.meeting_id,
-            p.operation(),
-            check,
-            reserved.as_deref(),
-            &roots,
-        )?
-    };
+        .reservation_roots(&receipt.manifest, p.operation())?;
+    let current = Census::capture_removal_locked(
+        storage,
+        db,
+        &receipt.manifest.meeting_id,
+        p.operation(),
+        check,
+        reserved.as_deref(),
+        &roots,
+    )?;
     compare_census(storage, receipt, current)
 }
 fn compare_census(storage: &Storage, receipt: &Receipt, current: Census) -> Result<(), String> {
@@ -899,13 +767,7 @@ fn verify_directory(
     {
         return Err("削除対象の保存領域が変更されています".into());
     }
-    if receipt
-        .progress
-        .database_phase
-        .is_some_and(|phase| phase.rows_committed())
-    {
-        super::database::verify_rows_absent(db, p.scope(), check)?;
-    } else if !p.scope().matches_current(&super::database::Scope::capture(
+    if !p.scope().matches_current(&super::database::Scope::capture(
         db,
         &receipt.manifest.meeting_id,
         p.operation(),
@@ -1023,7 +885,9 @@ fn verify_unlocked(
         if super::fence::other_pending(&db, Some(p.operation()))? {
             return Err("別の保守操作があります".into());
         }
-        super::renewal::reconfirmation_roots(&db, p, &receipt.progress, check)?
+        receipt
+            .progress
+            .reservation_roots(&receipt.manifest, p.operation())?
     };
     let reserved = receipt
         .target()
@@ -1035,22 +899,14 @@ fn verify_unlocked(
                 receipt.reserved()
             )
         });
-    let current = if receipt
-        .progress
-        .database_phase
-        .is_some_and(|phase| phase.rows_committed())
-    {
-        Census::capture_deleted_unlocked(storage, p, check, reserved.as_deref(), &roots)?
-    } else {
-        Census::capture_removal_unlocked(
-            storage,
-            &receipt.manifest.meeting_id,
-            p.operation(),
-            check,
-            reserved.as_deref(),
-            &roots,
-        )?
-    };
+    let current = Census::capture_removal_unlocked(
+        storage,
+        &receipt.manifest.meeting_id,
+        p.operation(),
+        check,
+        reserved.as_deref(),
+        &roots,
+    )?;
     compare_census(storage, receipt, current)?;
     let db = storage.connection.observed_lock()?;
     receipt.verify_saved(&db, check)
