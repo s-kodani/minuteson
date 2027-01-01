@@ -258,10 +258,6 @@ button:disabled { opacity:.5; }
 /* The main window renders this heading before the transcript bundle loads. */
 .transcript-primary-heading { justify-content:flex-start; padding:var(--tab-header-padding-top) var(--tab-content-padding-inline) 8px; }
 .transcript-primary-heading > h2 { flex:none; margin:0; }
-/* Historical warnings expand in the workspace, never in a tiny scrollbox.
-   Keep a usable editor viewport below them, reachable through workspace scroll. */
-.content.meeting-detail-content:has(>.archived-input-notices:not([hidden])) { overflow-y:auto; }
-.meeting-detail-content:has(>.archived-input-notices details[open])>.workspace-tab-panel { flex:1 0 min(480px,60dvh); }
 .meeting-detail-content .transcript-card { padding:0; gap:0; }
 .meeting-detail-content .transcript-split { gap:0; }
 .speaker-panel-body { padding:24px 20px; }

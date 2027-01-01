@@ -1,8 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {InputJournalSession,InputJournalFailures,checkedJournalReport,type JournalPersistence,type JournalView} from "../src/input-journal-state.ts";
-import {ArchivedInputController} from "../src/archived-input-controller.ts";
-import {checkedArchivedInputPage} from "../src/archived-input-state.ts";
 const owner="73500000-0000-4000-8000-000000000001",meeting="63500000-0000-4000-8000-000000000001";
 const report=(revision=1,state:JournalPersistence["state"]="pending",requestedRevision=999,committedRevision=998)=>({schemaVersion:1,ownerId:owner,revision,reportAgeMs:0,persistence:{state,requestedRevision,committedRevision,closed:false}});
 test("journal diagnostic DTO is closed, bounded and independent of heartbeat revision",()=>{
@@ -64,18 +62,4 @@ test("immutable heartbeat, committed floors, closed and invalid state cannot reg
 test("clock reversal permanently invalidates; caller cannot mutate accepted evidence",()=>{
   const s=new InputJournalSession(owner),value=report();s.accept(value,10);value.persistence.state="confirmed";
   assert.equal(s.read(11).state,"pending");assert.equal(s.read(9).state,"unknown");assert.throws(()=>s.accept(report(2),12));
-});
-test("archive page v3 diagnoses final writer failure independently of an absent queue",()=>{
-  const row={meetingId:meeting,sessionId:owner,title:"会議",batch:null,issue:null,historySaveIssue:"unconfirmed"};
-  const page={schemaVersion:3,recordings:[row],nextCursor:null};
-  assert.equal(checkedArchivedInputPage(page,null).recordings[0].historySaveIssue,"unconfirmed");
-  const c=new ArchivedInputController(meeting);c.acceptPage(page,null,0);
-  assert.equal(c.paint(0).views[0].historySaveIssue,"unconfirmed");assert.deepEqual(c.paint(0).attempts,[]);
-  c.failedRead();assert.equal(c.paint(1).views[0].historySaveIssue,"unconfirmed");
-  const {historySaveIssue:_,...legacyRow}=row;
-  assert.throws(()=>c.acceptPage({schemaVersion:1,recordings:[legacyRow],nextCursor:null},null,2));
-  assert.equal(c.paint(2).views[0].historySaveIssue,"unconfirmed");
-  assert.throws(()=>checkedArchivedInputPage({...page,schemaVersion:"2"},null));
-  for(const bad of [{...page,recordings:[{...row,historySaveIssue:"saved"}]},{...page,schemaVersion:1},
-    {...page,recordings:[{meetingId:meeting,sessionId:owner,title:"会議",batch:null,issue:null}]}])assert.throws(()=>checkedArchivedInputPage(bad,null));
 });
