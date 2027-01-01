@@ -173,6 +173,11 @@ int llama_completion(int argc, char ** argv) {""")
     final_return=text.rfind("    return 0;\n}")
     if final_return < 0: raise ValueError("completion return missing")
     text=text[:final_return]+"    if(mon_prefix_enabled) mon_prefix_tokens.assign(embd_inp.begin(),embd_inp.begin()+mon_system_tokens);\n"+text[final_return:]
+    # The prompt is read in batches, and a chat prompt holds end-of-turn tokens.
+    # Upstream takes one at the end of a batch for the end of the generation and
+    # stops without any output, so look for it only after the whole prompt.
+    text = replace(text, "        if (!embd.empty() && llama_vocab_is_eog(vocab, embd.back()) && !(params.interactive)) {",
+                   "        if ((int) embd_inp.size() <= n_consumed && !embd.empty() && llama_vocab_is_eog(vocab, embd.back()) && !(params.interactive)) {")
     text = replace(text, "    llama_backend_free();", "    // Model/context lifetime belongs to the worker.")
     source.write_text(text,encoding="utf8")
     with (root / "CMakeLists.txt").open("a") as output:

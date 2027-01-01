@@ -36,7 +36,7 @@ ARENA_REGISTERED = 'mon_extractor_arena: registered first_block_mib=256\n'
 class NativeLlamaMemory(unittest.TestCase):
     """Runs on Windows and macOS without audio or platform-specific timing tools."""
 
-    def run_requests(self, operations, vulkan=False):
+    def run_requests(self, operations, vulkan=False, batches=None):
         temporary = tempfile.TemporaryDirectory(prefix='mon-llama-memory-check-')
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name).resolve()
@@ -62,6 +62,8 @@ class NativeLlamaMemory(unittest.TestCase):
                     '--json-schema-file', str(directory / 'schema.json'), '--conversation', '--jinja',
                     '--no-escape', '--reasoning', 'off', '--seed', '42', '--temp', '0', '--single-turn',
                     '--no-display-prompt', '--no-context-shift', '--no-warmup', '--simple-io']
+            if batches:
+                args += ['--batch-size', str(batches[index - 1])]
             if vulkan:
                 args[args.index('--gpu-layers') + 1] = '16'
                 args[args.index('--device') + 1] = 'Vulkan0'
@@ -111,6 +113,20 @@ class NativeLlamaMemory(unittest.TestCase):
         for directory in (directories[1], directories[3]):
             raw = (directory / 'result.json').read_text(encoding='utf8').lstrip()
             self.assertEqual(json.JSONDecoder().raw_decode(raw)[0], {'ok': True})
+
+    def test_prompt_batch_that_ends_at_an_end_of_turn_still_generates(self):
+        directories, _ = self.run_requests([('llama_tokenize', 2048)])
+        tokens = json.loads((directories[0] / 'result.json').read_bytes())['tokens']
+        # The user turn ends a few tokens before the prompt does, so one of these
+        # batch sizes ends the first batch exactly there. The first request fixes
+        # the batch size of the context, so the largest comes first.
+        batches = list(range(tokens - 1, tokens - 17, -1))
+        directories, _ = self.run_requests([('llama', 2048)] * len(batches), batches=batches)
+        for batch, directory in zip(batches, directories):
+            with self.subTest(batch=batch, tokens=tokens):
+                raw = (directory / 'result.json').read_text(encoding='utf8').lstrip()
+                self.assertTrue(raw.startswith('{'), raw)
+                self.assertEqual(json.JSONDecoder().raw_decode(raw)[0], {'ok': True})
 
     def test_large_context_is_estimated_without_initializing_completion(self):
         directories, diagnostics = self.run_requests([('llama_memory', 131072)])
