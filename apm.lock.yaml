@@ -131,7 +131,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:162bce6c62ecfab8ab6191665cc346e14a2b09bf1dbc260b5702fa61503cc41a
+  content_hash: sha256:3a20654c7d7505e8a7b5ffbb455db2bf9df5763b63614c3b164566ba5f447a60
 - kind: project-relative
   target: claude
   value: .claude/skills/desktop-cross-platform-change/agents/openai.yaml
@@ -141,6 +141,15 @@ deployments:
   - .
   active_owner: .
   content_hash: sha256:9e76f5ba7398a825693f0d84e2298b98de4cfd4cb9fcdec726023389243b3ba7
+- kind: project-relative
+  target: claude
+  value: .claude/skills/desktop-cross-platform-change/references/macos-pitfalls.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:7e53d01e561fc5cf98d62f983fdfbfb72d1a1a2f61b7c8512cbb91e7defd408d
 - kind: project-relative
   target: claude
   value: .claude/skills/desktop-cross-platform-change/references/platform-impact.md
@@ -284,7 +293,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:d10627a0af9a48cb6e8dfc2f754821512334b91eeaf69915fffa342ff99a11be
+  content_hash: sha256:08f8cfe930ce03f9247f2422fe767674ea477b6dd21b316d851b683a53aa2d81
 - kind: project-relative
   target: claude
   value: .claude/skills/desktop-ui-quality/agents/openai.yaml
@@ -473,7 +482,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:31cea59e2c2a250a150af66e570336b495386ab67224122bc1e01eee5115cf31
+  content_hash: sha256:ec860fde9015fae94b14bd3d6ef73c685d08821cc7efe11066ba75f9b68ef063
 - kind: project-relative
   target: claude
   value: .claude/skills/local-ai-integration/agents/openai.yaml
@@ -698,7 +707,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:162bce6c62ecfab8ab6191665cc346e14a2b09bf1dbc260b5702fa61503cc41a
+  content_hash: sha256:3a20654c7d7505e8a7b5ffbb455db2bf9df5763b63614c3b164566ba5f447a60
 - kind: project-relative
   target: codex
   value: .agents/skills/desktop-cross-platform-change/agents/openai.yaml
@@ -708,6 +717,15 @@ deployments:
   - .
   active_owner: .
   content_hash: sha256:9e76f5ba7398a825693f0d84e2298b98de4cfd4cb9fcdec726023389243b3ba7
+- kind: project-relative
+  target: codex
+  value: .agents/skills/desktop-cross-platform-change/references/macos-pitfalls.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:7e53d01e561fc5cf98d62f983fdfbfb72d1a1a2f61b7c8512cbb91e7defd408d
 - kind: project-relative
   target: codex
   value: .agents/skills/desktop-cross-platform-change/references/platform-impact.md
@@ -851,7 +869,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:d10627a0af9a48cb6e8dfc2f754821512334b91eeaf69915fffa342ff99a11be
+  content_hash: sha256:08f8cfe930ce03f9247f2422fe767674ea477b6dd21b316d851b683a53aa2d81
 - kind: project-relative
   target: codex
   value: .agents/skills/desktop-ui-quality/agents/openai.yaml
@@ -1040,7 +1058,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:31cea59e2c2a250a150af66e570336b495386ab67224122bc1e01eee5115cf31
+  content_hash: sha256:ec860fde9015fae94b14bd3d6ef73c685d08821cc7efe11066ba75f9b68ef063
 - kind: project-relative
   target: codex
   value: .agents/skills/local-ai-integration/agents/openai.yaml
@@ -1156,6 +1174,7 @@ local_deployed_files:
 - .agents/skills/desktop-cross-platform-change
 - .agents/skills/desktop-cross-platform-change/SKILL.md
 - .agents/skills/desktop-cross-platform-change/agents/openai.yaml
+- .agents/skills/desktop-cross-platform-change/references/macos-pitfalls.md
 - .agents/skills/desktop-cross-platform-change/references/platform-impact.md
 - .agents/skills/desktop-cross-platform-change/references/windows-pitfalls.md
 - .agents/skills/desktop-data-lifecycle
@@ -1219,6 +1238,7 @@ local_deployed_files:
 - .claude/skills/desktop-cross-platform-change
 - .claude/skills/desktop-cross-platform-change/SKILL.md
 - .claude/skills/desktop-cross-platform-change/agents/openai.yaml
+- .claude/skills/desktop-cross-platform-change/references/macos-pitfalls.md
 - .claude/skills/desktop-cross-platform-change/references/platform-impact.md
 - .claude/skills/desktop-cross-platform-change/references/windows-pitfalls.md
 - .claude/skills/desktop-data-lifecycle
@@ -1277,8 +1297,9 @@ local_deployed_file_hashes:
   .agents/skills/desktop-background-jobs/references/job-review.md: sha256:af90e2f791b51b6fe02b811e4759416aaec1c8dc0a87f877cac35d16b76b87d8
   .agents/skills/desktop-branch-bundling/SKILL.md: sha256:cc7c18deda6912d339e632f35c81d80a84dcb96d6682fb6cc0df20eae62a4ba5
   .agents/skills/desktop-branch-bundling/agents/openai.yaml: sha256:89c75353c1b59108a81eb41915a33167f8fcf8aba72882fdf4a2f9731a16c02b
-  .agents/skills/desktop-cross-platform-change/SKILL.md: sha256:162bce6c62ecfab8ab6191665cc346e14a2b09bf1dbc260b5702fa61503cc41a
+  .agents/skills/desktop-cross-platform-change/SKILL.md: sha256:3a20654c7d7505e8a7b5ffbb455db2bf9df5763b63614c3b164566ba5f447a60
   .agents/skills/desktop-cross-platform-change/agents/openai.yaml: sha256:9e76f5ba7398a825693f0d84e2298b98de4cfd4cb9fcdec726023389243b3ba7
+  .agents/skills/desktop-cross-platform-change/references/macos-pitfalls.md: sha256:7e53d01e561fc5cf98d62f983fdfbfb72d1a1a2f61b7c8512cbb91e7defd408d
   .agents/skills/desktop-cross-platform-change/references/platform-impact.md: sha256:6aea91e6768c410cbe932f12bc8167dc0a263632c9037855d4a5edfc661a59ce
   .agents/skills/desktop-cross-platform-change/references/windows-pitfalls.md: sha256:bc7bffe29a04ac2b57ed7b5255e3916218968beaf4bf812cae92256c2aa08355
   .agents/skills/desktop-data-lifecycle/SKILL.md: sha256:09e73e271ca9c369e464d1eabce743786b59613a9f078fcedbf486fb37f27943
@@ -1290,7 +1311,7 @@ local_deployed_file_hashes:
   .agents/skills/desktop-project-preflight/references/project-brief.md: sha256:f3efef2893cb976f0bcc20cfa4ef4bf7db507d0e3980ead2819d881c062a9eb5
   .agents/skills/desktop-rust-module-moves/SKILL.md: sha256:6e62aabd436b27dde31b9b0995b486e9cdca80844bc52f8878fe742e2f9e5fdd
   .agents/skills/desktop-rust-module-moves/agents/openai.yaml: sha256:e321a66ac1ac9298e31b6784618706d199c64b1f34a5c41000543e975a3ec540
-  .agents/skills/desktop-ui-quality/SKILL.md: sha256:d10627a0af9a48cb6e8dfc2f754821512334b91eeaf69915fffa342ff99a11be
+  .agents/skills/desktop-ui-quality/SKILL.md: sha256:08f8cfe930ce03f9247f2422fe767674ea477b6dd21b316d851b683a53aa2d81
   .agents/skills/desktop-ui-quality/agents/openai.yaml: sha256:5e24ccf0ec3acf8e128401a37788b27e10ed2defece3f9430394f24bd6ef8d14
   .agents/skills/desktop-ui-quality/references/capture-screenshots.md: sha256:abd4e513d3decbfd45c097fb0ea7af294747e39dc670ef7ed3de08934567394a
   .agents/skills/desktop-ui-quality/references/interaction-review.md: sha256:269ce9fde34bed8478a52e8504a20f2990cf4cf6bc626c4abf91c84516442659
@@ -1306,7 +1327,7 @@ local_deployed_file_hashes:
   .agents/skills/github-pr-workflow/agents/openai.yaml: sha256:a3fb26062ce7e2c9c87ece90f07073ad1d7003cba9888489c90d6efe3aedce38
   .agents/skills/github-release-notes/SKILL.md: sha256:a426eea972c4fe29d933091375d6362ac11a6340f497c4398fc51ba3c51fb32d
   .agents/skills/github-release-notes/agents/openai.yaml: sha256:1c45cbe403be6c59ce2777121553f50aba6e268f3a26e28ab22e09777e7265f0
-  .agents/skills/local-ai-integration/SKILL.md: sha256:31cea59e2c2a250a150af66e570336b495386ab67224122bc1e01eee5115cf31
+  .agents/skills/local-ai-integration/SKILL.md: sha256:ec860fde9015fae94b14bd3d6ef73c685d08821cc7efe11066ba75f9b68ef063
   .agents/skills/local-ai-integration/agents/openai.yaml: sha256:0d3301d2b88b8cd0a7c2c972bc88df90a48fb6f0fdef3921c98122b2129184cc
   .agents/skills/local-ai-integration/references/add-model.md: sha256:b235afe9dea8e74111bceed9147902ac858cdcd8e2ebcebc7a2bcdb284205eac
   .agents/skills/local-ai-integration/references/asr-model-comparison.md: sha256:6675008da5f5ad752c7ed9c2e6930285f55ca232b23349518f09fb4e261539f9
@@ -1325,8 +1346,9 @@ local_deployed_file_hashes:
   .claude/skills/desktop-background-jobs/references/job-review.md: sha256:af90e2f791b51b6fe02b811e4759416aaec1c8dc0a87f877cac35d16b76b87d8
   .claude/skills/desktop-branch-bundling/SKILL.md: sha256:cc7c18deda6912d339e632f35c81d80a84dcb96d6682fb6cc0df20eae62a4ba5
   .claude/skills/desktop-branch-bundling/agents/openai.yaml: sha256:89c75353c1b59108a81eb41915a33167f8fcf8aba72882fdf4a2f9731a16c02b
-  .claude/skills/desktop-cross-platform-change/SKILL.md: sha256:162bce6c62ecfab8ab6191665cc346e14a2b09bf1dbc260b5702fa61503cc41a
+  .claude/skills/desktop-cross-platform-change/SKILL.md: sha256:3a20654c7d7505e8a7b5ffbb455db2bf9df5763b63614c3b164566ba5f447a60
   .claude/skills/desktop-cross-platform-change/agents/openai.yaml: sha256:9e76f5ba7398a825693f0d84e2298b98de4cfd4cb9fcdec726023389243b3ba7
+  .claude/skills/desktop-cross-platform-change/references/macos-pitfalls.md: sha256:7e53d01e561fc5cf98d62f983fdfbfb72d1a1a2f61b7c8512cbb91e7defd408d
   .claude/skills/desktop-cross-platform-change/references/platform-impact.md: sha256:6aea91e6768c410cbe932f12bc8167dc0a263632c9037855d4a5edfc661a59ce
   .claude/skills/desktop-cross-platform-change/references/windows-pitfalls.md: sha256:bc7bffe29a04ac2b57ed7b5255e3916218968beaf4bf812cae92256c2aa08355
   .claude/skills/desktop-data-lifecycle/SKILL.md: sha256:09e73e271ca9c369e464d1eabce743786b59613a9f078fcedbf486fb37f27943
@@ -1338,7 +1360,7 @@ local_deployed_file_hashes:
   .claude/skills/desktop-project-preflight/references/project-brief.md: sha256:f3efef2893cb976f0bcc20cfa4ef4bf7db507d0e3980ead2819d881c062a9eb5
   .claude/skills/desktop-rust-module-moves/SKILL.md: sha256:6e62aabd436b27dde31b9b0995b486e9cdca80844bc52f8878fe742e2f9e5fdd
   .claude/skills/desktop-rust-module-moves/agents/openai.yaml: sha256:e321a66ac1ac9298e31b6784618706d199c64b1f34a5c41000543e975a3ec540
-  .claude/skills/desktop-ui-quality/SKILL.md: sha256:d10627a0af9a48cb6e8dfc2f754821512334b91eeaf69915fffa342ff99a11be
+  .claude/skills/desktop-ui-quality/SKILL.md: sha256:08f8cfe930ce03f9247f2422fe767674ea477b6dd21b316d851b683a53aa2d81
   .claude/skills/desktop-ui-quality/agents/openai.yaml: sha256:5e24ccf0ec3acf8e128401a37788b27e10ed2defece3f9430394f24bd6ef8d14
   .claude/skills/desktop-ui-quality/references/capture-screenshots.md: sha256:abd4e513d3decbfd45c097fb0ea7af294747e39dc670ef7ed3de08934567394a
   .claude/skills/desktop-ui-quality/references/interaction-review.md: sha256:269ce9fde34bed8478a52e8504a20f2990cf4cf6bc626c4abf91c84516442659
@@ -1354,7 +1376,7 @@ local_deployed_file_hashes:
   .claude/skills/github-pr-workflow/agents/openai.yaml: sha256:a3fb26062ce7e2c9c87ece90f07073ad1d7003cba9888489c90d6efe3aedce38
   .claude/skills/github-release-notes/SKILL.md: sha256:a426eea972c4fe29d933091375d6362ac11a6340f497c4398fc51ba3c51fb32d
   .claude/skills/github-release-notes/agents/openai.yaml: sha256:1c45cbe403be6c59ce2777121553f50aba6e268f3a26e28ab22e09777e7265f0
-  .claude/skills/local-ai-integration/SKILL.md: sha256:31cea59e2c2a250a150af66e570336b495386ab67224122bc1e01eee5115cf31
+  .claude/skills/local-ai-integration/SKILL.md: sha256:ec860fde9015fae94b14bd3d6ef73c685d08821cc7efe11066ba75f9b68ef063
   .claude/skills/local-ai-integration/agents/openai.yaml: sha256:0d3301d2b88b8cd0a7c2c972bc88df90a48fb6f0fdef3921c98122b2129184cc
   .claude/skills/local-ai-integration/references/add-model.md: sha256:b235afe9dea8e74111bceed9147902ac858cdcd8e2ebcebc7a2bcdb284205eac
   .claude/skills/local-ai-integration/references/asr-model-comparison.md: sha256:6675008da5f5ad752c7ed9c2e6930285f55ca232b23349518f09fb4e261539f9

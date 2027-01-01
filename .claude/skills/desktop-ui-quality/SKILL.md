@@ -1,6 +1,6 @@
 ---
 name: desktop-ui-quality
-description: "Implement or review desktop UI changes involving layout, interaction states, text input, native windows, and user-facing notifications. Use before adding or changing anything the user sees (it needs approval with before/after screenshots), including wording, notification triggers or history, and native or background failures that reach the UI."
+description: "Implement or review desktop UI changes involving layout, interaction states, text input, native windows, and user-facing notifications. Use before adding, changing, or removing anything the user sees (it needs approval with before/after screenshots), including wording, notification triggers or history, and native or background failures that reach the UI."
 ---
 
 # デスクトップUIの品質確認
@@ -50,6 +50,20 @@ description: "Implement or review desktop UI changes involving layout, interacti
 - 文言の変更を提案する前に、元の文言を `app/src`・`app/src-tauri/src/`・`crates/`・`docs/spec/`・テストと fixture（`app/tests`）のすべてで検索する。
 - 変わる箇所の一覧（画面・場面・全文）を示し、一度で承認を取る。一覧は、画面で見える箇所と、別の条件でだけ出る箇所（拒否文・停止理由・失敗時の案内）を分ける。
 - 文言を Rust が作る箇所は、ブラウザーの fixture のスクリーンショットでは証拠にならない。fixture の文言は手で書いたもので、Rust が実際に作る文言とは別物である。Rust の単体テストで全文を確かめる。
+
+### 機能を削除するときは、アプリの外の説明も直す
+
+機能の名前と言い換えを、上の検索先に加えて `README.md`、`store/listings/<言語>/`（説明文・機能一覧・スクリーンショット）、`docs/`、`probes/` の README でも検索し、残っている説明を同じ PR で直す。スクリーンショットは文字の検索に出ないので、画像を開いて確かめる。Store の掲載内容を変えるときは、変更前後を見せて許可を得る。削除した用語辞書の説明が README と Store に残り、次のリリースの準備まで気付かなかった（#195→#557）。
+
+### 確認画面の説明の形
+
+確認画面（モーダル）の説明は、長い1つの文章にせず、既存の3つの欄（`app/src/confirmation-state.ts`）に分けて書く。
+
+1. `message`：何が起きるかを1文で。
+2. `details`：「置き換わるもの」「変わらないもの」などの見出しと、短い内容を1行ずつ。
+3. `notes`：失敗したとき、元に戻せないことなど、判断に要る補足を1項目1文で。
+
+例は `app/src/analysis.tsx` の「文字起こしを再生成」の確認画面（#552）。
 
 ## 入力とネイティブ境界
 
