@@ -852,9 +852,6 @@ pub unsafe extern "C" fn mon_capture_lifecycle(state: *mut InputLifecycle, actio
 pub unsafe extern "C" fn mon_capture_catalog_order(
     ptr: *const u8,
     len: usize,
-    applications: bool,
-    own: u32,
-    parent: u32,
     output: *mut u32,
     capacity: usize,
 ) -> isize {
@@ -862,9 +859,7 @@ pub unsafe extern "C" fn mon_capture_catalog_order(
         let Some(text) = utf8(ptr, len, 512 * 1024) else {
             return -1;
         };
-        let Ok(order) =
-            mon_core::capture::catalog::order(text.as_bytes(), applications, own, parent)
-        else {
+        let Ok(order) = mon_core::capture::catalog::order(text.as_bytes()) else {
             return -1;
         };
         if order.len() > capacity || (!order.is_empty() && output.is_null()) {

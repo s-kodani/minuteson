@@ -29,35 +29,10 @@ struct IdleSleepGuard {
   IdleSleepGuard(){if(!SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED))throw std::runtime_error("録音中のスリープ抑止を開始できません");}
   ~IdleSleepGuard(){SetThreadExecutionState(ES_CONTINUOUS);}
 };
-struct ProcessFamily {std::set<DWORD> ids;std::vector<std::unique_ptr<Handle>> pins;};
-ProcessFamily application_family(DWORD target){
-  ProcessFamily family;std::map<DWORD,std::uint64_t> births;
-  auto pin=[&](DWORD pid,std::uint64_t earliest){auto process=std::make_unique<Handle>(OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid));FILETIME created{},ended{},kernel{},user{};if(!process->value||WaitForSingleObject(process->value,0)!=WAIT_TIMEOUT||!GetProcessTimes(process->value,&created,&ended,&kernel,&user)||ticks(created)<earliest)return false;births[pid]=ticks(created);family.ids.insert(pid);family.pins.push_back(std::move(process));return true;};
-  if(!pin(target,0))return family;
-  Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0));
-  if(snapshot.value==INVALID_HANDLE_VALUE)throw std::runtime_error("application process metadata unavailable");
-  PROCESSENTRY32W item{};item.dwSize=sizeof(item);std::map<DWORD,DWORD> parents;
-  if(Process32FirstW(snapshot.value,&item)){do{parents[item.th32ProcessID]=item.th32ParentProcessID;}while(Process32NextW(snapshot.value,&item));}
-  for(std::size_t pass=0;pass<parents.size();++pass){bool changed=false;for(auto [pid,parent]:parents)if(!family.ids.count(pid)&&family.ids.count(parent))changed|=pin(pid,births.at(parent));if(!changed)break;}
-  return family;
-}
 struct MicrophoneChoice {std::string uid,source="systemDefault",fallback="mon_direct_recording";};
-MicrophoneChoice choose_microphone(const std::string& fixed,DWORD application){
+MicrophoneChoice choose_microphone(const std::string& fixed){
   if(!fixed.empty())return {fixed,"fixed",""};
-  auto e=enumerator();std::set<std::string> candidates;std::string fallback=application?"application_input_unavailable":"mon_direct_recording";
-  if(application){try{
-    auto family=application_family(application);ComPtr<IMMDeviceCollection> devices;check(e->EnumAudioEndpoints(eCapture,DEVICE_STATE_ACTIVE,&devices),"enumerate application microphones");UINT count=0;check(devices->GetCount(&count),"count application microphones");
-    for(UINT i=0;i<count;++i){ComPtr<IMMDevice> device;check(devices->Item(i,&device),"read application microphone");ComPtr<IAudioSessionManager2> manager;
-      if(FAILED(device->Activate(__uuidof(IAudioSessionManager2),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(manager.GetAddressOf()))))continue;
-      ComPtr<IAudioSessionEnumerator> sessions;check(manager->GetSessionEnumerator(&sessions),"enumerate input sessions");int n=0;check(sessions->GetCount(&n),"count input sessions");
-      for(int j=0;j<n;++j){ComPtr<IAudioSessionControl> session;ComPtr<IAudioSessionControl2> control;DWORD pid=0;AudioSessionState state;
-        if(SUCCEEDED(sessions->GetSession(j,&session))&&SUCCEEDED(session.As(&control))&&SUCCEEDED(control->GetProcessId(&pid))&&SUCCEEDED(control->GetState(&state))&&state==AudioSessionStateActive&&family.ids.count(pid))candidates.insert(utf8(endpoint_id(device.Get())));
-      }
-    }
-    if(candidates.size()==1)return {*candidates.begin(),"application",""};
-    if(candidates.size()>1)fallback="application_input_ambiguous";
-  }catch(...){fallback="application_input_unavailable";}}
-  // Keep the user's communications microphone as the automatic fallback.
-  ComPtr<IMMDevice> device;acquisition(e->GetDefaultAudioEndpoint(eCapture,eCommunications,&device),"既定のマイクがありません");
-  return {utf8(endpoint_id(device.Get())),"systemDefault",fallback};
+  // Automatic follows the user's communications microphone.
+  auto e=enumerator();ComPtr<IMMDevice> device;acquisition(e->GetDefaultAudioEndpoint(eCapture,eCommunications,&device),"既定のマイクがありません");
+  return {utf8(endpoint_id(device.Get())),"systemDefault","mon_direct_recording"};
 }

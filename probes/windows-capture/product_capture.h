@@ -10,9 +10,9 @@
 #include "audio_priority.h"
 #include "silence_evidence.h"
 #include <functiondiscoverykeys_devpkey.h>
-#include <tlhelp32.h>
 #include <audiopolicy.h>
 #include <endpointvolume.h>
+#include <wrl/implements.h>
 #include <cstring>
 #include <bcrypt.h>
 #include <algorithm>
@@ -60,39 +60,11 @@ void atomic_json(const fs::path& path,const Json& value,bool durable=true){
 }
 #include "metadata_worker.h"
 #include "telemetry_writer.h"
-bool process_is_running(HANDLE process){
-  return process&&process!=INVALID_HANDLE_VALUE&&WaitForSingleObject(process,0)==WAIT_TIMEOUT;
-}
-Json process_identity(DWORD pid,HANDLE process){
-  if(!process_is_running(process))throw std::runtime_error("application is no longer available");
-  FILETIME created,ended,kernel,user;if(!GetProcessTimes(process,&created,&ended,&kernel,&user))throw std::runtime_error("application creation time unavailable");
-  std::wstring path(32768,0);DWORD n=DWORD(path.size());if(!QueryFullProcessImageNameW(process,0,path.data(),&n))throw std::runtime_error("application identity unavailable");path.resize(n);
-  if(!process_is_running(process))throw std::runtime_error("application is no longer available");
-  return Json{{"pid",pid},{"bundleIdentifier",utf8(path)},{"launchTimeUs",(ticks(created)-EPOCH)/10}};
-}
-Json process_identity(DWORD pid){
-  Handle process(OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid));
-  return process_identity(pid,process.value);
-}
-DWORD capture_parent_pid(){
-  Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0));
-  if(snapshot.value==INVALID_HANDLE_VALUE)throw std::runtime_error("capture parent metadata unavailable");
-  PROCESSENTRY32W item{};item.dwSize=sizeof(item);
-  if(Process32FirstW(snapshot.value,&item)){do{if(item.th32ProcessID==GetCurrentProcessId())return item.th32ParentProcessID;}while(Process32NextW(snapshot.value,&item));}
-  throw std::runtime_error("capture parent metadata unavailable");
-}
-Json normalized_catalog(const Json& rows,bool applications){
+Json normalized_catalog(const Json& rows){
   const auto encoded=rows.dump();std::uint32_t indices[128];
-  const auto count=mon_capture_catalog_order(reinterpret_cast<const std::uint8_t*>(encoded.data()),encoded.size(),applications,
-    GetCurrentProcessId(),applications?capture_parent_pid():0,indices,128);
+  const auto count=mon_capture_catalog_order(reinterpret_cast<const std::uint8_t*>(encoded.data()),encoded.size(),indices,128);
   if(count<0)throw std::runtime_error("capture catalog exceeds capacity or has invalid identities");
   Json ordered=Json::array();for(std::ptrdiff_t i=0;i<count;++i)ordered.push_back(rows.at(indices[i]));return ordered;
-}
-Json applications(){
-  const auto self=GetCurrentProcessId(),parent=capture_parent_pid();
-  std::set<DWORD> pids;EnumWindows([](HWND window,LPARAM context)->BOOL{if(IsWindowVisible(window)&&GetWindowTextLengthW(window)>0){DWORD pid;GetWindowThreadProcessId(window,&pid);reinterpret_cast<std::set<DWORD>*>(context)->insert(pid);}return TRUE;},reinterpret_cast<LPARAM>(&pids));
-  Json list=Json::array();for(auto pid:pids){if(pid==self||pid==parent)continue;try{auto app=process_identity(pid);app["name"]=utf8(fs::path(wide(app["bundleIdentifier"].get<std::string>())).stem().wstring());list.push_back(app);}catch(const std::exception&){}}
-  return Json{{"schemaVersion",1},{"systemPermission","authorized"},{"applications",normalized_catalog(list,true)}};
 }
 std::wstring endpoint_id(IMMDevice* device){LPWSTR id=nullptr;check(device->GetId(&id),"get endpoint identity");std::wstring value(id);CoTaskMemFree(id);return value;}
 ComPtr<IMMDeviceEnumerator> enumerator(){ComPtr<IMMDeviceEnumerator> e;check(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,IID_PPV_ARGS(e.GetAddressOf())),"enumerate audio endpoints");return e;}
@@ -102,7 +74,7 @@ Json microphones(){
   ComPtr<IMMDeviceCollection> collection;check(e->EnumAudioEndpoints(eCapture,DEVICE_STATE_ACTIVE,&collection),"list microphones");UINT count=0;check(collection->GetCount(&count),"count microphones");Json devices=Json::array();
   if(count>128)throw std::runtime_error("too many input devices");
   for(UINT i=0;i<count;++i){ComPtr<IMMDevice> device;check(collection->Item(i,&device),"read microphone");auto id=endpoint_id(device.Get());std::string name=utf8(id);ComPtr<IPropertyStore> props;if(SUCCEEDED(device->OpenPropertyStore(STGM_READ,&props))){PROPVARIANT value;PropVariantInit(&value);if(SUCCEEDED(props->GetValue(PKEY_Device_FriendlyName,&value))&&value.vt==VT_LPWSTR)name=utf8(value.pwszVal);PropVariantClear(&value);}devices.push_back(Json{{"uid",utf8(id)},{"name",name},{"isDefault",id==current}});}
-  return Json{{"schemaVersion",1},{"microphonePermission","unknown"},{"devices",normalized_catalog(devices,false)}};
+  return Json{{"schemaVersion",1},{"microphonePermission","unknown"},{"devices",normalized_catalog(devices)}};
 }
 #include "input_binding.h"
 #include "endpoint_changes.h"
@@ -127,55 +99,38 @@ struct PreparedInput {
 };
 using NativePreparation=InputPreparation<PreparedInput,CaptureApartment>;
 using NativeRetirement=InputPreparation<std::shared_ptr<CaptureReader>,CaptureApartment>;
-MicrophoneChoice current_microphone_choice(const std::string& uid,DWORD selected_pid,const Json& identity){
-  bool live=true;try{if(selected_pid)live=process_identity(selected_pid)==identity;}catch(...){live=false;}
-  auto choice=choose_microphone(uid,live?selected_pid:0);
-  if(selected_pid&&uid.empty()&&live){try{live=process_identity(selected_pid)==identity;}catch(...){live=false;}if(!live)choice=choose_microphone("",0);}
-  if(selected_pid&&uid.empty()&&!live)choice.fallback="application_input_unavailable";
-  return choice;
-}
 Json microphone_selection_status(const std::string& owner,std::uint64_t revision,std::uint64_t request_revision,const std::string& requested,const std::string& selected,const MicrophoneChoice& choice,bool pending){
   const auto& uid=pending&&!requested.empty()?requested:selected;
   if(uid.empty())return nullptr;
   return Json{{"schemaVersion",1},{"ownerId",owner},{"revision",revision},{"requestRevision",request_revision},{"mode",requested.empty()?"automatic":"fixed"},{"deviceUID",uid},{"source",pending?"pending":choice.source},{"fallbackReason",pending||choice.fallback.empty()?Json(nullptr):Json(choice.fallback)}};
 }
-PreparedInput prepare_input(bool microphone,const std::string& uid,DWORD selected_pid,const Json& identity,NativePreparation::Cancellation cancelled){
+PreparedInput prepare_input(bool microphone,const std::string& uid,NativePreparation::Cancellation cancelled){
   PreparedInput result;
   std::shared_ptr<EndpointLifetime> lifetime;
-  std::function<ComPtr<IAudioClient>()> activate;
   auto current=[&]{
     if(cancelled())throw InputFailure(E_ABORT,"obsolete WASAPI preparation");
     if(lifetime)lifetime->require_current();
-    if(!microphone&&selected_pid&&process_identity(selected_pid)!=identity)throw InputFailure(E_FAIL,"selected application identity changed");
   };
   current();
-  if(!microphone&&!selected_pid){
+  if(!microphone){
     result.reader=std::make_unique<SystemCapture>();result.matching_position_rate=true;
     current();return result;
   }
-  if(microphone){
-    result.choice=current_microphone_choice(uid,selected_pid,identity);
-    current();auto e=enumerator();ComPtr<IMMDevice> device;
-    lifetime=std::make_shared<EndpointLifetime>(e,wide(result.choice.uid));
-    current();
-    acquisition(e->GetDevice(wide(result.choice.uid).c_str(),&device),"get selected microphone");
-    activate=[device]{ComPtr<IAudioClient> client;acquisition(device->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(client.GetAddressOf())),"activate WASAPI microphone");return client;};
-  }else{
-    if(selected_pid&&process_identity(selected_pid)!=identity)throw InputFailure(E_FAIL,"selected application identity changed");
-    // Selected-app capture never falls back to global endpoint loopback.
-    // The worker retains an unfinished native activation even after UI timeout.
-    activate=[selected_pid]{return activate_process_loopback(selected_pid,false,INFINITE);};
-  }
+  result.choice=choose_microphone(uid);
+  current();auto e=enumerator();ComPtr<IMMDevice> device;
+  lifetime=std::make_shared<EndpointLifetime>(e,wide(result.choice.uid));
+  current();
+  acquisition(e->GetDevice(wide(result.choice.uid).c_str(),&device),"get selected microphone");
+  const auto activate=[device]{ComPtr<IAudioClient> client;acquisition(device->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(client.GetAddressOf())),"activate WASAPI microphone");return client;};
   result.client=activate();
   current();
   WAVEFORMATEX* mix=nullptr;
   result.matching_position_rate=SUCCEEDED(result.client->GetMixFormat(&mix))&&mix&&mix->nSamplesPerSec==48000;
-  if(microphone)std::cerr<<"mon_capture_input: "+Json{{"event","open"},{"uid",result.choice.uid},{"source",result.choice.source},{"nativeRate",mix?Json(mix->nSamplesPerSec):Json(nullptr)},{"nativeChannels",mix?Json(mix->nChannels):Json(nullptr)}}.dump()+"\n";
+  std::cerr<<"mon_capture_input: "+Json{{"event","open"},{"uid",result.choice.uid},{"source",result.choice.source},{"nativeRate",mix?Json(mix->nSamplesPerSec):Json(nullptr)},{"nativeChannels",mix?Json(mix->nChannels):Json(nullptr)}}.dump()+"\n";
   if(mix)CoTaskMemFree(mix);
   current();
-  const UINT32 channels=microphone?1:2;
-  WAVEFORMATEX format={};format.wFormatTag=WAVE_FORMAT_IEEE_FLOAT;format.nChannels=WORD(channels);format.nSamplesPerSec=48000;format.wBitsPerSample=32;format.nBlockAlign=WORD(channels*4);format.nAvgBytesPerSec=48000*format.nBlockAlign;
-  const DWORD flags=AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM|AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY|(microphone?0:AUDCLNT_STREAMFLAGS_LOOPBACK);
+  WAVEFORMATEX format={};format.wFormatTag=WAVE_FORMAT_IEEE_FLOAT;format.nChannels=1;format.nSamplesPerSec=48000;format.wBitsPerSample=32;format.nBlockAlign=4;format.nAvgBytesPerSec=48000*format.nBlockAlign;
+  const DWORD flags=AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM|AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
   // Event-driven when the endpoint allows it; otherwise start over on a new
   // client and poll, as before.
   Handle event(initialize_with_event(result.client.Get(),flags,5000000,&format));
@@ -185,7 +140,7 @@ PreparedInput prepare_input(bool microphone,const std::string& uid,DWORD selecte
   }
   current();
   const auto owned_event=event.value;event.value=nullptr;
-  result.reader=std::make_unique<AsyncCapture>(std::move(result.client),channels,microphone,result.choice.uid,lifetime,nullptr,owned_event);
+  result.reader=std::make_unique<AsyncCapture>(std::move(result.client),1,true,result.choice.uid,lifetime,nullptr,owned_event);
   current();
   return result;
 }
@@ -462,7 +417,6 @@ int run(int argc,wchar_t** argv){
   check(CoInitializeEx(nullptr,COINIT_MULTITHREADED),"initialize product capture COM");
   if(argc==2&&std::wstring(argv[1])==L"--list-input-devices"){std::cout<<microphones().dump()<<std::endl;return 0;}
   if(argc==2&&std::wstring(argv[1])==L"--inspect-audio-state"){std::cout<<audio_inspection::snapshot().dump()<<std::endl;return 0;}
-  if(argc==2&&std::wstring(argv[1])==L"--list-capture-applications"){std::cout<<applications().dump()<<std::endl;return 0;}
   return CaptureSession(parse(argc,argv)).run();
 }
 } // namespace product
