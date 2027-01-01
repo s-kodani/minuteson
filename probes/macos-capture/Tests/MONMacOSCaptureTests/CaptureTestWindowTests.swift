@@ -262,7 +262,6 @@ final class CaptureTestWindowTests: XCTestCase, @unchecked Sendable {
     }
     for extra in [
       ["--duration", "5"], ["--until-stopped"], ["--input-level-owner", owner], flag,
-      ["--mode", "application", "--pid", "1234", "--backend", "coreaudio"],
     ] {
       XCTAssertThrowsError(try Options.parse(output + controls + flag + extra))
     }
@@ -365,29 +364,6 @@ final class CaptureTestWindowTests: XCTestCase, @unchecked Sendable {
     return stats
   }
 
-  func testSelectedApplicationTestRequiresTheExactProcessInstanceButLegacyProbesRemainValid() throws
-  {
-    let identity = CaptureApplicationIdentity(
-      pid: 1234, bundleIdentifier: "com.example.browser", launchTimeUs: 1_791_100_000_000_001)
-    let json = String(decoding: try JSONEncoder().encode(identity), as: UTF8.self)
-    let selected = [
-      "--output", "/tmp/mon-test-scope-options", "--stop-on-file", "--parent-pid", "2345",
-      "--microphone-uid", "USB mic", "--mode", "application", "--pid", "1234",
-    ]
-    XCTAssertNoThrow(try Options.parse(selected))
-    let flag = ["--five-second-test", owner, "--capture-format", "wav-v1"]
-    XCTAssertThrowsError(try Options.parse(selected + flag))
-    let options = try Options.parse(selected + flag + ["--application-identity", json])
-    XCTAssertEqual(options.duration, 5)
-    XCTAssertEqual(options.applicationIdentity, identity)
-    XCTAssertEqual(options.targetPIDs, [1234])
-    let different = CaptureApplicationIdentity(
-      pid: 1235, bundleIdentifier: identity.bundleIdentifier, launchTimeUs: identity.launchTimeUs)
-    let wrong = String(decoding: try JSONEncoder().encode(different), as: UTF8.self)
-    XCTAssertThrowsError(
-      try Options.parse(selected + flag + ["--application-identity", wrong]))
-  }
-
   func testSwiftFiveSecondWindowWritesOnlySelectedFramesAndExportsPrivateManifest() async throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
       "mon-capture-test-fixture-\(UUID().uuidString)", isDirectory: true)
@@ -414,9 +390,8 @@ final class CaptureTestWindowTests: XCTestCase, @unchecked Sendable {
         hostBeforeNs: 20_000_000_000, continuousNs: 20_000_000_010, utcMs: 1_700_000_019_000,
         hostAfterNs: 20_000_000_020))
     var manifest = Manifest(
-      schemaVersion: 4, scenario: "synthetic-five-second-test", captureMode: "system",
-      backend: "coreaudio", targetPID: nil, targetPIDs: [], targetApplicationName: nil,
-      targetBundleIdentifier: nil, startedAtUTC: "2023-11-14T22:13:20Z",
+      schemaVersion: 4, scenario: "synthetic-five-second-test", backend: "coreaudio",
+      startedAtUTC: "2023-11-14T22:13:20Z",
       requestedDurationSeconds: 5, osVersion: "synthetic", architecture: "arm64", state: "saved",
       microphone: microphone, system: system, errors: [])
     manifest.microphoneDeviceUID = "fixture-microphone"

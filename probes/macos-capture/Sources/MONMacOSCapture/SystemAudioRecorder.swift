@@ -7,7 +7,6 @@ import Foundation
 import ScreenCaptureKit
 
 final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
-  private enum AcquisitionError: Error { case applicationUnavailable }
   typealias Factory =
     @Sendable (SystemAudioRecorder, SystemAudioRecovery.Binding) async throws ->
     any SystemCaptureStream
@@ -35,27 +34,20 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
   private let testWindow: CaptureTestWindow?
   private let factory: Factory?
   private let now: @Sendable () -> Int64?
-  private let requireIdentity: @Sendable (CaptureApplicationIdentity) throws -> Void
   private let mayContinue: @Sendable () -> Bool
   private let inputEventObserver: InputEventJournal.Observer?
-  private let processFamily: CaptureProcessFamily?
   private var unreceivedObservationQueued = false
   /// PC 音声の時刻を最後に進めた時点（PCM を渡したとき、または時刻だけを進めたとき）に
   /// 接続中だったかと、その取得の世代。
   private var frontierConnection: (connected: Bool, epoch: UInt64)?
-  private(set) var targetApplicationName: String?
-  private(set) var targetBundleIdentifier: String?
 
   init(
     writer: any SystemTrackWriter, clock: CaptureClockDomain? = nil, levelsEnabled: Bool = false,
     testWindow: CaptureTestWindow? = nil, retries: Bool = false,
     backend: String = "screencapturekit",
     factory: Factory? = nil, now: @escaping @Sendable () -> Int64? = PCMInputLevel.nowNanoseconds,
-    requireIdentity: @escaping @Sendable (CaptureApplicationIdentity) throws -> Void =
-      CaptureApplications.current,
     mayContinue: @escaping @Sendable () -> Bool = { true },
-    inputEventObserver: InputEventJournal.Observer? = nil,
-    processFamily: CaptureProcessFamily? = nil
+    inputEventObserver: InputEventJournal.Observer? = nil
   ) {
     self.pcm = writer
     self.clock = clock
@@ -65,25 +57,18 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
     self.backend = backend
     self.factory = factory
     self.now = now
-    self.requireIdentity = requireIdentity
     self.mayContinue = mayContinue
     self.inputEventObserver = inputEventObserver
-    self.processFamily = processFamily
   }
 
-  private var applicationIdentity: CaptureApplicationIdentity?
-
-  func start(targetPID: pid_t?, applicationIdentity: CaptureApplicationIdentity? = nil) async throws
-  {
-    let policy = try SystemAudioRecovery(
-      targetPID: targetPID, applicationIdentity: applicationIdentity, retries: retries,
+  func start() async throws {
+    let policy = SystemAudioRecovery(
       observe: inputEventObserver, recoverFormatChanges: retries)
     let token = try lock.withLock {
       guard recovery == nil, !stopping else {
         throw ProbeError.capture("system start is already owned")
       }
       recovery = policy
-      self.applicationIdentity = applicationIdentity
       return try recovery!.begin(at: now() ?? -1)
     }
     defer { lock.withLock { recovery?.operationFinished(token) } }
@@ -113,21 +98,13 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
     }
   }
 
-  private func verifyIdentity(_ identity: CaptureApplicationIdentity) throws {
-    do { try requireIdentity(identity) } catch { throw AcquisitionError.applicationUnavailable }
-  }
-
   private func failureReason(_ error: Error) -> SystemInterruption {
-    if error is AcquisitionError { return .applicationUnavailable }
     if case ProbeError.permission = error { return .permissionUnavailable }
     return .restartFailed
   }
 
   private func acquire(_ token: SystemAudioRecovery.Binding) async throws {
     try requireOwned(token)
-    if let identity = lock.withLock({ recovery?.applicationIdentity }) {
-      try verifyIdentity(identity)
-    }
     let source: any SystemCaptureStream
     if let factory {
       source = try await factory(self, token)
@@ -136,9 +113,6 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
     }
     do {
       try requireOwned(token)
-      if let identity = lock.withLock({ recovery?.applicationIdentity }) {
-        try verifyIdentity(identity)
-      }
       try lock.withLock {
         guard !stopping, recovery?.owns(token) == true, stream == nil else {
           throw ProbeError.capture("system stream cannot replace an owned stream")
@@ -147,8 +121,6 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
         streamToken = token
         streamEnded = false
         captureStarted = true
-        targetApplicationName = source.applicationName
-        targetBundleIdentifier = source.bundleIdentifier
       }
     } catch {
       try? source.detach()
@@ -157,9 +129,6 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
     try requireOwned(token)
     try await source.start()
     try requireOwned(token)
-    if let identity = lock.withLock({ recovery?.applicationIdentity }) {
-      try verifyIdentity(identity)
-    }
     try lock.withLock {
       guard !stopping, stream === source, !streamEnded else {
         // A callback may fail before start() returns. Keep its recorded reason
@@ -175,24 +144,14 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
     -> any SystemCaptureStream
   {
     try requireOwned(token)
-    let (targetPID, applicationIdentity) = lock.withLock {
-      (recovery?.targetPID, recovery?.applicationIdentity)
-    }
-    if let applicationIdentity { try verifyIdentity(applicationIdentity) }
     if backend == "coreaudio" {
-      guard targetPID == nil || applicationIdentity != nil else {
-        throw ProbeError.capture("audio-only application capture requires its exact identity")
-      }
-      let scope = applicationIdentity.map(CoreAudioTapScope.application) ?? .system
       let allowed: @Sendable () -> Bool = { [weak self] in
         guard let self else { return false }
         return self.mayContinue()
           && self.lock.withLock { !self.stopping && self.recovery?.owns(token) == true }
       }
       return CoreAudioCaptureStream(
-        driver: NativeCoreAudioCaptureDriver(
-          scope: scope, processFamily: processFamily, mayContinue: allowed),
-        bundleIdentifier: applicationIdentity?.bundleIdentifier,
+        driver: NativeCoreAudioCaptureDriver(mayContinue: allowed),
         mayContinue: allowed,
         deliver: { [weak self] source, sample in
           self?.receive(from: source, sampleBuffer: sample)
@@ -206,34 +165,10 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
       throw CaptureFailureGuide.systemCaptureFailure(error)
     }
     try requireOwned(token)
-    if let applicationIdentity { try verifyIdentity(applicationIdentity) }
     guard let display = content.displays.first else {
       throw ProbeError.capture("no display available for system audio capture")
     }
-    let filter: SCContentFilter
-    var name: String?
-    var bundle: String?
-    if let targetPID {
-      let matches = content.applications.filter { $0.processID == targetPID }
-      guard matches.count == 1, let application = matches.first
-      else {
-        throw ProbeError.capture("selected process is not available in shareable applications")
-      }
-      name = application.applicationName
-      bundle = application.bundleIdentifier
-      if let applicationIdentity {
-        guard application.processID == applicationIdentity.pid,
-          application.bundleIdentifier == applicationIdentity.bundleIdentifier
-        else {
-          throw ProbeError.capture("shareable application does not match the confirmed identity")
-        }
-        try verifyIdentity(applicationIdentity)
-      }
-      filter = SCContentFilter(
-        display: display, including: [application], exceptingWindows: [])
-    } else {
-      filter = SCContentFilter(display: display, excludingWindows: [])
-    }
+    let filter = SCContentFilter(display: display, excludingWindows: [])
     let configuration = SCStreamConfiguration()
     configuration.width = 2
     configuration.height = 2
@@ -245,9 +180,7 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
     configuration.channelCount = 2
     let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
     try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
-    return ScreenCaptureStream(
-      stream: stream, output: self, applicationName: name, bundleIdentifier: bundle,
-      sampleHandlerQueue: queue)
+    return ScreenCaptureStream(stream: stream, output: self, sampleHandlerQueue: queue)
   }
 
   /// Never stop acquisition on its delegate/sample queue. Awaiting OS
@@ -280,25 +213,13 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
     }
   }
 
-  /// 対象アプリの終了と PID の再利用は、ここ（制御ループ）とタップの監視で確かめる。
-  /// 音声パケットの経路は、その結果の回復状態だけを読む。
+  /// 制御ループが呼ぶ。切断した PC 音声の取り直しと、応答しない取得の打ち切りを進める。
   func maintain() {
     guard mayContinue(),
       lock.withLock({
         !stopping && clockRecoveryRequest == nil && pcm.stats.captureFailure == nil
       })
     else { return }
-    if let identity = lock.withLock({ applicationIdentity }) {
-      do { try requireIdentity(identity) } catch {
-        lock.withLock {
-          recovery?.interrupt(.applicationUnavailable, unavailable: true)
-          pcm.invalidateLevels()
-          if !retries, testWindow == nil || testWindow?.accepting == true {
-            pcm.recordFailure(error)
-          }
-        }
-      }
-    }
     guard retries else { return }
     guard let now = now() else { return }
     lock.withLock {
@@ -324,7 +245,6 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
         do {
           try await retireStream()
           try requireOwned(token)
-          if let identity = lock.withLock({ applicationIdentity }) { try verifyIdentity(identity) }
           try await acquire(token)
         } catch {
           lock.withLock {
@@ -443,7 +363,7 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
       }
       clockRecoveryRequest = nil
     }
-    // The normal single-flight path verifies the same frozen application scope.
+    // Reacquire through the normal single-flight path.
     maintain()
   }
 
@@ -588,10 +508,6 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
   /// `lock` を保持して呼ぶ。位置の直前の更新が、同じ世代の取得が接続中のものか。
   private func frontierWasConnected(epoch: UInt64) -> Bool {
     frontierConnection.map { $0.connected && $0.epoch == epoch } == true
-  }
-
-  func confirmedScope() -> (pid_t?, CaptureApplicationIdentity?) {
-    lock.withLock { (recovery?.targetPID, recovery?.applicationIdentity) }
   }
 
   func stream(

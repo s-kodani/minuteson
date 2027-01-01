@@ -38,7 +38,7 @@ final class CaptureQueueTests: XCTestCase {
     let writer = try LiveWavSession(output: root, owner: owner, commits: commits)
     _ = try RawRecordingSegments(
       owner: owner, lane: "system", commits: commits, wavSession: writer)
-    let driver = NativeCoreAudioCaptureDriver(scope: .system, hal: NoOverloadHAL())
+    let driver = NativeCoreAudioCaptureDriver(hal: NoOverloadHAL())
     _ = CoreAudioCaptureStream(driver: driver, deliver: { _, _ in }, ended: { _, _ in })
 
     let expected: [String: DispatchQoS.QoSClass] = [
@@ -72,7 +72,6 @@ private final class NoOverloadHAL: CoreAudioTapHAL, @unchecked Sendable {
   func format(_ tap: AudioObjectID) throws -> AudioStreamBasicDescription {
     AudioStreamBasicDescription()
   }
-  func processPID(_ object: AudioObjectID) throws -> pid_t { 0 }
   func alive(_ device: AudioObjectID) throws -> UInt32 { 1 }
   func createIO(_ device: AudioObjectID, queue: DispatchQueue, block: @escaping AudioDeviceIOBlock)
     throws -> AudioDeviceIOProcID

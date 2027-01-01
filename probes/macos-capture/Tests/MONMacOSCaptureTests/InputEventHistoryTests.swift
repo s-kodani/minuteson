@@ -17,7 +17,7 @@ final class InputEventHistoryTests: XCTestCase {
   }
 
   private func system() throws -> SystemAudioRecovery {
-    var sys = try SystemAudioRecovery(targetPID: nil, applicationIdentity: nil, retries: true)
+    var sys = SystemAudioRecovery()
     let token = try sys.begin(at: 1)
     try sys.activate(token)
     sys.operationFinished(token)

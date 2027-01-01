@@ -2,5 +2,5 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>NSMicrophoneUsageDescription</key><string>MinutesOnの会議記録で、ご自身のマイク音声を保存するために使用します。</string>
-  <key>NSAudioCaptureUsageDescription</key><string>MinutesOnの会議記録で、選択した会議アプリまたはPC全体の音声を保存するために使用します。</string>
+  <key>NSAudioCaptureUsageDescription</key><string>MinutesOnの会議記録で、PC全体の音声を保存するために使用します。画面は取得しません。</string>
 </dict></plist>

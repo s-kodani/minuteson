@@ -10,27 +10,16 @@ struct Options {
   let output: URL
   let duration: TimeInterval?
   let scenario: String
-  let mode: String
   let backend: String
-  let targetPIDs: [pid_t]
   let stopOnFile: Bool
   let parentPID: pid_t?
   var microphoneUID: String? = nil
-  var applicationIdentity: CaptureApplicationIdentity? = nil
   var inputLevelOwner: String? = nil
   var publishesInputStatus: Bool {
     duration == nil && captureTestOwner == nil && inputLevelOwner != nil
   }
-  // Bounded multi-PID tap probes retain their independent measurement path.
-  // The application and its five-second test use the shared owned writer.
-  var usesStandaloneTapProbe: Bool {
-    backend == "coreaudio" && !targetPIDs.isEmpty && applicationIdentity == nil
-  }
-  var recoversInputs: Bool {
-    duration == nil && captureTestOwner == nil && !usesStandaloneTapProbe
-      && (targetPIDs.isEmpty || applicationIdentity != nil)
-  }
-  var recoversCaptureClock: Bool { publishesInputStatus && recoversInputs }
+  var recoversInputs: Bool { duration == nil && captureTestOwner == nil }
+  var recoversCaptureClock: Bool { publishesInputStatus }
   // Creating the tap aggregate may notify existing microphone engines. A
   // private test opens no save window until both explicitly requested inputs
   // are ready, so prepare its tap before activating the microphone.
@@ -47,13 +36,10 @@ struct Options {
     var durationSpecified = false
     var untilStopped = false
     var scenario = "manual"
-    var mode = "system"
     var backend = "screencapturekit"
-    var targetPIDs: [pid_t] = []
     var stopOnFile = false
     var parentPID: pid_t?
     var microphoneUID: String?
-    var applicationIdentity: CaptureApplicationIdentity?
     var inputLevelOwner: String?
     var captureTestOwner: String?
     var captureTestLeaseFD: Int32?
@@ -63,7 +49,7 @@ struct Options {
     var index = 0
     while index < arguments.count {
       let argument = arguments[index]
-      if argument != "--pid", !seen.insert(argument).inserted {
+      if !seen.insert(argument).inserted {
         throw ProbeError.usage("duplicate argument: \(argument)")
       }
       switch argument {
@@ -94,18 +80,6 @@ struct Options {
           throw ProbeError.usage("--scenario requires an ID")
         }
         scenario = arguments[index]
-      case "--mode":
-        index += 1
-        guard index < arguments.count, ["system", "application"].contains(arguments[index]) else {
-          throw ProbeError.usage("--mode must be system or application")
-        }
-        mode = arguments[index]
-      case "--pid":
-        index += 1
-        guard index < arguments.count, let value = pid_t(arguments[index]), value > 0 else {
-          throw ProbeError.usage("--pid must be a positive process ID")
-        }
-        targetPIDs.append(value)
       case "--backend":
         index += 1
         guard index < arguments.count,
@@ -120,15 +94,6 @@ struct Options {
           InputDevices.validUID(arguments[index])
         else { throw ProbeError.usage("--microphone-uid requires one valid device UID") }
         microphoneUID = arguments[index]
-      case "--application-identity":
-        index += 1
-        guard index < arguments.count, applicationIdentity == nil,
-          arguments[index].utf8.count <= 4096
-        else { throw ProbeError.usage("--application-identity requires one bounded JSON identity") }
-        let parsed = try JSONDecoder().decode(
-          CaptureApplicationIdentity.self, from: Data(arguments[index].utf8))
-        guard parsed.valid else { throw ProbeError.usage("application identity is invalid") }
-        applicationIdentity = parsed
       case "--stop-on-file":
         stopOnFile = true
       case "--input-level-owner":
@@ -166,25 +131,6 @@ struct Options {
       index += 1
     }
     guard let output else { throw ProbeError.usage("--output is required") }
-    if mode == "application" && targetPIDs.isEmpty {
-      throw ProbeError.usage("at least one --pid is required for application mode")
-    }
-    if mode == "system" && !targetPIDs.isEmpty {
-      throw ProbeError.usage("--pid is only valid for application mode")
-    }
-    if backend == "screencapturekit" && targetPIDs.count > 1 {
-      throw ProbeError.usage("multiple --pid values require the coreaudio backend")
-    }
-    if Set(targetPIDs).count != targetPIDs.count {
-      throw ProbeError.usage("duplicate --pid values are not allowed")
-    }
-    if let identity = applicationIdentity {
-      guard mode == "application", targetPIDs == [identity.pid]
-      else {
-        throw ProbeError.usage(
-          "application identity requires the exact target PID")
-      }
-    }
     if parentPID != nil && !stopOnFile {
       throw ProbeError.usage("--parent-pid requires --stop-on-file")
     }
@@ -197,11 +143,10 @@ struct Options {
     }
     if let captureTestOwner {
       guard stopOnFile, parentPID != nil, microphoneUID != nil,
-        !durationSpecified, !untilStopped, inputLevelOwner == nil,
-        mode == "system" || applicationIdentity != nil
+        !durationSpecified, !untilStopped, inputLevelOwner == nil
       else {
         throw ProbeError.usage(
-          "five-second test requires stop control, parent PID, microphone UID and exact application identity when selected; duration, until-stopped and input-level-owner are not accepted"
+          "five-second test requires stop control, parent PID and microphone UID; duration, until-stopped and input-level-owner are not accepted"
         )
       }
       duration = 5
@@ -211,9 +156,7 @@ struct Options {
       throw ProbeError.usage("an inherited test lease is only valid for a five-second test")
     }
     if captureFormat != nil {
-      guard inputLevelOwner != nil, untilStopped || captureTestOwner != nil,
-        !(backend == "coreaudio" && !targetPIDs.isEmpty && applicationIdentity == nil)
-      else {
+      guard inputLevelOwner != nil, untilStopped || captureTestOwner != nil else {
         throw ProbeError.usage("wav-v1 requires an owned recording or five-second test")
       }
     }
@@ -233,8 +176,8 @@ struct Options {
       output: captureFormat == "wav-v1" ? output : output.standardizedFileURL,
       duration: untilStopped ? nil : duration,
       scenario: scenario,
-      mode: mode, backend: backend, targetPIDs: targetPIDs, stopOnFile: stopOnFile,
-      parentPID: parentPID, microphoneUID: microphoneUID, applicationIdentity: applicationIdentity,
+      backend: backend, stopOnFile: stopOnFile,
+      parentPID: parentPID, microphoneUID: microphoneUID,
       inputLevelOwner: inputLevelOwner, captureTestOwner: captureTestOwner,
       captureTestLeaseFD: captureTestLeaseFD, captureFormat: captureFormat,
       generationLease: generationLease)

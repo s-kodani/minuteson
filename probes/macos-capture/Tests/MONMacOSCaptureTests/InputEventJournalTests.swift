@@ -73,10 +73,9 @@ final class InputEventJournalTests: XCTestCase {
   func testPolicyTransitionsAreRetainedWithoutHeartbeatAndSealedWithoutRendering() throws {
     let output = try directory()
     defer { try? FileManager.default.removeItem(at: output) }
-    let journal = try InputEventJournal(output: output, owner: owner, supportsSystem: true)
+    let journal = try InputEventJournal(output: output, owner: owner)
     var mic = try mic(journal)
-    var sys = try SystemAudioRecovery(
-      targetPID: nil, applicationIdentity: nil, retries: true, observe: journal.observer(.system))
+    var sys = SystemAudioRecovery(observe: journal.observer(.system))
     let first = try sys.begin(at: 1)
     try sys.activate(first)
     sys.operationFinished(first)
@@ -132,7 +131,7 @@ final class InputEventJournalTests: XCTestCase {
     let gate = JournalGate()
     gate.hold()
     let journal = try InputEventJournal(
-      output: output, owner: owner, supportsSystem: false, beforeWrite: { gate.write() })
+      output: output, owner: owner, beforeWrite: { gate.write() })
     var policy = try mic(journal)
     XCTAssertEqual(gate.entered.wait(timeout: .now() + 2), .success)
     // Writer is definitely stalled. These synchronous mutations must finish
@@ -151,15 +150,16 @@ final class InputEventJournalTests: XCTestCase {
     XCTAssertEqual(history["lastSequence"] as? Int, 400)
     XCTAssertEqual(history["droppedThrough"] as? Int, 336)
     XCTAssertEqual((history["events"] as? [Any])?.count, 64)
-    XCTAssertTrue(report["system"] is NSNull)
-    XCTAssertTrue(report["systemHistory"] is NSNull)
+    // PC 音声の遷移がなくても、そのレーンは停止として残る。
+    XCTAssertEqual((report["system"] as? [String: Any])?["state"] as? String, "stopped")
+    XCTAssertEqual((report["systemHistory"] as? [String: Any])?["lastSequence"] as? Int, 0)
   }
 
   func testUnexpectedLinkOrModifiedLeafIsRetainedWithoutClaimingCommit() throws {
     for kind in ["symlink", "hardlink", "modified"] {
       let output = try directory()
       defer { try? FileManager.default.removeItem(at: output) }
-      let journal = try InputEventJournal(output: output, owner: owner, supportsSystem: false)
+      let journal = try InputEventJournal(output: output, owner: owner)
       var policy = try mic(journal)
       try journal.flush()
       let leaf = output.appendingPathComponent("input-events.json")
@@ -193,8 +193,8 @@ final class InputEventJournalTests: XCTestCase {
     let output = root.appendingPathComponent("recording", isDirectory: true)
     let moved = root.appendingPathComponent("retained", isDirectory: true)
     try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
-    let journal = try InputEventJournal(output: output, owner: owner, supportsSystem: false)
-    XCTAssertThrowsError(try InputEventJournal(output: output, owner: owner, supportsSystem: false))
+    let journal = try InputEventJournal(output: output, owner: owner)
+    XCTAssertThrowsError(try InputEventJournal(output: output, owner: owner))
     try FileManager.default.moveItem(at: output, to: moved)
     try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
     let marker = Data("foreign replacement".utf8)
@@ -207,13 +207,13 @@ final class InputEventJournalTests: XCTestCase {
     XCTAssertEqual((report["microphoneHistory"] as? [String: Any])?["lastSequence"] as? Int, 2)
     let alias = root.appendingPathComponent("alias", isDirectory: true)
     try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: moved)
-    XCTAssertThrowsError(try InputEventJournal(output: alias, owner: owner, supportsSystem: false))
+    XCTAssertThrowsError(try InputEventJournal(output: alias, owner: owner))
   }
 
   func testInvalidOrBackwardsHistoryPoisonsRetentionWithoutRenumbering() throws {
     let output = try directory()
     defer { try? FileManager.default.removeItem(at: output) }
-    let journal = try InputEventJournal(output: output, owner: owner, supportsSystem: false)
+    let journal = try InputEventJournal(output: output, owner: owner)
     var policy = try mic(journal)
     let old = policy.status
     try cycle(&policy)
@@ -231,7 +231,7 @@ final class InputEventJournalTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: output) }
     let failure = JournalFailure()
     let journal = try InputEventJournal(
-      output: output, owner: owner, supportsSystem: false, beforeWrite: { try failure.write() })
+      output: output, owner: owner, beforeWrite: { try failure.write() })
     var policy = try mic(journal)
     XCTAssertThrowsError(try journal.flush())
     XCTAssertEqual(policy.status.state, "connected")
@@ -256,7 +256,7 @@ final class InputEventJournalTests: XCTestCase {
     let gate = JournalGate()
     gate.hold()
     let journal = try InputEventJournal(
-      output: output, owner: owner, supportsSystem: false, beforeWrite: { gate.write() })
+      output: output, owner: owner, beforeWrite: { gate.write() })
     XCTAssertEqual(journal.persistence().state, "confirmed")
     var policy = try mic(journal)
     XCTAssertEqual(gate.entered.wait(timeout: .now() + 2), .success)
@@ -390,7 +390,7 @@ final class InputEventJournalTests: XCTestCase {
     let output = URL(fileURLWithPath: path, isDirectory: true)
     let gate = JournalGate()
     let journal = try InputEventJournal(
-      output: output, owner: owner, supportsSystem: false, beforeWrite: { gate.write() })
+      output: output, owner: owner, beforeWrite: { gate.write() })
     var policy = try mic(journal)
     try cycle(&policy)
     try journal.flush()

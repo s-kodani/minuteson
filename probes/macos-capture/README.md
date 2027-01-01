@@ -1,6 +1,6 @@
 # macOS 二系統録音プローブ
 
-MinutesOnの録音ヘルパーとして、マイクを入力専用のAUHAL、PCの再生音をScreenCaptureKitまたはCore Audio Tapsで取得する。時間を指定したプローブは入力別のCAF（非圧縮PCM）へ保存し、通常の会議録音と5秒テストは[録音仕様](../../docs/spec/recording.md)に従ってWAVへ保存する。ScreenCaptureKitは全体・単一アプリ、Core Audio Tapsは指定した複数のAudio Processを対象にする。会議サービス固有APIには依存しない。両方式を同じ条件で比べ、権限・同期・欠損と対象外音声の混入を確認する。
+MinutesOnの録音ヘルパーとして、マイクを入力専用のAUHAL、PCの再生音をScreenCaptureKitまたはCore Audio Tapsで取得する。時間を指定したプローブは入力別のCAF（非圧縮PCM）へ保存し、通常の会議録音と5秒テストは[録音仕様](../../docs/spec/recording.md)に従ってWAVへ保存する。録音の範囲は常にPC全体とマイクで、対象のアプリやプロセスは指定できない。PC音声は、どちらの取得方式でも録音ヘルパー自身を除いて取得する。会議サービス固有APIには依存しない。両方式を同じ条件で比べ、権限・同期・欠損を確認する。
 
 マイク用AUHALは入力のbus 1を有効、出力のbus 0を無効にしてから選択したデバイスへ接続する。録音用に出力ストリームを開始せず、OSの既定出力や出力形式を設定しない。Bluetooth機器側の通話プロファイル変更自体を防ぐものではないため、同じBluetooth機器をマイク・スピーカーに使う構成と、出力先を切り替える構成を実機で確認する。
 
@@ -27,23 +27,10 @@ Core Audio Tapsの権限説明には`NSAudioCaptureUsageDescription`が必要な
 .build/MONCaptureProbe.app/Contents/MacOS/mon-macos-capture \
   --output /absolute/path/to/run-directory \
   --duration 30 \
-  --mode system \
   --scenario macos-meet-chrome-system-headset
 ```
 
-選択可能なアプリとPIDを表示し、アプリ録音を実行する:
-
-```sh
-.build/MONCaptureProbe.app/Contents/MacOS/mon-macos-capture --list-apps
-.build/MONCaptureProbe.app/Contents/MacOS/mon-macos-capture \
-  --output /absolute/path/to/another-empty-run-directory \
-  --duration 30 --mode application --pid 1234 \
-  --scenario macos-meet-chrome-application-headset
-```
-
-出力先は新規または空のディレクトリを指定する。既存の録音を上書きしない。アプリ選択はScreenCaptureKitの`SCRunningApplication`に一致する単一アプリであり、ブラウザの特定タブや子プロセスを漏れなく含む保証はない。Chrome・Edge・Zoom・Teamsの各構成で、意図した音が取得できるかを実測する。
-
-Core Audio Taps方式では、現在音声を扱っているプロセスのPIDを列挙して必要なものを複数指定する。子プロセスが後から開始された場合は今回のタップに自動追加されない。ブラウザの実行構成ごとに対象PIDを確認する。
+出力先は新規または空のディレクトリを指定する。既存の録音を上書きしない。PC音声の取得方式は`--backend screencapturekit|coreaudio`で選ぶ（省略時はscreencapturekit）。Chrome・Edge・Zoom・Teamsの各構成で、意図した音が取得できるかを実測する。
 
 時間を指定した検証で明示停止も受け付ける場合は`--stop-on-file`を付ける。このモードでは`--duration`（省略時30秒）を上限として録音し、出力ディレクトリ内に`stop.request`が作成されると、通常の監視間隔約200msで停止・CAF確定を開始する。停止完了までの時間を保証する値ではない。ファイルを置くだけで録音成功にはならず、プロセス終了と`manifest.json`の`state`、両CAFの検証を待つ。既定動作は従来どおり指定時間で停止する。
 
@@ -52,15 +39,6 @@ Tauriからの会議録音は`--until-stopped --stop-on-file --parent-pid <親PI
 既存の署名済みヘルパーを使う開発環境では、アプリとヘルパーを同じソースへ再ビルドする。古いヘルパーは新しい引数を拒否するため、以前のバイナリで制限撤廃を検証したことにはならない。
 
 会議録音の時刻・欠損・保存確定と入力再取得の動作は[録音仕様](../../docs/spec/recording.md)を参照してください。manifestの形式と製品側の受入れを揃え、合成プローブの成功と実機の同期精度は分けて確認します。
-
-```sh
-.build/MONCaptureProbe.app/Contents/MacOS/mon-macos-capture --list-audio-processes
-.build/MONCaptureProbe.app/Contents/MacOS/mon-macos-capture \
-  --output /absolute/path/to/coreaudio-run-directory \
-  --duration 30 --mode application --backend coreaudio \
-  --pid 1234 --pid 5678 \
-  --scenario macos-meet-chrome-application-headset
-```
 
 初回はmacOSの「画面とシステムオーディオ録音」とマイク権限が必要になる。拒否した場合は録音済みと扱わず、`manifest.json`の状態と標準エラーを確認する。
 ScreenCaptureKitの停止でエラーが出た場合も、受信済みCAFの確定を試みた後に`state: failed`とする。ファイルが残っていても合格扱いせず、形式・長さと末尾欠損を実機で確認する。
@@ -73,4 +51,4 @@ ScreenCaptureKitの停止でエラーが出た場合も、受信済みCAFの確�
 
 4時間の録音ではWAVのサイズ上限を超える場合があるため、macOSプローブはCAFを使う。
 
-Core Audio Tapsのソースとビルドだけでは、音声を正しく取得した証明にならない。両方式で録音結果・音質・アプリ外音声の混入を実測し、別々に記録する。
+Core Audio Tapsのソースとビルドだけでは、音声を正しく取得した証明にならない。両方式で録音結果・音質を実測し、別々に記録する。

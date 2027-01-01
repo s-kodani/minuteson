@@ -41,7 +41,6 @@ final class SilentTapHAL: CoreAudioTapHAL, @unchecked Sendable {
   private var failedPhase: String?
   private var events: [String] = []
   private var resources: Set<String> = []
-  private var selectedPID: pid_t = 123
   private var changedFormat = false
   private var startResult: OSStatus = noErr
   private var stopResult: OSStatus = noErr
@@ -85,7 +84,6 @@ final class SilentTapHAL: CoreAudioTapHAL, @unchecked Sendable {
       return outputRunning
     }
   }
-  var changePIDDuringIOCreation = false
   func fail(_ phase: String?) { lock.withLock { failedPhase = phase } }
   func setStartStatus(_ value: OSStatus) { lock.withLock { startResult = value } }
   func setStopStatus(_ value: OSStatus) { lock.withLock { stopResult = value } }
@@ -130,27 +128,13 @@ final class SilentTapHAL: CoreAudioTapHAL, @unchecked Sendable {
     )!
     return format.streamDescription.pointee
   }
-  func processPID(_ object: AudioObjectID) throws -> pid_t {
-    try lock.withLock {
-      if let catalog {
-        guard let row = catalog.first(where: { $0.objectID == object }) else {
-          throw ProbeError.capture("object exited")
-        }
-        return row.pid
-      }
-      return selectedPID
-    }
-  }
   func alive(_ device: AudioObjectID) throws -> UInt32 { 1 }
   func createIO(
     _ device: AudioObjectID, queue: DispatchQueue,
     block: @escaping AudioDeviceIOBlock
   ) throws -> AudioDeviceIOProcID {
     try phase("io")
-    lock.withLock {
-      resources.insert("io")
-      if changePIDDuringIOCreation { selectedPID = 456 }
-    }
+    _ = lock.withLock { resources.insert("io") }
     return { _, _, _, _, _, _, _ in noErr }
   }
   func start(_ device: AudioObjectID, io: AudioDeviceIOProcID) -> OSStatus {
@@ -180,14 +164,11 @@ final class SilentTapHAL: CoreAudioTapHAL, @unchecked Sendable {
 }
 
 final class CoreAudioNativeOwnershipTests: XCTestCase, @unchecked Sendable {
-  private let identity = CaptureApplicationIdentity(
-    pid: 123, bundleIdentifier: "com.example.confirmed", launchTimeUs: 1_791_100_000_000_001)
-
   func testEveryPartialInitializationIsCleanedInOwnershipOrderWithoutHardware() throws {
     for phase in ["tap", "uid", "aggregate", "format", "io", "start"] {
       let hal = SilentTapHAL()
       hal.fail(phase)
-      let driver = NativeCoreAudioCaptureDriver(scope: .system, hal: hal)
+      let driver = NativeCoreAudioCaptureDriver(hal: hal)
       XCTAssertThrowsError(try driver.start(sample: { _ in }, failure: { _ in }), phase)
       try driver.stop()
       try driver.detach()
@@ -207,7 +188,7 @@ final class CoreAudioNativeOwnershipTests: XCTestCase, @unchecked Sendable {
 
   func testStopFailureRetainsLiveIOAndPreventsAggregateDestruction() throws {
     let hal = SilentTapHAL()
-    let driver = NativeCoreAudioCaptureDriver(scope: .system, hal: hal)
+    let driver = NativeCoreAudioCaptureDriver(hal: hal)
     try driver.start(sample: { _ in }, failure: { _ in })
     hal.setStopStatus(kAudioHardwareUnspecifiedError)
     XCTAssertThrowsError(try driver.stop())
@@ -224,7 +205,7 @@ final class CoreAudioNativeOwnershipTests: XCTestCase, @unchecked Sendable {
   {
     for phase in ["destroyIO", "destroyAggregate", "destroyTap"] {
       let hal = SilentTapHAL()
-      let driver = NativeCoreAudioCaptureDriver(scope: .system, hal: hal)
+      let driver = NativeCoreAudioCaptureDriver(hal: hal)
       try driver.start(sample: { _ in }, failure: { _ in })
       hal.fail(phase)
       if phase == "destroyIO" {
@@ -250,7 +231,7 @@ final class CoreAudioNativeOwnershipTests: XCTestCase, @unchecked Sendable {
   func testExplicitPermissionFailureKeepsOriginalReasonAndStillCleansOnlyOwnedResources() throws {
     let hal = SilentTapHAL()
     hal.setStartStatus(kAudioDevicePermissionsError)
-    let driver = NativeCoreAudioCaptureDriver(scope: .system, hal: hal)
+    let driver = NativeCoreAudioCaptureDriver(hal: hal)
     do {
       try driver.start(sample: { _ in }, failure: { _ in })
       XCTFail("permission rejection")
@@ -266,7 +247,7 @@ final class CoreAudioNativeOwnershipTests: XCTestCase, @unchecked Sendable {
 
   func testNotRunningErrorCannotProveStopForAStartedAcquisition() throws {
     let hal = SilentTapHAL()
-    let driver = NativeCoreAudioCaptureDriver(scope: .system, hal: hal)
+    let driver = NativeCoreAudioCaptureDriver(hal: hal)
     try driver.start(sample: { _ in }, failure: { _ in })
     hal.setStopStatus(kAudioHardwareNotRunningError)
     XCTAssertThrowsError(try driver.stop())
@@ -276,58 +257,12 @@ final class CoreAudioNativeOwnershipTests: XCTestCase, @unchecked Sendable {
     try driver.detach()
   }
 
-  func testReusedAudioObjectCannotStartOrFallbackToGlobalCapture() throws {
-    let hal = SilentTapHAL()
-    hal.changePIDDuringIOCreation = true
-    let driver = NativeCoreAudioCaptureDriver(
-      scope: .application(identity), hal: hal,
-      requireIdentity: { _ in })
-    XCTAssertThrowsError(try driver.start(sample: { _ in }, failure: { _ in }))
-    XCTAssertFalse(hal.trace.contains("start"))
-    try driver.stop()
-    try driver.detach()
-    XCTAssertTrue(hal.owned.isEmpty)
-  }
-
   func testCancelledPreparationNeverStartsNativeIOOrRequestsAudioPermission() throws {
     let hal = SilentTapHAL()
     let driver = NativeCoreAudioCaptureDriver(
-      scope: .system, hal: hal,
-      mayContinue: { !hal.trace.contains("io") })
+      hal: hal, mayContinue: { !hal.trace.contains("io") })
     XCTAssertThrowsError(try driver.start(sample: { _ in }, failure: { _ in }))
     XCTAssertFalse(hal.trace.contains("start"))
-    try driver.stop()
-    try driver.detach()
-    XCTAssertTrue(hal.owned.isEmpty)
-  }
-
-  func testChildOnlyTapAndNewDescendantSignalSerializedRecoveryWithoutGlobalFallback() async throws
-  {
-    let catalog = FamilyCatalog()
-    catalog.set([
-      CaptureProcess(pid: 123, parentPID: 1, launchTimeUs: 100),
-      CaptureProcess(pid: 456, parentPID: 123, launchTimeUs: 101),
-    ])
-    let hal = SilentTapHAL()
-    hal.setCatalog([(456, 22), (999, 23)])
-    let driver = NativeCoreAudioCaptureDriver(
-      scope: .application(catalog.root), hal: hal, processFamily: catalog.family(),
-      requireIdentity: catalog.require)
-    let changed = expectation(description: "descendant audio set changed")
-    try driver.start(
-      sample: { _ in XCTFail("no actual audio") },
-      failure: { error in
-        XCTAssertTrue(String(describing: error).contains("audio processes changed"))
-        changed.fulfill()
-      })
-    XCTAssertEqual(hal.selectedObjects, [22])
-    catalog.set([
-      CaptureProcess(pid: 123, parentPID: 1, launchTimeUs: 100),
-      CaptureProcess(pid: 456, parentPID: 123, launchTimeUs: 101),
-      CaptureProcess(pid: 789, parentPID: 123, launchTimeUs: 102),
-    ])
-    hal.setCatalog([(456, 22), (789, 24), (999, 23)])
-    await fulfillment(of: [changed], timeout: 2)
     try driver.stop()
     try driver.detach()
     XCTAssertTrue(hal.owned.isEmpty)
@@ -335,7 +270,7 @@ final class CoreAudioNativeOwnershipTests: XCTestCase, @unchecked Sendable {
 
   func testFormatChangeNotifiesRecoveryWithoutReadingOrRequestingScreenPermission() async throws {
     let hal = SilentTapHAL()
-    let driver = NativeCoreAudioCaptureDriver(scope: .system, hal: hal)
+    let driver = NativeCoreAudioCaptureDriver(hal: hal)
     let failed = expectation(description: "format change")
     try driver.start(
       sample: { _ in XCTFail("mock HAL supplies no actual PCM") },
@@ -351,8 +286,8 @@ final class CoreAudioNativeOwnershipTests: XCTestCase, @unchecked Sendable {
   }
 
   /// 再生の有無は、IO の外の監視が OS の情報（プロセスの出力 IO）から読み、配達のキューを待たない。
-  /// アプリ指定では選んだ対象だけ、PC 全体では全プロセスを見る。読めなければ不明（nil）。
-  func testPlaybackEvidenceIsReadByTheMonitorFromTheSelectedProcessesOnly() async throws {
+  /// PC 全体の取得は自プロセスだけを除き、再生の有無も残りの全プロセスを見る。読めなければ不明（nil）。
+  func testPlaybackEvidenceIsReadByTheMonitorFromEveryOtherProcess() async throws {
     func wait(_ driver: NativeCoreAudioCaptureDriver, _ value: Bool?) async throws {
       let deadline = ContinuousClock.now.advanced(by: .seconds(3))
       while driver.playingOutput != value, ContinuousClock.now < deadline {
@@ -360,39 +295,30 @@ final class CoreAudioNativeOwnershipTests: XCTestCase, @unchecked Sendable {
       }
       XCTAssertEqual(driver.playingOutput, value)
     }
-    let application = SilentTapHAL()
-    application.setOutputRunning(true)
-    let scoped = NativeCoreAudioCaptureDriver(
-      scope: .application(identity), hal: application, requireIdentity: { _ in })
-    try scoped.start(sample: { _ in }, failure: { _ in })
-    XCTAssertNil(scoped.playingOutput, "not read before the first monitor tick")
-    try await wait(scoped, true)
-    application.setOutputRunning(false)
-    try await wait(scoped, false)
-    application.setOutputRunning(nil)
-    try await wait(scoped, nil)
-    XCTAssertTrue(
-      application.outputQueries.allSatisfy { $0 == [21] }, "\(application.outputQueries)")
-    try scoped.stop()
-    try scoped.detach()
-    XCTAssertNil(scoped.playingOutput)
-
-    let global = SilentTapHAL()
-    global.setOutputRunning(true)
-    let system = NativeCoreAudioCaptureDriver(scope: .system, hal: global)
-    try system.start(sample: { _ in }, failure: { _ in })
-    try await wait(system, true)
-    XCTAssertTrue(
-      global.outputQueries.allSatisfy { $0 == [21, 22] }, "\(global.outputQueries)")
-    try system.stop()
-    try system.detach()
+    let hal = SilentTapHAL()
+    let rows: [(pid: pid_t, objectID: AudioObjectID)] = [(123, 21), (456, 22), (getpid(), 23)]
+    hal.setCatalog(rows)
+    hal.setOutputRunning(true)
+    let driver = NativeCoreAudioCaptureDriver(hal: hal)
+    try driver.start(sample: { _ in }, failure: { _ in })
+    XCTAssertEqual(hal.selectedObjects, [23], "the tap excludes only this process")
+    XCTAssertNil(driver.playingOutput, "not read before the first monitor tick")
+    try await wait(driver, true)
+    hal.setOutputRunning(false)
+    try await wait(driver, false)
+    hal.setOutputRunning(nil)
+    try await wait(driver, nil)
+    XCTAssertTrue(hal.outputQueries.allSatisfy { $0 == [21, 22] }, "\(hal.outputQueries)")
+    try driver.stop()
+    try driver.detach()
+    XCTAssertNil(driver.playingOutput)
   }
 
   /// HAL の kAudioDeviceProcessorOverload の通知を数え（IO スレッドでは数えるだけ）、取得の停止で
   /// 登録を解除する。通知を受ける対象は、タップを含む集約デバイス。
   func testProcessorOverloadNotificationsAreCountedAndTheObserverIsRemoved() throws {
     let hal = SilentTapHAL()
-    let driver = NativeCoreAudioCaptureDriver(scope: .system, hal: hal)
+    let driver = NativeCoreAudioCaptureDriver(hal: hal)
     try driver.start(sample: { _ in }, failure: { _ in })
     XCTAssertEqual(hal.overloadDevices, [41])
     XCTAssertEqual(driver.processorOverloads, 0)

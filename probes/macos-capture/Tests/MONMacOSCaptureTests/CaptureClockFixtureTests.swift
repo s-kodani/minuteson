@@ -43,8 +43,8 @@ final class CaptureClockFixtureTests: XCTestCase, @unchecked Sendable {
     microphone.microphoneRecovery = .init(
       state: "stopped", sourceEpoch: 0, interruptions: 1, reason: "permission_unavailable")
     var manifest = Manifest(
-      schemaVersion: 4, scenario: "synthetic-pc-only", captureMode: "system",
-      backend: "screencapturekit", targetPID: nil, targetPIDs: [], startedAtUTC: "synthetic",
+      schemaVersion: 4, scenario: "synthetic-pc-only", backend: "screencapturekit",
+      startedAtUTC: "synthetic",
       requestedDurationSeconds: nil, osVersion: "synthetic", architecture: "arm64", state: "saved",
       microphone: microphone, system: system.stats, errors: [], recordingOwnerId: owner)
     try manifest.finalizeStoppedClock(
@@ -179,8 +179,7 @@ final class CaptureClockFixtureTests: XCTestCase, @unchecked Sendable {
     system.recordSavedClock(
       clock.observe(hostTicks: UInt64(origin + 255_000_000)), frames: 2400, sourceFrame: nil)
     var manifest = Manifest(
-      schemaVersion: 4, scenario: "synthetic-clock-proof", captureMode: "system",
-      backend: "screencapturekit", targetPID: nil, targetPIDs: [],
+      schemaVersion: 4, scenario: "synthetic-clock-proof", backend: "screencapturekit",
       startedAtUTC: "2023-11-14T22:13:20Z", requestedDurationSeconds: nil,
       osVersion: "synthetic", architecture: "arm64", state: "saved",
       microphone: mic, system: system, errors: [])

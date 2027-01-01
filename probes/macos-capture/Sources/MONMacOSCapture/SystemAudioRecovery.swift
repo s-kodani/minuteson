@@ -1,14 +1,12 @@
 import Foundation
 
-/// Frozen recording scope and one owned asynchronous acquisition at a time.
+/// One owned asynchronous acquisition of the PC output at a time.
 /// Silence is not a lifecycle event. Only control-plane evidence interrupts a
 /// binding; a timed-out OS request remains owned until it actually returns.
 struct SystemAudioRecovery {
   struct Binding: Equatable, Sendable { let epoch: UInt64 }
   typealias Status = MicrophoneRecovery.Status
 
-  let targetPID: pid_t?
-  let applicationIdentity: CaptureApplicationIdentity?
   private(set) var operation: Binding?
   private var binding: Binding?
   private var lifecycle = CaptureLifecycle()
@@ -24,16 +22,7 @@ struct SystemAudioRecovery {
   private(set) var history = InputEventHistory()
   private let observe: InputEventJournal.Observer?
 
-  init(
-    targetPID: pid_t?, applicationIdentity: CaptureApplicationIdentity?, retries: Bool,
-    observe: InputEventJournal.Observer? = nil, recoverFormatChanges: Bool = false
-  ) throws {
-    guard targetPID.map({ $0 > 0 }) ?? true,
-      applicationIdentity.map({ $0.valid && $0.pid == targetPID }) ?? true,
-      !retries || targetPID == nil || applicationIdentity != nil
-    else { throw ProbeError.capture("system recovery requires the exact confirmed scope") }
-    self.targetPID = targetPID
-    self.applicationIdentity = applicationIdentity
+  init(observe: InputEventJournal.Observer? = nil, recoverFormatChanges: Bool = false) {
     self.observe = observe
     self.recoverFormatChanges = recoverFormatChanges
   }
@@ -41,12 +30,6 @@ struct SystemAudioRecovery {
   var status: Status {
     Status(
       state: state, sourceEpoch: epoch, interruptions: interruptions, reason: reason?.rawValue)
-  }
-
-  func requireScope(targetPID: pid_t?, identity: CaptureApplicationIdentity?) throws {
-    guard targetPID == self.targetPID, identity == applicationIdentity else {
-      throw ProbeError.capture("system recovery cannot change the confirmed recording scope")
-    }
   }
 
   mutating func begin(at now: Int64) throws -> Binding {

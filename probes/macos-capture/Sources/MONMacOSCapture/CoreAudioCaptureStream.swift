@@ -49,8 +49,6 @@ struct TapPendingLimits: Sendable {
 final class CoreAudioCaptureStream: SystemCaptureStream, @unchecked Sendable {
   let native: SCStream? = nil
   var synchronizationClock: CMClock? { CMClockGetHostTimeClock() }
-  let applicationName: String?
-  let bundleIdentifier: String?
   private let driver: any CoreAudioCaptureDriver
   private let operationQueue = DispatchQueue(label: "app.mon.capture.tap-control")
   private let deliveryQueue = CaptureQueue.make(
@@ -72,16 +70,13 @@ final class CoreAudioCaptureStream: SystemCaptureStream, @unchecked Sendable {
   private let ended: @Sendable (CoreAudioCaptureStream, Error) -> Void
 
   init(
-    driver: any CoreAudioCaptureDriver, applicationName: String? = nil,
-    bundleIdentifier: String? = nil,
+    driver: any CoreAudioCaptureDriver,
     mayContinue: @escaping @Sendable () -> Bool = { true },
     limits: TapPendingLimits = .core,
     deliver: @escaping @Sendable (CoreAudioCaptureStream, CMSampleBuffer) -> Void,
     ended: @escaping @Sendable (CoreAudioCaptureStream, Error) -> Void
   ) {
     self.driver = driver
-    self.applicationName = applicationName
-    self.bundleIdentifier = bundleIdentifier
     self.mayContinue = mayContinue
     self.limits = limits
     self.deliver = deliver
