@@ -156,16 +156,16 @@ fn parse_microphone_selection_status(
         || !(1..=9_007_199_254_740_991).contains(&value.revision)
         || value.request_revision > 9_007_199_254_740_991
         || !crate::storage::valid_microphone_uid(&value.device_uid)
-        || !match (
-            value.mode.as_str(),
-            value.source.as_str(),
-            value.fallback_reason.as_deref(),
-        ) {
+        || !matches!(
+            (
+                value.mode.as_str(),
+                value.source.as_str(),
+                value.fallback_reason.as_deref(),
+            ),
             ("fixed", "fixed" | "pending", None)
-            | ("automatic", "pending", None)
-            | ("automatic", "systemDefault", Some("mon_direct_recording")) => true,
-            _ => false,
-        }
+                | ("automatic", "pending", None)
+                | ("automatic", "systemDefault", Some("mon_direct_recording"))
+        )
     {
         return Err("マイク選択状態の内容が不正です".into());
     }
