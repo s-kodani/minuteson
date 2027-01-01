@@ -41,7 +41,6 @@ pub mod operations;
 pub mod relocation;
 #[cfg(any(unix, windows))]
 pub(in crate::storage) mod removal;
-#[cfg(any(unix, windows))]
 #[cfg(any(target_os = "macos", windows))]
 pub mod salvage_source;
 #[cfg(any(unix, windows))]
