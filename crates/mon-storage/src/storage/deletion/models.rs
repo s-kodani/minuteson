@@ -309,6 +309,59 @@ fn walk(
     }
     Ok(())
 }
+/// `leaf` のフォルダーに、登録した名前と種類の項目しかないことを確かめる。中身とサイズは
+/// 読まず、欠けている項目は問わない。自動の整理は利用者の確認なしに消すので、足された
+/// ファイル・フォルダー・リンクがあれば残す。
+fn only_registered(
+    models: &Directory,
+    leaf: &str,
+    record: &PlacementRecord,
+    check: &impl Fn() -> bool,
+) -> Result<(), String> {
+    let registered = expected(record);
+    let mut folders: Vec<_> = models
+        .child(leaf)?
+        .map(|folder| (String::new(), folder))
+        .into_iter()
+        .collect();
+    let mut seen = 1;
+    while let Some((path, folder)) = folders.pop() {
+        for name in folder.names(MAX_ENTRIES)? {
+            cancel(check)?;
+            let relative = if path.is_empty() {
+                name.clone()
+            } else {
+                format!("{path}/{name}")
+            };
+            if relative.len() > MAX_PATH
+                || relative.split('/').count() > MAX_DEPTH
+                || seen >= MAX_ENTRIES
+            {
+                return Err(
+                    "モデル削除の対象検査が件数・パスの上限を超えました。対象を保持します".into(),
+                );
+            }
+            seen += 1;
+            // リンクは、種類を調べた時点でエラーになる。
+            let directory = folder.kind(&name)?;
+            if registered
+                .get(&relative)
+                .is_none_or(|value| value.is_none() != directory)
+            {
+                return Err(
+                    "モデルのフォルダーに登録していない項目があります。対象を保持します".into(),
+                );
+            }
+            if directory {
+                let child = folder
+                    .child(&name)?
+                    .ok_or("モデルフォルダーが検査中に消失しました")?;
+                folders.push((relative, child));
+            }
+        }
+    }
+    Ok(())
+}
 // Removal compares only actual objects; its own staged registered file must
 // not consume a second slot as a synthesized missing original at the 256 limit.
 fn present_inventory(
