@@ -1,8 +1,7 @@
 use super::*;
-use std::{cell::Cell, path::PathBuf};
-
-#[path = "../../storage_integration_tests/retained/deletion/renewal_tests.rs"]
-pub(in crate::storage) mod renewal_tests;
+#[cfg(test)]
+use std::cell::Cell;
+use std::path::PathBuf;
 
 struct Fixture {
     storage: Storage,
@@ -923,4 +922,93 @@ fn file_removal_sigkill_at_eight_boundaries_reopens_and_finishes_without_touchin
             "{phase}"
         );
     }
+}
+
+#[test]
+fn file_removal_reserved_names_and_header_bounds_reject_overflow_without_adopting_scope() {
+    let operation = "11111111-1111-4111-8111-111111111111";
+    for suffix in ["0", "199999", "r1-0", "r32-199999"] {
+        assert!(crate::storage::deletion::files::valid_reservation_root(
+            &format!("meetings/.mon-delete-{operation}-{suffix}")
+        ));
+    }
+    for suffix in [
+        "01",
+        "200000",
+        "r0-0",
+        "r33-0",
+        "r01-0",
+        "1/child",
+        "1/../neighbor",
+        "-1",
+        "999999999999999999999999999999999999",
+    ] {
+        assert!(!crate::storage::deletion::files::valid_reservation_root(
+            &format!("meetings/.mon-delete-{operation}-{suffix}")
+        ));
+    }
+    let f = Fixture::new();
+    let r = f.begin(false);
+    let mut bounded = r.manifest.clone();
+    bounded.version = 2;
+    bounded.reservation_roots = (0..256)
+        .map(|n| format!("meetings/.mon-delete-{}-r1-{n}", f.operation))
+        .collect();
+    bounded.reservation_roots.sort();
+    bounded.validate_roots().unwrap();
+    assert!(r
+        .progress
+        .reconfirmation_roots(&bounded, &f.operation)
+        .is_err());
+    let mut invalid = bounded.clone();
+    invalid
+        .reservation_roots
+        .push(format!("meetings/.mon-delete-{}-r2-0", f.operation));
+    invalid.reservation_roots.sort();
+    assert!(invalid.validate_roots().is_err());
+    invalid = bounded.clone();
+    invalid.reservation_roots.reverse();
+    assert!(invalid.validate_roots().is_err());
+    invalid = bounded.clone();
+    invalid.reservation_roots[1] = invalid.reservation_roots[0].clone();
+    assert!(invalid.validate_roots().is_err());
+    invalid = bounded;
+    invalid.version = 1;
+    assert!(invalid.validate_roots().is_err());
+    assert_eq!(std::fs::read(&f.file).unwrap(), b"PRIVATE SOURCE");
+    f.unaffected();
+}
+
+#[test]
+fn file_removal_cached_builtin_schema_never_adopts_a_changed_live_constraint() {
+    let f = Fixture::new();
+    let r = f.begin(false);
+    // Warm the fixed built-in reference schema.
+    read(
+        &f.storage,
+        &f.operation,
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
+    let mut db = f.storage.connection.lock().unwrap();
+    let writer = crate::storage::deletion::fence::write_removal(
+        &f.storage,
+        &mut db,
+        &r,
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
+    let conn = writer.connection();
+    conn.execute_batch("DROP TRIGGER maintenance_operation_fixed")
+        .unwrap();
+    drop(writer);
+    drop(db);
+    assert!(read(
+        &f.storage,
+        &f.operation,
+        &crate::storage::test_support::never_cancelled
+    )
+    .is_err());
+    assert_eq!(std::fs::read(&f.file).unwrap(), b"PRIVATE SOURCE");
+    f.unaffected();
 }

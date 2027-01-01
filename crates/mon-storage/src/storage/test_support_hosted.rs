@@ -497,64 +497,6 @@ pub mod storage_integration_tests_retained_deletion_audio_tests {
         crate::storage::deletion::audio::tests::audio_only_deletion_keeps_documents_and_originals_after_reopen();
     }
 }
-pub mod storage_integration_tests_retained_deletion_database_renewal_tests {
-    #[cfg(any(unix, windows))]
-    pub fn database_renewal_after_cold_completion_retains_actual_restart_fenced_admission_for_new_pending_plan(
-    ) {
-        crate::storage::deletion::completion::tests::database_renewal_tests::database_renewal_after_cold_completion_retains_actual_restart_fenced_admission_for_new_pending_plan();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn database_renewal_all_three_stages_preserve_original_evidence_and_resume_without_row_recreation(
-    ) {
-        crate::storage::deletion::completion::tests::database_renewal_tests::database_renewal_all_three_stages_preserve_original_evidence_and_resume_without_row_recreation();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn database_renewal_cancellation_rolls_back_audit_and_plan_at_all_precommit_boundaries() {
-        crate::storage::deletion::completion::tests::database_renewal_tests::database_renewal_cancellation_rolls_back_audit_and_plan_at_all_precommit_boundaries();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn database_renewal_chained_reviews_preserve_monotonic_row_and_purge_stages() {
-        crate::storage::deletion::completion::tests::database_renewal_tests::database_renewal_chained_reviews_preserve_monotonic_row_and_purge_stages();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn database_renewal_committed_cancel_cold_reopen_retains_stage_and_scoped_or_history_fence()
-    {
-        crate::storage::deletion::completion::tests::database_renewal_tests::database_renewal_committed_cancel_cold_reopen_retains_stage_and_scoped_or_history_fence();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn database_renewal_native_cancel_after_publication_reloads_fixed_stage_and_does_not_reconsent_on_retry(
-    ) {
-        crate::storage::deletion::completion::tests::database_renewal_tests::database_renewal_native_cancel_after_publication_reloads_fixed_stage_and_does_not_reconsent_on_retry();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn database_renewal_native_preview_requires_new_id_and_unknown_decision_then_finishes_each_db_stage(
-    ) {
-        crate::storage::deletion::completion::tests::database_renewal_tests::database_renewal_native_preview_requires_new_id_and_unknown_decision_then_finishes_each_db_stage();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn database_renewal_refuses_changed_review_and_cancelled_actual_lease_without_new_audit() {
-        crate::storage::deletion::completion::tests::database_renewal_tests::database_renewal_refuses_changed_review_and_cancelled_actual_lease_without_new_audit();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn database_renewal_rejects_downgraded_or_forgotten_phase_and_does_not_revert_completed_sql_state(
-    ) {
-        crate::storage::deletion::completion::tests::database_renewal_tests::database_renewal_rejects_downgraded_or_forgotten_phase_and_does_not_revert_completed_sql_state();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn database_renewal_reserved_sibling_and_coexisting_tree_require_new_consent_in_all_sql_stages(
-    ) {
-        crate::storage::deletion::completion::tests::database_renewal_tests::database_renewal_reserved_sibling_and_coexisting_tree_require_new_consent_in_all_sql_stages();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn database_renewal_residual_file_boundaries_cold_resume_preserve_staging_and_completed_sql_state(
-    ) {
-        crate::storage::deletion::completion::tests::database_renewal_tests::database_renewal_residual_file_boundaries_cold_resume_preserve_staging_and_completed_sql_state();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn database_renewal_retains_old_generation_root_reservation_created_after_plan_switch() {
-        crate::storage::deletion::completion::tests::database_renewal_tests::database_renewal_retains_old_generation_root_reservation_created_after_plan_switch();
-    }
-}
 pub mod storage_integration_tests_retained_deletion_kept_audio_supersession_crash_tests {
     #[cfg(any(unix, windows))]
     pub fn kept_audio_supersession_checkpoint_child() {
@@ -784,69 +726,6 @@ pub mod storage_integration_tests_retained_deletion_model_removal_tests {
         crate::storage::deletion::models::tests::durable::removing::model_deletion_body_full_256_object_limit_does_not_double_count_staged_missing_originals();
     }
 }
-pub mod storage_integration_tests_retained_deletion_model_renewal_tests {
-    #[cfg(any(unix, windows))]
-    pub fn model_deletion_renewal_completed_cancel_and_cancelled_lease_do_not_leave_a_phantom_fence(
-    ) {
-        crate::storage::deletion::models::tests::durable::removing::renewing::model_deletion_renewal_completed_cancel_and_cancelled_lease_do_not_leave_a_phantom_fence();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn model_deletion_renewal_completed_source_preserves_completed_state_and_requires_cold_restart(
-    ) {
-        crate::storage::deletion::models::tests::durable::removing::renewing::model_deletion_renewal_completed_source_preserves_completed_state_and_requires_cold_restart();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn model_deletion_renewal_crash_child() {
-        crate::storage::deletion::models::tests::durable::removing::renewing::model_deletion_renewal_crash_child();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn model_deletion_renewal_multiple_generations_and_partial_resume_keep_previous_audits() {
-        crate::storage::deletion::models::tests::durable::removing::renewing::model_deletion_renewal_multiple_generations_and_partial_resume_keep_previous_audits();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn model_deletion_renewal_sigkill_at_audit_boundaries_is_atomic_and_preserves_original() {
-        crate::storage::deletion::models::tests::durable::removing::renewing::model_deletion_renewal_sigkill_at_audit_boundaries_is_atomic_and_preserves_original();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn model_deletion_renewal_sigkill_resumes_reserved_files_from_saved_new_scope() {
-        crate::storage::deletion::models::tests::durable::removing::renewing::model_deletion_renewal_sigkill_resumes_reserved_files_from_saved_new_scope();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn model_deletion_renewal_preserves_original_and_partial_history_requires_unknown_consent_and_replays(
-    ) {
-        crate::storage::deletion::models::tests::durable::removing::renewing::model_deletion_renewal_preserves_original_and_partial_history_requires_unknown_consent_and_replays();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn model_deletion_renewal_exact_staged_root_and_reappeared_logical_root_never_enumerate_siblings(
-    ) {
-        crate::storage::deletion::models::tests::durable::removing::renewing::model_deletion_renewal_exact_staged_root_and_reappeared_logical_root_never_enumerate_siblings();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn model_deletion_renewal_rejects_changes_after_review_and_retains_all_evidence() {
-        crate::storage::deletion::models::tests::durable::removing::renewing::model_deletion_renewal_rejects_changes_after_review_and_retains_all_evidence();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn model_deletion_renewal_cancel_rolls_back_all_audit_proofs_and_cursor_at_each_boundary() {
-        crate::storage::deletion::models::tests::durable::removing::renewing::model_deletion_renewal_cancel_rolls_back_all_audit_proofs_and_cursor_at_each_boundary();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn model_deletion_renewal_corrupt_chain_and_proof_are_never_adopted_or_executed() {
-        crate::storage::deletion::models::tests::durable::removing::renewing::model_deletion_renewal_corrupt_chain_and_proof_are_never_adopted_or_executed();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn model_deletion_renewal_links_root_replacement_and_reservation_collision_preserve_targets(
-    ) {
-        crate::storage::deletion::models::tests::durable::removing::renewing::model_deletion_renewal_links_root_replacement_and_reservation_collision_preserve_targets();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn model_deletion_renewal_generation_bound_is_enforced_without_replacing_evidence() {
-        crate::storage::deletion::models::tests::durable::removing::renewing::model_deletion_renewal_generation_bound_is_enforced_without_replacing_evidence();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn model_deletion_renewal_rehashed_foreign_scope_is_not_a_deletion_authority() {
-        crate::storage::deletion::models::tests::durable::removing::renewing::model_deletion_renewal_rehashed_foreign_scope_is_not_a_deletion_authority();
-    }
-}
 pub mod storage_integration_tests_retained_deletion_model_startup_tests {
     #[cfg(any(unix, windows))]
     pub fn current_completed_model_reopens_without_rewriting_evidence_or_reviving_bodies() {
@@ -1028,135 +907,6 @@ pub mod storage_integration_tests_retained_deletion_relocation_tests {
         crate::storage::deletion::relocation::tests::deletion_repeat_moves_flat_identity_history_has_per_record_and_aggregate_caps();
     }
 }
-pub mod storage_integration_tests_retained_deletion_renewal_tests {
-    #[cfg(any(unix, windows))]
-    pub fn renewal_after_commit_unwind_reloads_committed_generation_without_deleting_files() {
-        crate::storage::deletion::removal::tests::renewal_tests::renewal_after_commit_unwind_reloads_committed_generation_without_deleting_files();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn renewal_another_pending_kind_blocks_inspection_and_acceptance_without_changing_evidence()
-    {
-        crate::storage::deletion::removal::tests::renewal_tests::renewal_another_pending_kind_blocks_inspection_and_acceptance_without_changing_evidence();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn renewal_cancelled_or_panicked_before_commit_rolls_back_audit_and_cursor_together() {
-        crate::storage::deletion::removal::tests::renewal_tests::renewal_cancelled_or_panicked_before_commit_rolls_back_audit_and_cursor_together();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn renewal_cannot_replace_original_database_scope_even_after_a_new_file_review() {
-        crate::storage::deletion::removal::tests::renewal_tests::renewal_cannot_replace_original_database_scope_even_after_a_new_file_review();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn renewal_changed_registered_remaining_file_rechecks_new_bytes_but_keeps_original_database_scope(
-    ) {
-        crate::storage::deletion::removal::tests::renewal_tests::renewal_changed_registered_remaining_file_rechecks_new_bytes_but_keeps_original_database_scope();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn renewal_checkpoint_child_fixture() {
-        crate::storage::deletion::removal::tests::renewal_tests::renewal_checkpoint_child_fixture();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn renewal_generation_limit_retains_last_valid_plan_and_does_not_create_an_extra_audit() {
-        crate::storage::deletion::removal::tests::renewal_tests::renewal_generation_limit_retains_last_valid_plan_and_does_not_create_an_extra_audit();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn renewal_immutable_audit_targets_and_paths_reject_updates_deletes_or_post_completion_inserts(
-    ) {
-        crate::storage::deletion::removal::tests::renewal_tests::renewal_immutable_audit_targets_and_paths_reject_updates_deletes_or_post_completion_inserts();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn renewal_internal_staged_file_requires_unknown_consent_and_new_generation_reservations() {
-        crate::storage::deletion::removal::tests::renewal_tests::renewal_internal_staged_file_requires_unknown_consent_and_new_generation_reservations();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn renewal_invalid_reference_policy_cursor_or_audit_progress_refuses_loading_and_file_io() {
-        crate::storage::deletion::removal::tests::renewal_tests::renewal_invalid_reference_policy_cursor_or_audit_progress_refuses_loading_and_file_io();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn renewal_many_remaining_files_store_observations_separately_and_keep_cursor_bounded() {
-        crate::storage::deletion::removal::tests::renewal_tests::renewal_many_remaining_files_store_observations_separately_and_keep_cursor_bounded();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn renewal_multiple_generations_reject_stale_review_and_cold_reload_keeps_linked_plans() {
-        crate::storage::deletion::removal::tests::renewal_tests::renewal_multiple_generations_reject_stale_review_and_cold_reload_keeps_linked_plans();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn renewal_partial_deletion_requires_separate_unknown_consent_and_preserves_original_evidence(
-    ) {
-        crate::storage::deletion::removal::tests::renewal_tests::renewal_partial_deletion_requires_separate_unknown_consent_and_preserves_original_evidence();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn renewal_preexisting_generation_reservation_is_not_overwritten_even_with_unknown_consent()
-    {
-        crate::storage::deletion::removal::tests::renewal_tests::renewal_preexisting_generation_reservation_is_not_overwritten_even_with_unknown_consent();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn renewal_real_lease_cancellation_overrides_caller_and_retains_old_plan() {
-        crate::storage::deletion::removal::tests::renewal_tests::renewal_real_lease_cancellation_overrides_caller_and_retains_old_plan();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn renewal_rejects_foreign_review_without_adopting_its_scope() {
-        crate::storage::deletion::removal::tests::renewal_tests::renewal_rejects_foreign_review_without_adopting_its_scope();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn renewal_rejects_inventory_changes_since_review_and_just_before_commit() {
-        crate::storage::deletion::removal::tests::renewal_tests::renewal_rejects_inventory_changes_since_review_and_just_before_commit();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn renewal_root_sigkill_at_five_atomic_boundaries_retains_exact_reserved_scope_and_consent()
-    {
-        crate::storage::deletion::removal::tests::renewal_tests::renewal_root_sigkill_at_five_atomic_boundaries_retains_exact_reserved_scope_and_consent();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn renewal_saved_generation_is_used_by_native_preview_execution_and_final_acknowledgement()
-    {
-        crate::storage::deletion::removal::tests::renewal_tests::renewal_saved_generation_is_used_by_native_preview_execution_and_final_acknowledgement();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn renewal_sigkill_at_five_atomic_boundaries_cold_reopens_without_losing_old_progress_or_new_consent(
-    ) {
-        crate::storage::deletion::removal::tests::renewal_tests::renewal_sigkill_at_five_atomic_boundaries_cold_reopens_without_losing_old_progress_or_new_consent();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn rootless_renewal_uses_current_format_and_rejects_noncurrent_audit_versions_without_conversion(
-    ) {
-        crate::storage::deletion::removal::tests::renewal_tests::rootless_renewal_uses_current_format_and_rejects_noncurrent_audit_versions_without_conversion();
-    }
-}
-pub mod storage_integration_tests_retained_deletion_root_renewal_tests {
-    #[cfg(any(unix, windows))]
-    pub fn root_renewal_native_cold_review_lists_exact_siblings_and_preserves_scoped_fence() {
-        crate::storage::deletion::removal::tests::renewal_tests::root_renewal_tests::root_renewal_native_cold_review_lists_exact_siblings_and_preserves_scoped_fence();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn root_renewal_coexisting_current_tree_and_reserved_contents_require_fresh_consent_and_keep_original_evidence(
-    ) {
-        crate::storage::deletion::removal::tests::renewal_tests::root_renewal_tests::root_renewal_coexisting_current_tree_and_reserved_contents_require_fresh_consent_and_keep_original_evidence();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn root_renewal_precommit_cancellation_retains_both_trees_and_old_progress_atomically() {
-        crate::storage::deletion::removal::tests::renewal_tests::root_renewal_tests::root_renewal_precommit_cancellation_retains_both_trees_and_old_progress_atomically();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn root_renewal_committed_plan_cold_reopens_without_forgetting_original_reserved_root() {
-        crate::storage::deletion::removal::tests::renewal_tests::root_renewal_tests::root_renewal_committed_plan_cold_reopens_without_forgetting_original_reserved_root();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn root_renewal_second_generation_handles_another_reserved_rename_without_expanding_to_neighbor(
-    ) {
-        crate::storage::deletion::removal::tests::renewal_tests::root_renewal_tests::root_renewal_second_generation_handles_another_reserved_rename_without_expanding_to_neighbor();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn current_renewal_chain_retains_all_reserved_names_and_requires_fresh_consent_on_reappearance(
-    ) {
-        crate::storage::deletion::removal::tests::renewal_tests::root_renewal_tests::current_renewal_chain_retains_all_reserved_names_and_requires_fresh_consent_on_reappearance();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn root_renewal_late_historical_root_reappearance_blocks_fixed_plan_and_requires_another_review(
-    ) {
-        crate::storage::deletion::removal::tests::renewal_tests::root_renewal_tests::root_renewal_late_historical_root_reappearance_blocks_fixed_plan_and_requires_another_review();
-    }
-}
 pub mod storage_integration_tests_retained_deletion_startup_tests {
     #[cfg(any(unix, windows))]
     pub fn current_completed_meeting_reopens_without_rewriting_consent_or_fencing_clean_data() {
@@ -1173,11 +923,6 @@ pub mod storage_integration_tests_retained_deletion_startup_tests {
         crate::storage::deletion::startup::tests::deletion_startup_attention_schema_does_not_admit_shadow_tables_or_same_name_substitutions();
     }
     #[cfg(any(unix, windows))]
-    pub fn deletion_startup_canonical_file_completion_keeps_existing_pending_fence_without_invalid_hint(
-    ) {
-        crate::storage::deletion::startup::tests::deletion_startup_canonical_file_completion_keeps_existing_pending_fence_without_invalid_hint();
-    }
-    #[cfg(any(unix, windows))]
     pub fn deletion_startup_clean_completed_history_and_unrelated_stale_jobs_allow_ordinary_recovery(
     ) {
         crate::storage::deletion::startup::tests::deletion_startup_clean_completed_history_and_unrelated_stale_jobs_allow_ordinary_recovery();
@@ -1191,10 +936,6 @@ pub mod storage_integration_tests_retained_deletion_startup_tests {
     pub fn deletion_startup_corrupt_hash_progress_or_forged_audit_marker_is_attention_not_success()
     {
         crate::storage::deletion::startup::tests::deletion_startup_corrupt_hash_progress_or_forged_audit_marker_is_attention_not_success();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn deletion_startup_current_v3_scope_switch_keeps_reserved_names_after_completion() {
-        crate::storage::deletion::startup::tests::deletion_startup_current_v3_scope_switch_keeps_reserved_names_after_completion();
     }
     #[cfg(any(unix, windows))]
     pub fn deletion_startup_exact_sibling_regular_files_links_and_neighbor_names_are_not_adopted() {

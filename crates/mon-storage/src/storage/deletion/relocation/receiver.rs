@@ -13,8 +13,6 @@ use super::{
 };
 #[cfg(any(test, feature = "test-support"))]
 use crate::storage::{backup::relocation::control::ControlHandoff, placement::PlacementEvidence};
-#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
-use mon_core::operation::MaintenanceAdmission;
 use rusqlite::{Connection, OpenFlags};
 #[cfg(any(test, feature = "test-support"))]
 use serde::Serialize;
@@ -576,50 +574,6 @@ pub fn synthetic_model_reconfirmation_records(
         }
         (id, record, String::from_utf8(bytes).unwrap(), consent)
     }).collect()
-}
-
-#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
-pub fn synthetic_reconfirmation_cancel_at(
-    storage: &crate::storage::Storage,
-    operation: &str,
-    lease: &dyn MaintenanceAdmission,
-    checkpoint: &str,
-) {
-    use super::super::{completion, renewal};
-    let receipt = completion::read(
-        storage,
-        operation,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    let review = renewal::Review::capture_database(
-        storage,
-        &receipt,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    let stop = std::cell::Cell::new(false);
-    assert!(renewal::accept_database_observed(
-        storage,
-        &receipt,
-        &review,
-        true,
-        lease,
-        &|| stop.get(),
-        &|event| {
-            if event == checkpoint {
-                stop.set(true);
-            }
-        }
-    )
-    .is_err());
-    assert!(stop.get());
-    receipt
-        .verify_saved(
-            &storage.connection.lock().unwrap(),
-            &crate::storage::test_support::never_cancelled,
-        )
-        .unwrap();
 }
 
 #[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]

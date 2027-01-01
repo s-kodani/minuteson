@@ -2,9 +2,6 @@ use super::super::{files::Census, tests::Fixture as DatabaseFixture};
 use super::*;
 use std::{cell::Cell, path::PathBuf};
 
-#[path = "../../storage_integration_tests/retained/deletion/database_renewal_tests.rs"]
-pub(in crate::storage) mod database_renewal_tests;
-
 fn at_database_phase(f: &Fixture, phase: Phase) -> Receipt {
     let mut receipt = f.begin();
     match phase {

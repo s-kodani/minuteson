@@ -275,11 +275,6 @@ impl MeetingDb {
         self.connection.try_lock()
     }
 
-    #[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
-    fn clear_poison(&self) {
-        self.connection.clear_poison();
-    }
-
     fn observed_lock(&self) -> Result<mon_core::observation::LockGuard<'_, Connection>, String> {
         mon_core::observation::lock(&self.connection)
     }
