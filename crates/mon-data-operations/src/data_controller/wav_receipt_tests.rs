@@ -537,26 +537,32 @@ fn backup_and_additive_restore_need_no_receipts() {
         .create_backup_archive(&archive, &never_cancelled)
         .unwrap();
 
-    mon_storage::test_support::backup::with_prepared_restore(&archive, output.path(), |restore| {
-        // 追加復元と、空の保存先への復元の両方で正本を使える。
-        restore.publish(&app.storage).unwrap();
-        let target = tempfile::tempdir().unwrap();
-        let restored = Storage::open(target.path().into()).unwrap();
-        restore.publish(&restored).unwrap();
-        for storage in [&*app.storage, &restored] {
-            for meeting in storage.list_meetings().unwrap() {
-                storage
-                    .verify_canonical_audio(&meeting.id, &never_cancelled)
-                    .unwrap();
-            }
+    // 追加復元と、空の保存先への復元の両方で正本を使える。
+    // 公開は展開した音声を保存先へ移すので、保存先ごとに準備する。
+    let restore_into = |storage: &Storage| {
+        mon_storage::test_support::backup::with_prepared_restore(
+            &archive,
+            output.path(),
+            |restore| restore.publish(storage).unwrap(),
+        );
+    };
+    restore_into(&app.storage);
+    let target = tempfile::tempdir().unwrap();
+    let restored = Storage::open(target.path().into()).unwrap();
+    restore_into(&restored);
+    for storage in [&*app.storage, &restored] {
+        for meeting in storage.list_meetings().unwrap() {
+            storage
+                .verify_canonical_audio(&meeting.id, &never_cancelled)
+                .unwrap();
         }
-        assert_eq!(restored.list_meetings().unwrap().len(), 2);
-        assert!(restored.wav_receipt_meetings().unwrap().is_empty());
-        assert_eq!(app.storage.list_meetings().unwrap().len(), 4);
-        let mut originals = vec![saved.meeting_id.clone(), existing[0].meeting_id.clone()];
-        originals.sort();
-        assert_eq!(app.storage.wav_receipt_meetings().unwrap(), originals);
-    });
+    }
+    assert_eq!(restored.list_meetings().unwrap().len(), 2);
+    assert!(restored.wav_receipt_meetings().unwrap().is_empty());
+    assert_eq!(app.storage.list_meetings().unwrap().len(), 4);
+    let mut originals = vec![saved.meeting_id.clone(), existing[0].meeting_id.clone()];
+    originals.sort();
+    assert_eq!(app.storage.wav_receipt_meetings().unwrap(), originals);
     assert_eq!(app.housekeeping(&|| false), 3);
     assert_eq!(left(&existing), [0]);
 }
