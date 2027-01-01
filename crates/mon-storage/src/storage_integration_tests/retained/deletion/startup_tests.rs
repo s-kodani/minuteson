@@ -1,9 +1,6 @@
 //! Synthetic completed receipts; no recording, models or real user files.
 use super::*;
-use crate::{
-    analysis_worker::AnalysisController,
-    storage::deletion::{files::Census, intent, operations},
-};
+use crate::{analysis_worker::AnalysisController, storage::deletion::operations};
 use rusqlite::config::DbConfig;
 use std::{cell::Cell, path::PathBuf};
 
@@ -24,7 +21,7 @@ fn delete(storage: &Storage, meeting: &str) -> String {
     let admission = analysis
         .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
-    let mut p = operations::Prepared::fresh(
+    let mut p = operations::Prepared::fresh_directory(
         storage,
         meeting,
         &crate::storage::test_support::never_cancelled,
@@ -74,7 +71,7 @@ impl Fixture {
         let operation = delete(&storage, &meeting);
         let reserved = storage
             .root()
-            .join(format!("meetings/.mon-delete-{operation}-2"));
+            .join(format!("meetings/.mon-delete-{operation}-0"));
         assert!(!reserved.exists());
         Self {
             base,
@@ -208,10 +205,23 @@ pub(in crate::storage) fn current_completed_meeting_reopens_without_rewriting_co
 
 #[cfg(feature = "test-support")]
 fn finish_pending(f: &Fixture) {
-    finish_operation(f.storage(), &f.operation);
+    let meeting = f.storage().root().join(format!("meetings/{}", f.meeting));
+    finish_reappeared(f.storage(), &f.operation, &[&meeting, &f.reserved]);
 }
+/// フォルダー単位の記録に残りの再確認はないので、再び現れたデータを利用者に
+/// 代わって取り除いてから、完了の確認だけを行う。
 #[cfg(feature = "test-support")]
-fn finish_operation(storage: &Storage, operation: &str) {
+fn finish_reappeared(storage: &Storage, operation: &str, reappeared: &[&std::path::Path]) {
+    let p = operations::Prepared::pending(
+        storage,
+        operation,
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
+    assert!(!p.preview().execute_allowed && !p.preview().reconfirmation_allowed);
+    for path in reappeared.iter().filter(|path| path.exists()) {
+        std::fs::remove_dir_all(path).unwrap();
+    }
     let analysis = AnalysisController::default();
     let admission = analysis
         .begin_deletion_maintenance(
@@ -228,164 +238,20 @@ fn finish_operation(storage: &Storage, operation: &str) {
         &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
-    assert!(p.preview().reconfirmation_allowed && !p.preview().execute_allowed);
-    p.review_remaining(
-        storage,
-        &admission,
-        &p.preview().confirmation_id,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
     let preview = p.preview();
-    assert!(preview.row_phase_committed && preview.unregistered_count > 0);
+    assert!(preview.execute_allowed, "{:?}", preview.resume_reason);
     let done = p
         .execute(
             storage,
             &admission,
             &preview.confirmation_id,
-            true,
+            false,
             &crate::storage::test_support::never_cancelled,
             &|_| {},
         )
         .unwrap();
     assert!(done.deleted);
     assert_eq!(done.restart_required, storage.restart_required());
-}
-
-#[cfg(feature = "test-support")]
-pub(in crate::storage) fn deletion_startup_canonical_file_completion_keeps_existing_pending_fence_without_invalid_hint(
-) {
-    let mut f = Fixture::new();
-    let second = f.storage().create_meeting("SECOND").unwrap().id;
-    let second_operation = delete(f.storage(), &second);
-    let second_root = f.storage().root().join(format!("meetings/{second}"));
-    std::fs::create_dir_all(&second_root).unwrap();
-    std::fs::write(second_root.join("late"), b"SECOND UNKNOWN").unwrap();
-    f.storage().connection.lock().unwrap().execute("INSERT INTO processing_jobs(id,meeting_id,kind,state,operation_id,input_hash,profile_snapshot_json,parameters_json,spec_hash,created_at,updated_at) VALUES('stale',?1,'transcription','running','stale',?2,'{}','{\"schemaVersion\":4}',?2,1,1)",params![f.other,"a".repeat(64)]).unwrap();
-    f.reappear(true);
-    f.cold();
-    let controller = AnalysisController::default();
-    let admission = controller
-        .begin_deletion_maintenance(
-            f.storage(),
-            &f.operation,
-            false,
-            false,
-            crate::storage::test_support::never_cancelled,
-        )
-        .unwrap();
-    let receipt = completion::read(
-        f.storage(),
-        &f.operation,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    let review = renewal::Review::capture_database(
-        f.storage(),
-        &receipt,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    let mut files = renewal::accept_database(
-        f.storage(),
-        &receipt,
-        &review,
-        true,
-        &admission,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    removal::run(
-        f.storage(),
-        &mut files,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    drop(admission);
-    let before = evidence(f.storage());
-    f.cold();
-    assert!(f.storage().data_write_blocked());
-    let listing = operations::listing(f.storage()).unwrap();
-    assert_eq!(listing.items.len(), 2);
-    let own = listing
-        .items
-        .iter()
-        .find(|r| r.operation_id == f.operation)
-        .unwrap();
-    assert_eq!(own.state, "completed");
-    assert!(own.error_code.is_none());
-    assert_eq!(evidence(f.storage()), before);
-    assert!(!contains(&f.storage().connection.lock().unwrap(), &f.operation).unwrap());
-    let mut p = operations::Prepared::pending(
-        f.storage(),
-        &f.operation,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    let preview = p.preview();
-    assert!(preview.execute_allowed && !preview.reconfirmation_allowed);
-    let admission = controller
-        .begin_deletion_maintenance(
-            f.storage(),
-            &f.operation,
-            false,
-            false,
-            crate::storage::test_support::never_cancelled,
-        )
-        .unwrap();
-    assert!(
-        p.execute(
-            f.storage(),
-            &admission,
-            &preview.confirmation_id,
-            false,
-            &crate::storage::test_support::never_cancelled,
-            &|_| {}
-        )
-        .unwrap()
-        .deleted
-    );
-    assert!(!f.storage().restart_required());
-    let listing = operations::listing(f.storage()).unwrap();
-    assert_eq!(listing.items.len(), 1);
-    assert_eq!(listing.items[0].operation_id, second_operation);
-    assert_eq!(
-        std::fs::read(second_root.join("late")).unwrap(),
-        b"SECOND UNKNOWN"
-    );
-    assert!(f.storage().create_meeting("DENIED").is_err());
-    drop(admission);
-    finish_operation(f.storage(), &second_operation);
-    assert!(f.storage().restart_required());
-    assert_eq!(
-        f.storage()
-            .connection
-            .lock()
-            .unwrap()
-            .query_row(
-                "SELECT state FROM processing_jobs WHERE id='stale'",
-                [],
-                |r| r.get::<_, String>(0)
-            )
-            .unwrap(),
-        "running"
-    );
-    f.cold();
-    assert!(!f.storage().data_write_blocked());
-    assert_eq!(
-        f.storage()
-            .connection
-            .lock()
-            .unwrap()
-            .query_row(
-                "SELECT state FROM processing_jobs WHERE id='stale'",
-                [],
-                |r| r.get::<_, String>(0)
-            )
-            .unwrap(),
-        "interrupted"
-    );
-    f.kept();
 }
 
 #[cfg(feature = "test-support")]
@@ -492,7 +358,8 @@ pub(in crate::storage) fn deletion_startup_attention_is_memory_only_and_cold_reo
 #[cfg(feature = "test-support")]
 pub(in crate::storage) fn deletion_startup_corrupt_hash_progress_or_forged_audit_marker_is_attention_not_success(
 ) {
-    for change in ["hash", "progress", "marker"] {
+    const VALUE: &str = r#""confirmation":{"operationId":"00000000-0000-4000-8000-000000000001","intentHash":"0000000000000000000000000000000000000000000000000000000000000000","generation":1}"#;
+    for change in ["hash", "progress", "marker", "confirmation"] {
         let mut f = Fixture::new();
         f.reappear(false);
         {
@@ -514,8 +381,19 @@ pub(in crate::storage) fn deletion_startup_corrupt_hash_progress_or_forged_audit
                     )
                     .unwrap();
                 }
-                _ => {
+                "marker" => {
                     db.execute("UPDATE maintenance_operations SET progress_json='{\"confirmationRecorded\":true}' WHERE id=?1",params![f.operation]).unwrap();
+                }
+                // 確認の値を持つ記録は、読み飛ばさずに不正とする。
+                _ => {
+                    assert_eq!(
+                        db.execute(
+                            "UPDATE maintenance_operations SET progress_json=replace(progress_json,'\"confirmation\":null',?2) WHERE id=?1 AND instr(progress_json,'\"confirmation\":null')>0",
+                            params![f.operation, VALUE],
+                        )
+                        .unwrap(),
+                        1
+                    );
                 }
             }
             db.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, true)
@@ -596,72 +474,22 @@ pub(in crate::storage) fn deletion_startup_exact_sibling_regular_files_links_and
 }
 
 #[cfg(feature = "test-support")]
-pub(in crate::storage) fn deletion_startup_completed_audits_are_verified_against_the_active_source_not_ignored_by_marker(
+pub(in crate::storage) fn deletion_startup_recorded_reconfirmation_rows_block_writes_without_rewriting(
 ) {
     let mut f = Fixture::new();
-    f.reappear(false);
-    let source = completion::read(
-        f.storage(),
-        &f.operation,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    let review = renewal::Review::capture_database(
-        f.storage(),
-        &source,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    let analysis = AnalysisController::default();
-    let admission = analysis
-        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
-        .unwrap();
-    let mut files = renewal::accept_database(
-        f.storage(),
-        &source,
-        &review,
-        true,
-        &admission,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    let audit = files
-        .progress
-        .confirmation
-        .as_ref()
-        .unwrap()
-        .operation_id
-        .clone();
-    removal::run(
-        f.storage(),
-        &mut files,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    let mut complete = completion::start(
-        f.storage(),
-        &files,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    completion::run(
-        f.storage(),
-        &mut complete,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
+    // 以前の形式の再確認が残した確認記録の行と同じ形。
+    let audit = uuid::Uuid::new_v4().to_string();
+    f.storage().connection.lock().unwrap().execute("INSERT INTO maintenance_operations(id,kind,state,target_manifest_json,target_hash,consent_at,progress_json,created_at,updated_at) SELECT ?2,kind,state,target_manifest_json,target_hash,consent_at,'{\"confirmationRecorded\":true}',created_at,updated_at FROM maintenance_operations WHERE id=?1",params![f.operation,audit]).unwrap();
+    let before = evidence(f.storage());
     f.cold();
-    assert!(operations::listing(f.storage()).unwrap().items.is_empty());
-    assert!(!f.storage().data_write_blocked());
-    // Same canonical audit payload under a new, unlinked ID is not authority.
-    let orphan = uuid::Uuid::new_v4().to_string();
-    f.storage().connection.lock().unwrap().execute("INSERT INTO maintenance_operations(id,kind,state,target_manifest_json,target_hash,consent_at,progress_json,created_at,updated_at) SELECT ?2,kind,state,target_manifest_json,target_hash,consent_at,progress_json,created_at,updated_at FROM maintenance_operations WHERE id=?1",params![audit,orphan]).unwrap();
-    f.cold();
+    assert!(f.storage().data_write_blocked());
+    assert!(f.storage().create_meeting("DENIED").is_err());
     let listing = operations::listing(f.storage()).unwrap();
     assert_eq!(listing.items.len(), 1);
-    assert_eq!(listing.items[0].operation_id, orphan);
+    assert_eq!(listing.items[0].operation_id, audit);
     assert_eq!(listing.items[0].error_code.as_deref(), Some(INVALID));
-    assert!(operations::authorize_review(f.storage(), Some(&orphan)).is_err());
+    assert!(operations::authorize_review(f.storage(), Some(&audit)).is_err());
+    assert_eq!(evidence(f.storage()), before);
     f.kept();
 }
 
@@ -769,115 +597,6 @@ pub(in crate::storage) fn deletion_startup_unowned_copied_history_stays_fenced_w
 }
 
 #[cfg(feature = "test-support")]
-pub(in crate::storage) fn deletion_startup_current_v3_scope_switch_keeps_reserved_names_after_completion(
-) {
-    let mut f = Fixture::new();
-    let storage = f.storage();
-    let meeting = storage.create_meeting("CURRENT RECONFIRMATION").unwrap().id;
-    let file = storage
-        .root()
-        .join(format!("meetings/{meeting}/audio/input.flac"));
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(&file, b"CURRENT SOURCE").unwrap();
-    storage
-        .register_ready_meeting_asset(
-            &meeting,
-            &mon_native::test_support::slash(file.strip_prefix(storage.root()).unwrap()),
-            "audio/flac",
-        )
-        .unwrap();
-    let census = Census::capture(
-        storage,
-        &meeting,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    let operation = uuid::Uuid::new_v4().to_string();
-    let prepared = intent::prepare(
-        storage,
-        &operation,
-        &census,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    let reviewed = removal::Reviewed::confirm(&census, false).unwrap();
-    let mut files = removal::start(
-        storage,
-        &prepared,
-        &reviewed,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    let reserved = storage
-        .root()
-        .join(format!("meetings/.mon-delete-{operation}-2"));
-    let stop = Cell::new(false);
-    assert!(
-        removal::run_observed(storage, &mut files, &|| stop.get(), &|event| {
-            if event == "staged" && reserved.exists() {
-                stop.set(true);
-            }
-        })
-        .is_err()
-    );
-    assert!(stop.get());
-    std::fs::remove_dir(&reserved).unwrap();
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(&file, b"NEW CURRENT TREE").unwrap();
-    let review = renewal::Review::capture(
-        storage,
-        &files,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    let lease = AnalysisController::default()
-        .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
-        .unwrap();
-    renewal::accept(
-        storage,
-        &mut files,
-        &review,
-        true,
-        &lease,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    drop(lease);
-    removal::run(
-        storage,
-        &mut files,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    let mut complete = completion::start(
-        storage,
-        &files,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    completion::run(
-        storage,
-        &mut complete,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    f.operation = operation;
-    f.meeting = meeting;
-    f.file = file;
-    f.reserved = reserved;
-    f.reappear(true);
-    let before = evidence(f.storage());
-    f.cold();
-    let listing = operations::listing(f.storage()).unwrap();
-    assert_eq!(listing.items.len(), 1);
-    assert_eq!(listing.items[0].operation_id, f.operation);
-    assert_eq!(listing.items[0].error_code.as_deref(), Some(REAPPEARED));
-    assert_eq!(evidence(f.storage()), before);
-    finish_pending(&f);
-    f.kept();
-}
-
-#[cfg(feature = "test-support")]
 pub(in crate::storage) fn deletion_startup_attention_schema_does_not_admit_shadow_tables_or_same_name_substitutions(
 ) {
     for sql in [
@@ -949,7 +668,7 @@ pub(in crate::storage) fn deletion_startup_reappearance_defers_mutable_recovery_
         &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
-    assert!(!p.preview().execute_allowed && p.preview().reconfirmation_allowed);
+    assert!(!p.preview().execute_allowed && !p.preview().reconfirmation_allowed);
     let before = evidence(f.storage());
     let controller = AnalysisController::default();
     for (recording, importing, cancelled) in [

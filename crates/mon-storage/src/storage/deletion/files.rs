@@ -20,6 +20,32 @@ pub(super) const MAX_RESERVATION_ROOTS: usize = 256;
 const MAX_DEPTH: usize = 32;
 const MAX_MANIFEST: usize = 64 * 1024 * 1024;
 
+// Only a typed, fully completed receipt with a live bootstrap-qualified seal
+// may be read to capture a new current-root census. No file permit or writer
+// uses this allowance; their active plan must match the current root exactly.
+pub(super) fn verify_review_identity(
+    storage: &Storage,
+    db: &Connection,
+    original: &super::intent::Prepared,
+    active: &Manifest,
+    finished: bool,
+) -> Result<(), String> {
+    let current = storage.managed_anchor.identity()?;
+    if current == (active.root.clone(), active.database.clone()) {
+        return Ok(());
+    }
+    if !finished
+        || !storage.managed_anchor.matches_reconfirmation_root(
+            db,
+            original.operation(),
+            &active.root,
+            &active.database,
+        )?
+    {
+        return Err("元の管理領域・DBと現在の再確認用所有対応が一致しません".into());
+    }
+    Ok(())
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct Registered {
@@ -651,7 +677,7 @@ impl Census {
             )
         {
             let (active, finished) = super::startup::review_manifest(db, prepared, check)?;
-            super::renewal::verify_review_identity(storage, db, prepared, &active, finished)?;
+            verify_review_identity(storage, db, prepared, &active, finished)?;
         }
         let records = Records::read(db, &scope.meeting_id)?;
         let directory = storage.managed_anchor.directory_ref()?;
@@ -830,12 +856,11 @@ impl Census {
         roots: &[String],
         long: Option<&LongAudioPaths>,
         audio_only: bool,
-        allow_restart: bool,
         capture_scope: &impl Fn(&Connection) -> Result<Scope, String>,
     ) -> Result<Self, String> {
         cancel(check)?;
         if reserved.is_some_and(|s| s.len() > 512 || s.contains(['\\', '\0']))
-            || (!allow_restart && storage.restart_required())
+            || storage.restart_required()
             || storage
                 .maintenance
                 .load(std::sync::atomic::Ordering::Acquire)
@@ -923,17 +948,9 @@ impl Census {
         meeting: &str,
         check: &impl Fn() -> bool,
     ) -> Result<Self, String> {
-        Self::capture_scoped_unlocked(
-            storage,
-            meeting,
-            check,
-            None,
-            &[],
-            None,
-            true,
-            false,
-            &|db| Scope::capture(db, meeting, "", check),
-        )
+        Self::capture_scoped_unlocked(storage, meeting, check, None, &[], None, true, &|db| {
+            Scope::capture(db, meeting, "", check)
+        })
     }
     pub(super) fn capture_removal_unlocked(
         storage: &Storage,
@@ -952,44 +969,7 @@ impl Census {
             roots,
             None,
             false,
-            false,
             &|db| Scope::capture(db, meeting, operation, check),
-        )
-    }
-    pub(super) fn capture_deleted_unlocked(
-        storage: &Storage,
-        prepared: &super::intent::Prepared,
-        check: &impl Fn() -> bool,
-        reserved: Option<&str>,
-        roots: &[String],
-    ) -> Result<Self, String> {
-        Self::capture_scoped_unlocked(
-            storage,
-            &prepared.scope().meeting_id,
-            check,
-            reserved,
-            roots,
-            None,
-            false,
-            true,
-            &|db| {
-                super::intent::read_database(db, prepared.operation(), check)?
-                    .matches_saved(prepared)?;
-                super::startup::verify_completed_rows(storage, db, prepared, check)?;
-                let actual = storage.managed_anchor.identity()?;
-                if actual
-                    != (
-                        prepared.manifest().root.clone(),
-                        prepared.manifest().database.clone(),
-                    )
-                {
-                    let (active, finished) = super::startup::review_manifest(db, prepared, check)?;
-                    super::renewal::verify_review_identity(
-                        storage, db, prepared, &active, finished,
-                    )?;
-                }
-                Ok(prepared.scope().clone())
-            },
         )
     }
     pub(super) fn capture_audio_remaining_unlocked(
@@ -1016,7 +996,6 @@ impl Census {
             &[],
             Some(&long),
             true,
-            false,
             &|db| {
                 receipt.verify_saved(db, check)?;
                 match &source {

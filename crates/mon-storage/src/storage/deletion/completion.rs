@@ -31,9 +31,6 @@ impl Phase {
             "cleanup"
         }
     }
-    pub(super) fn rows_committed(self) -> bool {
-        self != Self::RowsPending
-    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -57,12 +54,14 @@ pub(super) struct Receipt {
     manifest: super::files::Manifest,
 }
 impl Receipt {
+    #[cfg(test)]
     pub(super) fn database_phase(&self) -> Phase {
         self.progress.database_phase
     }
     pub(super) fn file_progress(&self) -> &removal::Progress {
         self.progress.files.progress()
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn progress_json(&self) -> Result<String, String> {
         self.progress.encode()
     }
@@ -77,8 +76,9 @@ impl Receipt {
         if other {
             return Err("別の未完了保守操作があります。対象を保持します".into());
         }
-        let roots =
-            super::renewal::reconfirmation_roots(db, &self.confirmed, self.file_progress(), check)?;
+        let roots = self
+            .file_progress()
+            .reservation_roots(&self.manifest, self.confirmed.operation())?;
         let census = if self.row_phase_committed() {
             super::files::Census::capture_deleted_locked(
                 storage,
@@ -102,7 +102,7 @@ impl Receipt {
         if !self.confirmed.scope().matches_current(census.scope()) {
             return Err("元のDB範囲・起動時実体を再確認で変更できません".into());
         }
-        super::renewal::verify_review_identity(
+        super::files::verify_review_identity(
             storage,
             db,
             &self.confirmed,
@@ -147,7 +147,7 @@ impl Receipt {
             )
             .map_err(|e| e.to_string())?;
         let progress: Progress = serde_json::from_str(&json).map_err(|e| e.to_string())?;
-        let manifest = progress.files.manifest(db, &confirmed, check)?;
+        let manifest = progress.files.manifest(&confirmed)?;
         let state_matches = match progress.database_phase {
             Phase::RowsPending => {
                 state == "cleanup"
@@ -156,15 +156,7 @@ impl Receipt {
             Phase::RowsDeleted => state == "cleanup" && meeting.is_none(),
             Phase::Finished => state == "completed" && meeting.is_none(),
         };
-        if progress.version != 1
-            || !state_matches
-            || progress.encode()? != json
-            || progress
-                .files
-                .progress()
-                .database_phase
-                .is_some_and(|phase| phase > progress.database_phase)
-        {
+        if progress.version != 1 || !state_matches || progress.encode()? != json {
             return Err("複合削除の進捗と会議参照を検証できません".into());
         }
         Ok(Self {
@@ -243,8 +235,7 @@ pub(super) fn start(
             |r| r.get(0),
         )
         .map_err(|e| e.to_string())?;
-    let file_form: Option<bool> = db.query_row("SELECT json_extract(progress_json,'$.version')=4 FROM maintenance_operations WHERE id=?1", params![files.confirmed().operation()], |r|r.get(0)).map_err(|e|e.to_string())?;
-    if matches!(state.as_str(), "cleanup" | "completed") && file_form != Some(true) {
+    if matches!(state.as_str(), "cleanup" | "completed") {
         let current = Receipt::load(&db, files.confirmed().operation(), check)?;
         files.matches_completion(&current.confirmed, &current.progress.files)?;
         current.verify_live(storage, &db, check)?;
@@ -256,14 +247,14 @@ pub(super) fn start(
     let progress = Progress {
         version: 1,
         files: finished,
-        database_phase: files.progress.database_phase.unwrap_or(Phase::RowsPending),
+        database_phase: Phase::RowsPending,
     };
     let p = files.confirmed();
     let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
     files.verify_saved(&tx, check)?;
     storage.managed_anchor.verify()?;
-    if tx.execute("UPDATE maintenance_operations SET state=?2,progress_json=?3,error_code=NULL,updated_at=max(updated_at,?4) WHERE id=?1 AND kind='delete_meeting' AND state=?5 AND progress_json=?6", params![p.operation(), progress.database_phase.state(), progress.encode()?, now_ms()?, files.progress.state(), files.progress_json()?]).map_err(|e| e.to_string())? != 1 {
+    if tx.execute("UPDATE maintenance_operations SET state=?2,progress_json=?3,error_code=NULL,updated_at=max(updated_at,?4) WHERE id=?1 AND kind='delete_meeting' AND state='installing' AND progress_json=?5", params![p.operation(), progress.database_phase.state(), progress.encode()?, now_ms()?, files.progress_json()?]).map_err(|e| e.to_string())? != 1 {
         return Err("DB削除開始の対象記録が変更されています".into());
     }
     cancel(check)?;
@@ -345,7 +336,7 @@ fn run_phases(
         receipt
             .progress
             .files
-            .verify_absent(storage, conn, &receipt.confirmed)?;
+            .verify_absent(storage, &receipt.confirmed)?;
         tx.commit().map_err(|e| e.to_string())?;
         receipt.progress = next;
         event("rowsCommitted");
@@ -383,7 +374,7 @@ fn run_phases(
         receipt
             .progress
             .files
-            .verify_absent(storage, conn, &receipt.confirmed)?;
+            .verify_absent(storage, &receipt.confirmed)?;
         tx.commit().map_err(|e| e.to_string())?;
         receipt.progress = next;
         event("completed");
@@ -416,3 +407,21 @@ pub(super) fn run_observed(
 #[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 #[path = "completion_tests.rs"]
 pub(in crate::storage) mod tests;
+
+#[cfg(test)]
+mod stored_format_tests {
+    use super::*;
+
+    /// 1.3.16 が書いた、フォルダー単位の進行中と完了の記録。読んで書き戻すと同じ文字列になる。
+    #[test]
+    fn completion_progress_written_by_released_versions_round_trips_unchanged() {
+        for saved in [
+            r#"{"version":1,"files":{"version":4,"filePhase":"removed","manifestHash":"f8913e1cd78f408e466d327df80c572e5c8aa621b8c8e58439f7a4e2f7d412d0","planHash":"db9399d53eec9943309a7fc0b9cbf9f36ad6838654bbbce74781a973f4940ba6","policy":"registeredOnly","consentAt":1798815933117,"next":1,"pending":null,"confirmation":null,"databasePhase":null},"databasePhase":"rowsPending"}"#,
+            r#"{"version":1,"files":{"version":4,"filePhase":"removed","manifestHash":"eccff5be5f3ed08cb3dfc05da80a2bfeef475345d98380991d37133c034e51bd","planHash":"bdb243976e5bb01edaa7036ad7c9c6f7fa6168c74f7750a33c4ee47b961b262f","policy":"registeredOnly","consentAt":1798815933231,"next":1,"pending":null,"confirmation":null,"databasePhase":null},"databasePhase":"rowsDeleted"}"#,
+            r#"{"version":1,"files":{"version":4,"filePhase":"removed","manifestHash":"f0f3c6263278759f992d0c20acbed9d06a3624886624f25a36c4db377e606713","planHash":"6430c76ebd95b66a0a7b4ea36769ab5f873815470b3be3a1a0b7030105031e30","policy":"registeredOnly","consentAt":1798815933378,"next":1,"pending":null,"confirmation":null,"databasePhase":null},"databasePhase":"finished"}"#,
+        ] {
+            let progress: Progress = serde_json::from_str(saved).unwrap();
+            assert_eq!(progress.encode().unwrap(), saved);
+        }
+    }
+}

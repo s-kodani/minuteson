@@ -50,24 +50,12 @@
       "reason": "Multi-generation audio-removal history, repeated review and upper-limit fixtures; generation-limit cases exceeded 60 seconds in an existing full-run log."
     },
     {
-      "prefix": "storage::deletion::removal::tests::renewal_tests::",
-      "reason": "Full meeting-removal renewal/root-history matrix, large inventories and maximum generations."
-    },
-    {
-      "prefix": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_renewal_tests::",
-      "reason": "Full meeting-removal renewal/root-history matrix, large inventories and maximum generations."
-    },
-    {
-      "prefix": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_root_renewal_tests::",
-      "reason": "Full meeting-removal renewal/root-history matrix, large inventories and maximum generations."
-    },
-    {
       "prefix": "storage::deletion::models::tests::durable::",
-      "reason": "Durable model-body consent/removal/renewal with child-process checkpoints and 256-object limit fixtures."
+      "reason": "Durable model-body consent/removal with child-process checkpoints and 256-object limit fixtures."
     },
     {
       "prefix": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_model_intent_tests::",
-      "reason": "Durable model-body consent/removal/renewal with child-process checkpoints and 256-object limit fixtures."
+      "reason": "Durable model-body consent/removal with child-process checkpoints and 256-object limit fixtures."
     },
     {
       "prefix": "storage::deletion::relocation::tests::",
@@ -204,10 +192,6 @@
     {
       "prefix": "storage_integration_tests::retained::startup_admission::",
       "reason": "Native read-only startup admission builds owned WAL snapshots, corrupts file/control combinations and SIGKILLs each WAL-copy checkpoint before a cold bootstrap reopen."
-    },
-    {
-      "prefix": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_database_renewal_tests::",
-      "reason": "Database renewal repeats all three SQL completion stages across residual-file, cancellation, purge and cold-restart checkpoints; basic row/file deletion remains quick."
     },
     {
       "prefix": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_kept_audio_supersession_tests::",
@@ -374,20 +358,12 @@
       "reason": "Brought to Windows by #296; 16.6 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
     },
     {
-      "name": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_model_renewal_tests::model_deletion_renewal_generation_bound_is_enforced_without_replacing_evidence",
-      "reason": "Brought to Windows by #296; 9.9 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
-    },
-    {
       "name": "data_controller::audio_deletion_tests::long_audio_controller_ancestral_remaining_path_is_paged_and_cold_resumed",
       "reason": "Brought to Windows by #296; 9.8 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
     },
     {
       "name": "data_controller::audio_deletion_tests::audio_controller_ancestral_remaining_path_is_paged_and_requires_new_explicit_choice",
       "reason": "Brought to Windows by #296; 8.6 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
-    },
-    {
-      "name": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_model_renewal_tests::model_deletion_renewal_sigkill_at_audit_boundaries_is_atomic_and_preserves_original",
-      "reason": "Brought to Windows by #296; 8.1 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
     },
     {
       "name": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_model_removal_tests::model_deletion_body_cancellation_and_cold_resume_at_every_journal_boundary",
@@ -400,10 +376,6 @@
     {
       "name": "storage::deletion::removal::tests::file_removal_sigkill_at_eight_boundaries_reopens_and_finishes_without_touching_other_data",
       "reason": "Brought to Windows by #296; 6.4 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
-    },
-    {
-      "name": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_model_renewal_tests::model_deletion_renewal_sigkill_resumes_reserved_files_from_saved_new_scope",
-      "reason": "Brought to Windows by #296; 6.2 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
     },
     {
       "name": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_model_removal_tests::model_deletion_body_process_sigkill_resumes_every_persisted_boundary_without_history_loss",
@@ -420,10 +392,6 @@
     {
       "name": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_audio_removal_tests::audio_removal_preserves_all_text_rows_manifests_directories_external_and_neighbor_files",
       "reason": "Brought to Windows by #296; 5.1 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
-    },
-    {
-      "name": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_model_renewal_tests::model_deletion_renewal_completed_cancel_and_cancelled_lease_do_not_leave_a_phantom_fence",
-      "reason": "Brought to Windows by #296; 4.9 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
     },
     {
       "name": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_backup_deleted_audio_tests::deleted_audio_reappeared_body_link_or_parent_is_never_silently_omitted",

@@ -1,10 +1,7 @@
 //! Server-held model deletion selections. IDs and serialized views are not permits.
 #[cfg(any(test, feature = "test-support"))]
 use super::capture;
-use super::intent::{
-    self,
-    removal::{self, renewal},
-};
+use super::intent::{self, removal};
 use super::{Entry, Snapshot};
 use crate::storage::deletion::verification::DatabaseScope;
 use crate::storage::Storage;
@@ -84,8 +81,7 @@ pub struct Listing {
 enum Target {
     Fresh(Snapshot),
     Unstarted(intent::Prepared),
-    Files(removal::Receipt),
-    Reconfirmation(renewal::Review),
+    Files(Box<removal::Receipt>),
     Kept(intent::Prepared),
 }
 impl Target {
@@ -94,13 +90,11 @@ impl Target {
             Self::Fresh(s) => s,
             Self::Unstarted(p) | Self::Kept(p) => p.snapshot(),
             Self::Files(r) => r.confirmed().snapshot(),
-            Self::Reconfirmation(v) => v.previous().confirmed().snapshot(),
         }
     }
     fn entries(&self) -> Vec<Entry> {
         match self {
             Self::Files(r) => r.entries(),
-            Self::Reconfirmation(v) => v.entries(),
             _ => {
                 let s = self.snapshot();
                 s.observations
@@ -147,7 +141,6 @@ impl Target {
             }
             Self::Unstarted(p) => p.verify_current(storage, lease, check),
             Self::Files(r) => r.verify_live(storage, lease, check),
-            Self::Reconfirmation(v) => v.verify_live(storage, lease, check),
             Self::Kept(_) => Err("このモデル削除は未開始のまま保持・中止済みです".into()),
         }
     }
@@ -208,7 +201,9 @@ fn load(storage: &Storage, root: &Path, operation: &str) -> Result<Target, Strin
         .map_err(|e| e.to_string())?;
     let target = match state.as_str() {
         "prepared" => Target::Unstarted(intent::read(&db, operation)?),
-        "installing" | "completed" => Target::Files(removal::Receipt::load(&db, operation)?),
+        "installing" | "completed" => {
+            Target::Files(Box::new(removal::Receipt::load(&db, operation)?))
+        }
         "recovered" => Target::Kept(intent::read(&db, operation)?),
         _ => return Err("このモデル削除記録は自動採用できません。対象を保持します".into()),
     };
@@ -374,7 +369,7 @@ impl Prepared {
             Target::Kept(_) => "retained",
             Target::Files(r) => {
                 p.processed_paths = r.processed_paths();
-                p.prior_deletion_completed = r.previously_completed();
+                p.prior_deletion_completed = r.completed();
                 p.reservation_roots = r.roots()?;
                 p.include_unregistered_recorded = Some(r.recorded_policy(storage)?);
                 if r.completed() {
@@ -382,14 +377,6 @@ impl Prepared {
                 } else {
                     "files"
                 }
-            }
-            Target::Reconfirmation(v) => {
-                let r = v.previous();
-                p.previous_processed_paths = Some(r.processed_paths());
-                p.previous_path_count = Some(r.entries().len());
-                p.prior_deletion_completed = r.previously_completed();
-                p.reservation_roots = v.roots();
-                "reconfirmation"
             }
         }
         .into();
@@ -409,13 +396,6 @@ impl Prepared {
             Ok(()) => preview.execute_allowed = true,
             Err(reason) => preview.resume_reason = Some(reason),
         };
-        if !target.snapshot().directory_scope
-            && matches!(target, Target::Files(_))
-            && !preview.execute_allowed
-        {
-            preview.reconfirmation_allowed =
-                renewal::review(storage, &operation, lease, check).is_ok();
-        }
         active(lease, check)?;
         Ok(Self {
             preview,
@@ -519,14 +499,7 @@ impl Prepared {
     ) -> Result<(), String> {
         let _checks = DatabaseScope::enter(storage);
         active(lease, check)?;
-        let target = if let Target::Reconfirmation(_) = &self.target {
-            Target::Reconfirmation(renewal::review(
-                storage,
-                &self.preview.operation_id,
-                lease,
-                check,
-            )?)
-        } else if matches!(self.target, Target::Fresh(_)) && !storage.data_write_blocked() {
+        let target = if matches!(self.target, Target::Fresh(_)) && !storage.data_write_blocked() {
             Target::Fresh(super::capture_mode(
                 storage,
                 &self.root,
@@ -538,35 +511,6 @@ impl Prepared {
         } else {
             load(storage, &self.root, &self.preview.operation_id)?
         };
-        *self = Self::build(
-            storage,
-            self.root.clone(),
-            self.preview.operation_id.clone(),
-            target,
-            lease,
-            check,
-        )?;
-        Ok(())
-    }
-    pub fn review_remaining(
-        &mut self,
-        storage: &Storage,
-        lease: &dyn MaintenanceAdmission,
-        confirmation: &str,
-        check: &impl Fn() -> bool,
-    ) -> Result<(), String> {
-        let _checks = DatabaseScope::enter(storage);
-        active(lease, check)?;
-        self.confirmation(confirmation)?;
-        if !self.preview.reconfirmation_allowed {
-            return Err("このモデル削除段階では残りへの再確認を開始できません".into());
-        }
-        let target = Target::Reconfirmation(renewal::review(
-            storage,
-            &self.preview.operation_id,
-            lease,
-            check,
-        )?);
         *self = Self::build(
             storage,
             self.root.clone(),
@@ -596,9 +540,7 @@ impl Prepared {
                 .clone()
                 .unwrap_or("モデル削除対象を再確認してください".into()));
         }
-        if include_unregistered
-            && !matches!(self.target, Target::Fresh(_) | Target::Reconfirmation(_))
-        {
+        if include_unregistered && !matches!(self.target, Target::Fresh(_)) {
             return Err("保存済みモデル削除の範囲・未登録物方針を変更できません".into());
         }
         let result = self.execute_inner(storage, lease, include_unregistered, check, progress);
@@ -619,9 +561,6 @@ impl Prepared {
                 "処理を停止しました。消したファイルは復元していません。残りを再検査してください"
                     .into(),
             );
-            if !self.target.snapshot().directory_scope && matches!(self.target, Target::Files(_)) {
-                self.preview.reconfirmation_allowed = true;
-            }
         }
         result
     }
@@ -656,18 +595,10 @@ impl Prepared {
             self.preview.keep_allowed = true;
             progress("model_delete_scope_fixed");
         }
-        if let Target::Reconfirmation(view) = &self.target {
-            progress("fixing_model_delete_scope");
-            let r = renewal::accept(storage, view, view.census_hash(), include, lease, check)?;
-            self.target = Target::Files(r);
-            self.preview.pending = true;
-            self.preview.keep_allowed = false;
-            progress("model_delete_scope_fixed");
-        }
         if matches!(self.target, Target::Unstarted(_)) {
             active(lease, check)?;
             let r = removal::start(storage, &self.preview.operation_id, lease, check)?;
-            self.target = Target::Files(r);
+            self.target = Target::Files(Box::new(r));
             self.preview.keep_allowed = false;
         }
         if matches!(self.target, Target::Files(_)) {
@@ -676,7 +607,7 @@ impl Prepared {
             if !r.completed() {
                 return Err("モデル削除の最終状態を検証できません".into());
             }
-            self.target = Target::Files(r);
+            self.target = Target::Files(Box::new(r));
             self.preview = Self::static_preview(
                 storage,
                 &self.root,

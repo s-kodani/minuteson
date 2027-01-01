@@ -1,9 +1,7 @@
 //! Synthetic model bodies only. Child processes never execute a model engine.
+use super::*;
 use crate::analysis_worker::data_maintenance::DataMaintenanceLease;
 use crate::analysis_worker::AnalysisController;
-#[path = "model_renewal_tests.rs"]
-pub(in crate::storage) mod renewing;
-use super::*;
 use intent::removal;
 use std::{
     cell::Cell,

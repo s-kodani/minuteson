@@ -13,8 +13,6 @@ use super::{
 };
 #[cfg(any(test, feature = "test-support"))]
 use crate::storage::{backup::relocation::control::ControlHandoff, placement::PlacementEvidence};
-#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
-use mon_core::operation::MaintenanceAdmission;
 use rusqlite::{Connection, OpenFlags};
 #[cfg(any(test, feature = "test-support"))]
 use serde::Serialize;
@@ -543,83 +541,6 @@ pub fn synthetic_remove_kept_audio_record(storage: &crate::storage::Storage, ope
 #[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 pub fn synthetic_consent_record(storage: &crate::storage::Storage, operation: &str) -> String {
     storage.connection.lock().unwrap().query_row("SELECT json_array(target_manifest_json,target_hash,consent_at,created_at) FROM maintenance_operations WHERE id=?1",[operation],|r|r.get(0)).unwrap()
-}
-
-#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
-pub fn synthetic_meeting_reconfirmation_records(
-    storage: &crate::storage::Storage,
-) -> Vec<(String, String, i64)> {
-    let db = storage.connection.lock().unwrap();
-    let mut query = db.prepare("SELECT id,target_manifest_json,consent_at FROM maintenance_operations WHERE kind='delete_meeting' AND progress_json='{\"confirmationRecorded\":true}' ORDER BY created_at,id").unwrap();
-    let rows = query
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    rows
-}
-
-#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
-pub fn synthetic_model_reconfirmation_records(
-    storage: &crate::storage::Storage,
-) -> Vec<(String, String, String, i64)> {
-    let db = storage.connection.lock().unwrap();
-    let rows: Vec<(String, String, i64)> = db.prepare("SELECT id,target_manifest_json,consent_at FROM maintenance_operations WHERE kind='delete_assets' AND progress_json='{\"modelReconfirmationRecorded\":true}' ORDER BY created_at,id").unwrap().query_map([], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap().collect::<Result<_,_>>().unwrap();
-    rows.into_iter().map(|(id, record, consent)| {
-        let chunks: Vec<String> = db.prepare("SELECT identity_json FROM maintenance_paths WHERE operation_id=?1 ORDER BY relative_path").unwrap().query_map([&id], |r| r.get(0)).unwrap().collect::<Result<_,_>>().unwrap();
-        let mut bytes = Vec::new();
-        for chunk in chunks {
-            let value: serde_json::Value = serde_json::from_str(&chunk).unwrap();
-            for part in value["data"].as_str().unwrap().as_bytes().chunks_exact(2) {
-                bytes.push(u8::from_str_radix(std::str::from_utf8(part).unwrap(), 16).unwrap());
-            }
-        }
-        (id, record, String::from_utf8(bytes).unwrap(), consent)
-    }).collect()
-}
-
-#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
-pub fn synthetic_reconfirmation_cancel_at(
-    storage: &crate::storage::Storage,
-    operation: &str,
-    lease: &dyn MaintenanceAdmission,
-    checkpoint: &str,
-) {
-    use super::super::{completion, renewal};
-    let receipt = completion::read(
-        storage,
-        operation,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    let review = renewal::Review::capture_database(
-        storage,
-        &receipt,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    let stop = std::cell::Cell::new(false);
-    assert!(renewal::accept_database_observed(
-        storage,
-        &receipt,
-        &review,
-        true,
-        lease,
-        &|| stop.get(),
-        &|event| {
-            if event == checkpoint {
-                stop.set(true);
-            }
-        }
-    )
-    .is_err());
-    assert!(stop.get());
-    receipt
-        .verify_saved(
-            &storage.connection.lock().unwrap(),
-            &crate::storage::test_support::never_cancelled,
-        )
-        .unwrap();
 }
 
 #[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]

@@ -370,64 +370,6 @@ fn validate_observations_inner(
     Ok(())
 }
 
-// Reconfirmation uses the same bounded path observations but a separate,
-// immutable audit intent. It never overwrites the original manifest/consent.
-pub(super) struct Observations {
-    pub(super) header: Intent,
-    pub(super) manifest: Manifest,
-}
-impl Observations {
-    pub(super) fn scope(&self) -> &Scope {
-        &self.header.scope
-    }
-    pub(super) fn capture(census: &Census) -> Result<Self, String> {
-        let rows = census
-            .manifest()
-            .entries
-            .iter()
-            .map(PathRow::from_entry)
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Self {
-            header: Intent::from_census(census, &rows)?,
-            manifest: census.manifest().clone(),
-        })
-    }
-    pub(super) fn load(
-        db: &Connection,
-        operation: &str,
-        header: Intent,
-        check: &impl Fn() -> bool,
-    ) -> Result<Self, String> {
-        header.validate(db)?;
-        let manifest = header.manifest(&read_paths(db, operation, check)?)?;
-        Ok(Self { header, manifest })
-    }
-    pub(super) fn store_paths(
-        &self,
-        db: &Connection,
-        operation: &str,
-        check: &impl Fn() -> bool,
-        event: &impl Fn(&str),
-    ) -> Result<(), String> {
-        self.header.validate(db)?;
-        let rows = self
-            .manifest
-            .entries
-            .iter()
-            .map(PathRow::from_entry)
-            .collect::<Result<Vec<_>, _>>()?;
-        if self.header.manifest(&rows)? != self.manifest {
-            return Err("再確認したパス観測が一致しません".into());
-        }
-        for row in rows {
-            cancel(check)?;
-            db.execute("INSERT INTO maintenance_paths(operation_id,relative_path,kind,size_bytes,content_hash,identity_json,identity_hash) VALUES(?1,?2,?3,?4,?5,?6,?7)",params![operation,row.path,row.kind,row.size,row.content_hash,row.observation,row.observation_hash]).map_err(|e|e.to_string())?;
-            event("reviewPathStored");
-        }
-        Ok(())
-    }
-}
-
 // A saved observation can be inspected even when files changed. verify_live is
 // mandatory before any future transition; loading is not deletion admission.
 #[derive(Clone, Debug)]
@@ -438,9 +380,6 @@ pub(super) struct Prepared {
     consent_at: i64,
 }
 impl Prepared {
-    pub(super) fn intent_hash(&self) -> Result<String, String> {
-        Ok(hash(encode(&self.intent, MAX_INTENT)?.as_bytes()))
-    }
     pub(super) fn manifest(&self) -> &Manifest {
         &self.manifest
     }
@@ -453,25 +392,15 @@ impl Prepared {
     pub(super) fn consent_at(&self) -> i64 {
         self.consent_at
     }
-    pub(super) fn verify_metadata(
-        &self,
-        db: &Connection,
-        progress: &str,
-        database_phase: Option<super::completion::Phase>,
-    ) -> Result<(), String> {
+    pub(super) fn verify_metadata(&self, db: &Connection, progress: &str) -> Result<(), String> {
         let (meeting,json,sha,consent,state,saved,created,updated):(Option<String>,String,String,Option<i64>,String,String,i64,i64)=db.query_row("SELECT meeting_id,target_manifest_json,target_hash,consent_at,state,progress_json,created_at,updated_at FROM maintenance_operations WHERE id=?1 AND kind='delete_meeting'",params![self.operation],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?))).map_err(|e|e.to_string())?;
-        let expected_meeting = if database_phase.is_some_and(|phase| phase.rows_committed()) {
-            None
-        } else {
-            Some(self.manifest.meeting_id.as_str())
-        };
-        if meeting.as_deref() != expected_meeting
+        if meeting.as_deref() != Some(self.manifest.meeting_id.as_str())
             || json != encode(&self.intent, MAX_INTENT)?
             || sha != hash(json.as_bytes())
             || consent != Some(self.consent_at)
             || created != self.consent_at
             || updated < created
-            || state != database_phase.map_or("installing", |phase| phase.state())
+            || state != "installing"
             || saved != progress
         {
             return Err("削除の固定記録または進捗が変更されています".into());
