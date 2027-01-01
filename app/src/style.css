@@ -129,6 +129,12 @@
 .action-confirmation .confirmation-impact { white-space:pre-wrap; overflow-wrap:anywhere; }
 .confirmation-target { overflow-wrap:anywhere; }
 .confirmation-lead { font-weight:600; overflow-wrap:anywhere; }
+.confirmation-details { display:grid; gap:10px; margin:16px 0; padding:14px 16px; border:1px solid var(--border); border-radius:8px; }
+.confirmation-details > div { display:grid; grid-template-columns:112px minmax(0,1fr); gap:4px 16px; }
+.confirmation-details dt { color:var(--muted); }
+.confirmation-details dd { margin:0; overflow-wrap:anywhere; }
+.confirmation-notes { margin:0 0 16px; padding-inline-start:1.25em; color:var(--muted); overflow-wrap:anywhere; }
+@media (max-width:600px) { .confirmation-details > div { grid-template-columns:minmax(0,1fr); } }
 /* With a lead, match the space above the actions to the title-to-lead space. */
 .action-confirmation:has(> .confirmation-lead) > .confirmation-actions { margin-top:24px; }
 .split-dialog .common-modal-body > label, .speaker-add-dialog .common-modal-body > label { display:grid; gap:8px; margin:12px 0; font-size:12px; }

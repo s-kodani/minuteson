@@ -62,7 +62,7 @@ async (page,capturePath) => {
   check(await input().inputValue()==="# 応答待ち中の追記\n","lost success displaced later human input");await panel().getByRole("button",{name:"保存",exact:true}).click();await panel().getByRole("status").filter({hasText:/^保存済み$/}).waitFor();
   results.push("lost success recovery acknowledges original save while newer human input remains unsaved until explicit save");
   await generate();await dialog().getByRole("heading",{name:"議事録を再生成",exact:true}).waitFor();
-  check((await dialog().innerText()).includes("旧版は保存しません"),"replacement consequences missing");await dialog().getByRole("button",{name:"確認をキャンセル",exact:true}).click();check(await count("start_markdown_minutes_generation")===0,"cancelled regeneration ran");
+  check((await dialog().innerText()).includes("前の議事録には戻せません。"),"replacement consequences missing");await dialog().getByRole("button",{name:"確認をキャンセル",exact:true}).click();check(await count("start_markdown_minutes_generation")===0,"cancelled regeneration ran");
   await generate();await dialog().getByRole("heading",{name:"議事録を再生成",exact:true}).waitFor();await dialog().getByRole("button",{name:"議事録を再生成",exact:true}).click();
   await dialog().waitFor({state:"hidden"});
   await page.evaluate(()=>window.__mon.completePlain());await panel().getByRole("status").filter({hasText:/^保存済み$/}).waitFor();

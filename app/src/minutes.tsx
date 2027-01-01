@@ -205,7 +205,9 @@ export function MinutesPanel({ meetingId, meetingTitle, sourceEpoch, recordingAc
         invoke<Job>("start_markdown_minutes_generation", { request: { ...base, input: { ...base.input, operationId } }, expected }));
     };
     if (saved) await confirm({ title: "議事録を再生成", target: `会議「${meetingTitle}」`,
-      message: "生成に成功すると保存済みの議事録を置き換えます。手動編集も置き換わり、旧版は保存しません。失敗した場合は現在の本文を保持します。",
+      message: "全体設定のモデルで、議事録を作り直します。",
+      details: [{ label: "置き換わるもの", text: "保存済みの議事録（手で直した内容を含む）" }],
+      notes: ["前の議事録には戻せません。", "失敗した場合は、今の議事録を残します。"],
       confirmLabel: "議事録を再生成", validate: () => alive.current && !controller.snapshot().dirty
         && controller.snapshot().document?.operationId === saved.operationId, action: prepare,
       onError: cause => {
