@@ -387,12 +387,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for developer in "$(xcode-select -p)" /Applications/Xcode*.app/Contents/Developer; do
-            if DEVELOPER_DIR="$developer" /usr/bin/swift --version | python -c 'import re,sys; m=re.search(r"Swift version (\d+)\.(\d+)",sys.stdin.read()); sys.exit(0 if m and tuple(map(int,m.groups())) >= (6,2) else 1)'; then
-              echo "DEVELOPER_DIR=$developer" >> "$GITHUB_ENV"
-              break
-            fi
-          done
+          source tools/select-xcode.sh
       - name: Fingerprint windows-runtime inputs and toolchain
         if: env.MON_CI_FULL == 'true' && runner.os == 'Windows'
         id: windows_runtime_key
@@ -522,17 +517,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Prefer an installed toolchain satisfying the package tools version.
-          # macos-15 images may default to an older Xcode despite carrying 26.x.
-          for developer in "$(xcode-select -p)" /Applications/Xcode*.app/Contents/Developer; do
-            if DEVELOPER_DIR="$developer" /usr/bin/swift --version | python -c 'import re,sys; m=re.search(r"Swift version (\d+)\.(\d+)",sys.stdin.read()); sys.exit(0 if m and tuple(map(int,m.groups())) >= (6,2) else 1)'; then
-              export DEVELOPER_DIR="$developer"
-              echo "DEVELOPER_DIR=$developer" >> "$GITHUB_ENV"
-              break
-            fi
-          done
-          swift --version
-          swift --version | python -c 'import re,sys; m=re.search(r"Swift version (\d+)\.(\d+)", sys.stdin.read()); sys.exit(0 if m and tuple(map(int,m.groups())) >= (6,2) else "Swift 6.2 or later is required")'
+          source tools/select-xcode.sh
           # make lint の Swift・plist の検査。ビルドの前に実行し、指摘があればビルドを待たずに失敗する。
           # swift format は選んだ Xcode に同梱の版を使う。指摘は --strict で失敗にする。
           swift format --version
