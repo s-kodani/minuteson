@@ -4,7 +4,7 @@ use super::{
     input::Input,
 };
 use crate::local_engine::{OwnedCommand, StableFile};
-use mon_models::engine::asr::BuiltIn;
+use mon_models::engine::{asr::BuiltIn, resident::ASR_INPUT_FRAMES};
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
@@ -94,7 +94,7 @@ pub fn run(
     config.validate_settings()?;
     let directory = directory.canonicalize().map_err(|e| e.to_string())?;
     let input = Input::load(&directory, cancelled)?;
-    if input.frames() > 124 * 16000
+    if input.frames() > ASR_INPUT_FRAMES
         || (input.frames() as i64 * 1_000_000 / 16000 - duration).abs() > 100
     {
         return Err("ASR入力範囲が不正です".into());

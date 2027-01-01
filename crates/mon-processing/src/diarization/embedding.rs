@@ -2,6 +2,7 @@
 //! Does not record, change source PCM, or infer identity from local labels.
 use super::sherpa::SherpaConfig;
 use crate::local_engine::{Fingerprint, OwnedCommand, StableFile};
+use mon_models::engine::resident::{EMBEDDING_FRAMES, SHERPA_ONNX_VERSION};
 use serde::{Deserialize, Serialize};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
@@ -61,12 +62,12 @@ impl Output {
     pub fn vector(&self, first: u64, end: u64) -> Result<Option<Vec<f32>>, String> {
         if self.schema_version != 1
             || self.engine != "sherpa-onnx"
-            || self.engine_version != "1.13.8"
+            || self.engine_version != SHERPA_ONNX_VERSION
             || self.sample_rate != 16_000
             || self.first_frame != first
             || self.end_frame != end
             || first >= end
-            || end - first > 480_000
+            || end - first > EMBEDDING_FRAMES
             || !(1..=MAX_DIMENSION).contains(&self.dimension)
         {
             return Err("特徴量出力の形式・時間範囲・エンジンが一致しません".into());
@@ -214,7 +215,7 @@ fn run_inner(
     }
     config.validate(engine)?;
     if first >= end
-        || end - first > 480_000
+        || end - first > EMBEDDING_FRAMES
         || timeout.is_zero()
         || timeout > PROCESS_POLICY.timeout().expect("embedding deadline")
         || !wave.path.is_absolute()
