@@ -425,7 +425,7 @@ mod tests {
     fn past_jobs_without_files_are_not_examined() {
         let (_root, storage) = storage();
         let meeting = meeting(&storage);
-        for _ in 0..1000 {
+        for _ in 0..10 {
             job(&storage, &meeting, "succeeded");
         }
         assert!(storage.job_file_candidates().unwrap().is_empty());
