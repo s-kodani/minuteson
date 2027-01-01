@@ -1,8 +1,7 @@
 #pragma once
 // Included inside namespace product after CaptureApartment and CaptureReader.
 // Teams desktop render streams can be silent in process loopback, including
-// EXCLUDE_TARGET_PROCESS_TREE. System scope must read the render endpoints.
-// Application scope continues to use process loopback, without broadening it.
+// EXCLUDE_TARGET_PROCESS_TREE, so the PC audio is read from the render endpoints.
 #include "render_endpoints.h"
 #include "render_device_query.h"
 class SystemCapture final : public CaptureReader {
