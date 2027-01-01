@@ -204,6 +204,14 @@ fn expected(record: &PlacementRecord) -> BTreeMap<String, Option<(Option<u64>, S
     }
     paths
 }
+/// ファイルの中身の確かめ方。
+#[derive(Clone, Copy)]
+enum Content {
+    /// 全部読む。
+    Read,
+    /// 導入したときの照合の記録と変わっていなければ読まない。
+    Recorded,
+}
 fn hash_file(
     dir: &Directory,
     leaf: &str,
@@ -216,6 +224,7 @@ fn walk(
     path: &str,
     registered: &BTreeMap<String, Option<(Option<u64>, String)>>,
     result: &mut BTreeMap<String, Observation>,
+    content: Content,
     check: &impl Fn() -> bool,
 ) -> Result<(), String> {
     cancel(check)?;
@@ -269,9 +278,12 @@ fn walk(
             let child = dir
                 .child(&leaf)?
                 .ok_or("モデルフォルダーが検査中に消失しました")?;
-            walk(&child, &relative, registered, result, check)?;
+            walk(&child, &relative, registered, result, content, check)?;
         } else {
-            let (proof, hash) = hash_file(dir, &leaf, check)?;
+            let (proof, hash) = match content {
+                Content::Read => hash_file(dir, &leaf, check)?,
+                Content::Recorded => super::verification::recorded_hash(dir, &leaf, check)?,
+            };
             let expected = registered.get(&relative).and_then(Option::as_ref);
             let changed = expected
                 .is_some_and(|(size, sha)| size.is_some_and(|n| n != proof.size) || sha != &hash);
@@ -302,12 +314,13 @@ fn walk(
 fn present_inventory(
     models: &Directory,
     record: &PlacementRecord,
+    content: Content,
     check: &impl Fn() -> bool,
 ) -> Result<Vec<Observation>, String> {
     let registered = expected(record);
     let mut result = BTreeMap::new();
     if let Some(package) = models.child(&record.package_id)? {
-        walk(&package, "", &registered, &mut result, check)?;
+        walk(&package, "", &registered, &mut result, content, check)?;
     }
     models.verify()?;
     Ok(result.into_values().collect())
@@ -315,9 +328,10 @@ fn present_inventory(
 fn inventory(
     models: &Directory,
     record: &PlacementRecord,
+    content: Content,
     check: &impl Fn() -> bool,
 ) -> Result<Vec<Observation>, String> {
-    let mut result: BTreeMap<_, _> = present_inventory(models, record, check)?
+    let mut result: BTreeMap<_, _> = present_inventory(models, record, content, check)?
         .into_iter()
         .map(|o| (o.entry.relative_path.clone(), o))
         .collect();
@@ -464,7 +478,16 @@ fn capture_mode(
     check: &impl Fn() -> bool,
     directory_scope: bool,
 ) -> Result<Snapshot, String> {
-    capture_snapshot(storage, root, package, review, check, directory_scope, true)
+    capture_snapshot(
+        storage,
+        root,
+        package,
+        review,
+        check,
+        directory_scope,
+        true,
+        Content::Read,
+    )
 }
 
 fn capture_snapshot(
@@ -475,6 +498,7 @@ fn capture_snapshot(
     check: &impl Fn() -> bool,
     directory_scope: bool,
     repeat_inventory: bool,
+    content: Content,
 ) -> Result<Snapshot, String> {
     validate_root(storage, root, package)?;
     let metadata = || -> Result<_, String> {
@@ -512,7 +536,7 @@ fn capture_snapshot(
                 proof,
             }])
         } else {
-            inventory(&models, &record, check)
+            inventory(&models, &record, content, check)
         }
     };
     let observations = inventory()?;

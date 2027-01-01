@@ -643,8 +643,14 @@ pub mod storage_integration_tests_retained_deletion_model_cleanup_tests {
         crate::storage::deletion::models::cleanup::tests::automatic_cleanup_sweep_retires_old_profile_body_after_success_without_changing_selection();
     }
     #[cfg(target_os = "macos")]
-    pub fn folder_cleanup_reads_each_package_once_and_records_three_boundaries() {
-        crate::storage::deletion::models::cleanup::tests::folder_cleanup_reads_each_package_once_and_records_three_boundaries();
+    pub fn folder_cleanup_reads_only_the_kept_package_and_records_three_boundaries() {
+        crate::storage::deletion::models::cleanup::tests::folder_cleanup_reads_only_the_kept_package_and_records_three_boundaries();
+    }
+    pub fn folder_cleanup_reads_only_a_changed_kept_weight() {
+        crate::storage::deletion::models::cleanup::tests::folder_cleanup_reads_only_a_changed_kept_weight();
+    }
+    pub fn folder_cleanup_keeps_the_duplicate_when_the_keeper_changes_midway() {
+        crate::storage::deletion::models::cleanup::tests::folder_cleanup_keeps_the_duplicate_when_the_keeper_changes_midway();
     }
     pub fn folder_cleanup_resumes_original_job_and_preserves_unowned_changes() {
         crate::storage::deletion::models::cleanup::tests::folder_cleanup_resumes_original_job_and_preserves_unowned_changes();
