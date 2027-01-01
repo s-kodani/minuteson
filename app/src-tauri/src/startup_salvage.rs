@@ -236,7 +236,7 @@ pub(crate) async fn export_salvage_edits(
                 // Keep the export lease until the save dialog and durable write finish.
                 let _lease = lease;
                 validate_edit_snapshot(&contents)?;
-                let selected = crate::exports::save_dialog_with(
+                let selected = crate::platform_dialog::save(
                     &window,
                     "MinutesOn-unsaved-edits.json".into(),
                     "未保存の入力をファイルに退避",
@@ -300,7 +300,7 @@ pub(crate) async fn choose_salvage_folder(
             } else {
                 "復元先の親フォルダーを選択"
             };
-            let Some(path) = crate::startup_reset::pick_directory(&window, title).await? else {
+            let Some(path) = crate::platform_dialog::pick_directory(&window, title).await? else {
                 return state.snapshot();
             };
             let app = window.app_handle().clone();

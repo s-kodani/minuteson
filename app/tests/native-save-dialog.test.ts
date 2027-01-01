@@ -3,26 +3,31 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const exportsSource = readFileSync(new URL("../src-tauri/src/exports.rs", import.meta.url), "utf8");
-const dialog = exportsSource.slice(exportsSource.indexOf("pub(crate) async fn save_dialog_with("), exportsSource.indexOf("#[cfg(test)]"));
+const platform = readFileSync(new URL("../src-tauri/src/platform_dialog.rs", import.meta.url), "utf8");
+const appkit = platform.slice(platform.indexOf("mod appkit {"), platform.indexOf("mod win {"));
+const dialog = appkit.slice(appkit.indexOf("pub(super) async fn save("), appkit.indexOf("pub(super) async fn open_file("));
+const response = appkit.slice(appkit.indexOf("fn run_modal("), appkit.indexOf("pub(super) async fn save("));
 
 test("native save panel configures file types before assigning the full default filename", () => {
   const types = dialog.indexOf("panel.setAllowedFileTypes(");
   const filename = dialog.indexOf("panel.setNameFieldStringValue(");
-  const present = dialog.indexOf("panel.runModal()");
+  const present = dialog.indexOf("run_modal(&panel, messages)");
   assert.ok(types >= 0 && filename > types && present > filename);
   assert.match(dialog, /setNameFieldStringValue\(&NSString::from_str\(&filename\)\)/);
   assert.match(dialog, /setAllowsOtherFileTypes\(false\)/);
 });
 
 test("shared save panel preserves the selected URL and safe cancellation for both output types", () => {
-  assert.match(exportsSource, /save_dialog_with\(window, filename, "議事録をMarkdownで保存", "md"\)/);
+  assert.match(exportsSource, /platform_dialog::save\(window, filename, "議事録をMarkdownで保存", "md"\)/);
   const backup = readFileSync(new URL("../src-tauri/src/data_controller/dialog.rs", import.meta.url), "utf8");
-  assert.match(backup, /"MON-\{\}\.monbackup"/);
-  assert.match(backup, /crate::exports::save_dialog_with\(/);
-  assert.match(dialog, /response == NSModalResponseCancel[\s\S]*?return Ok\(None\)/);
-  assert.match(dialog, /url\.isFileURL\(\)/);
-  assert.match(dialog, /Ok\(Some\(PathBuf::from\(path\.to_string\(\)\)\)\)/);
-  assert.doesNotMatch(dialog, /trim_end_matches|set_extension|replace\(/);
+  assert.match(backup, /"MON-\{\}\.\{BACKUP_EXTENSION\}"/);
+  assert.match(platform, /const BACKUP_EXTENSION: &str = "monbackup";/);
+  assert.match(backup, /platform_dialog::save\(/);
+  assert.match(response, /panel\.runModal\(\)/);
+  assert.match(response, /response == NSModalResponseCancel[\s\S]*?return Ok\(None\)/);
+  assert.match(response, /url\.isFileURL\(\)/);
+  assert.match(response, /Ok\(Some\(PathBuf::from\(path\.to_string\(\)\)\)\)/);
+  assert.doesNotMatch(dialog + response, /trim_end_matches|set_extension|replace\(/);
 });
 
 test("Markdown panel returns focus only after a known native response and enabled render", () => {

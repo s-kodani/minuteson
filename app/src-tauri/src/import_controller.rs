@@ -181,7 +181,7 @@ impl ImportController {
         let path = match path {
             Some(path) => Some(path),
             None => {
-                let picked = select_file(window).await;
+                let picked = crate::platform_dialog::open_audio(window).await;
                 let snapshot = controller.finish_picker(previous, &picked)?;
                 Self::emit(&app, snapshot.clone());
                 match picked {
@@ -603,63 +603,6 @@ impl ImportController {
             let _ = AnalysisController::kick(&app);
         });
         Ok(())
-    }
-}
-
-async fn select_file(window: &WebviewWindow) -> Result<Option<PathBuf>, String> {
-    #[cfg(target_os = "macos")]
-    {
-        let (send, receive) = std::sync::mpsc::sync_channel(1);
-        window
-            .run_on_main_thread(move || {
-                use objc2::MainThreadMarker;
-                use objc2_app_kit::{NSModalResponseCancel, NSModalResponseOK, NSOpenPanel};
-                use objc2_foundation::{NSArray, NSString};
-                let result = (|| -> Result<_, String> {
-                    let mtm =
-                        MainThreadMarker::new().ok_or("音声選択にはメインスレッドが必要です")?;
-                    let panel = NSOpenPanel::openPanel(mtm);
-                    panel.setTitle(Some(&NSString::from_str("音声を取り込む")));
-                    panel.setCanChooseFiles(true);
-                    panel.setCanChooseDirectories(false);
-                    panel.setAllowsMultipleSelection(false);
-                    #[allow(deprecated)]
-                    panel.setAllowedFileTypes(Some(&NSArray::from_retained_slice(
-                        &mon_media::import::IMPORT_EXTENSIONS.map(NSString::from_str),
-                    )));
-                    match panel.runModal() {
-                        response if response == NSModalResponseCancel => Ok(None),
-                        response if response == NSModalResponseOK => {
-                            let url = panel.URL().ok_or("選択した音声がありません")?;
-                            if !url.isFileURL() {
-                                return Err("ローカル音声ファイルを選んでください".into());
-                            }
-                            Ok(Some(PathBuf::from(
-                                url.path().ok_or("音声のパスがありません")?.to_string(),
-                            )))
-                        }
-                        _ => Err("音声選択を完了できませんでした".into()),
-                    }
-                })();
-                let _ = send.send(result);
-            })
-            .map_err(|e| e.to_string())?;
-        tauri::async_runtime::spawn_blocking(move || {
-            receive
-                .recv()
-                .map_err(|_| "音声選択の応答がありません".to_owned())?
-        })
-        .await
-        .map_err(|e| e.to_string())?
-    }
-    #[cfg(target_os = "windows")]
-    {
-        crate::platform_dialog::open_audio(window).await
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        let _ = window;
-        Err("このOSの音声選択は保留中です".into())
     }
 }
 

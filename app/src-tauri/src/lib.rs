@@ -39,7 +39,6 @@ mod model_official_catalog;
 mod model_placement;
 use mon_core::observation as operation_observation;
 use mon_native::fs as native_fs;
-#[cfg(target_os = "windows")]
 mod platform_dialog;
 mod playback;
 mod recorder;
