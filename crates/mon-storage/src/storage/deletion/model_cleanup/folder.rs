@@ -117,6 +117,12 @@ pub(super) fn run(
             .pending
             .as_ref()
             .map(|value| (value.before.clone(), value.staged.clone()));
+        let record = journal.source.record.clone();
+        let only_registered = || super::super::only_registered(&models, &reserved, &record, check);
+        // A resumed removal that already saved the move passes no boundary.
+        if pending.as_ref().is_some_and(|(_, staged)| staged.is_some()) {
+            only_registered()?;
+        }
         directory_scope::remove(
             &models,
             &original,
@@ -125,11 +131,13 @@ pub(super) fn run(
             pending,
             check,
             |boundary| match boundary {
-                // Saving also confirms the keeper, just before the removal.
+                // Saving also confirms the keeper, and then the names in the
+                // moved folder, just before the removal.
                 directory_scope::Boundary::Staged(staged) => {
                     transition(storage, journal, lease, check, |next| {
                         next.pending.as_mut().unwrap().staged = Some(staged);
-                    })
+                    })?;
+                    only_registered()
                 }
                 directory_scope::Boundary::Armed(_) => {
                     Err("モデル整理のフォルダー記録が不正です".into())

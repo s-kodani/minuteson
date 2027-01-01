@@ -858,6 +858,12 @@ pub fn execute(
                     false,
                     Content::Read,
                 )?;
+                super::only_registered(
+                    &Directory::root(root)?,
+                    &source.record.package_id,
+                    &source.record,
+                    &check,
+                )?;
                 let keeper = verified_keeper(
                     &mut keepers,
                     storage,

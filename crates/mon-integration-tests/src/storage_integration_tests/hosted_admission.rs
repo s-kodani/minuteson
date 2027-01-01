@@ -940,9 +940,9 @@ mod storage_integration_tests_retained_deletion_model_cleanup_tests {
         mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_cleanup_tests::folder_cleanup_reads_only_a_changed_kept_weight();
     }
     #[test]
-    fn folder_cleanup_keeps_the_duplicate_when_the_keeper_changes_midway() {
+    fn folder_cleanup_keeps_the_duplicate_when_a_side_changes_midway() {
         super::super::real_admission::install();
-        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_cleanup_tests::folder_cleanup_keeps_the_duplicate_when_the_keeper_changes_midway();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_cleanup_tests::folder_cleanup_keeps_the_duplicate_when_a_side_changes_midway();
     }
     #[test]
     fn folder_cleanup_resumes_original_job_and_preserves_unowned_changes() {

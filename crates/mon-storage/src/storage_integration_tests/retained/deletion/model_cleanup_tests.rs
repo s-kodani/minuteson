@@ -136,7 +136,7 @@ pub(in crate::storage) fn folder_cleanup_resumes_original_job_and_preserves_unow
                 f.root.join(&f.package)
             };
             assert!(kept.join("weights/model.bin").exists(), "{whole_folder}");
-        } else if !whole_folder && matches!(stage, "extra" | "changed") {
+        } else if stage == "extra" || !whole_folder && stage == "changed" {
             assert!(result.is_err(), "{stage}");
             let changed = if stage == "extra" {
                 "unregistered"
@@ -206,6 +206,10 @@ pub(in crate::storage) fn folder_cleanup_reads_only_a_changed_kept_weight() {
         "same content replaced",
         "rewritten",
         "removed side differs",
+        "added file",
+        "added folder",
+        "added link",
+        "folder instead of file",
     ] {
         let (f, keeper, target) = recorded_duplicate(WEIGHT);
         let kept = f.root.join(&keeper).join("models/model.bin");
@@ -224,16 +228,35 @@ pub(in crate::storage) fn folder_cleanup_reads_only_a_changed_kept_weight() {
                 std::fs::rename(next, &kept).unwrap();
             }
             "rewritten" => std::fs::write(&kept, vec![b'x'; WEIGHT]).unwrap(),
+            // 登録した項目は、中身が違っても欠けていても消す。
             "removed side differs" => {
                 std::fs::write(
                     f.root.join(&f.package).join("models/model.bin"),
                     b"different",
                 )
                 .unwrap();
-                std::fs::write(f.root.join(&f.package).join("unregistered"), b"gone").unwrap();
+                std::fs::remove_file(f.root.join(&f.package).join("cli")).unwrap();
+            }
+            "added file" => {
+                std::fs::write(f.root.join(&f.package).join("models/added"), b"keep").unwrap()
+            }
+            "added folder" => std::fs::create_dir(f.root.join(&f.package).join("added")).unwrap(),
+            "added link" => {
+                if !mon_native::test_support::symlink(
+                    kept.parent().unwrap(),
+                    f.root.join(&f.package).join("added"),
+                ) {
+                    continue;
+                }
+            }
+            "folder instead of file" => {
+                let cli = f.root.join(&f.package).join("cli");
+                std::fs::remove_file(&cli).unwrap();
+                std::fs::create_dir(cli).unwrap();
             }
             _ => {}
         }
+        let refused = case.starts_with("added") || case == "folder instead of file";
         let controller = AnalysisController::default();
         let lease = controller
             .begin_model_deletion(false, false, || false)
@@ -254,11 +277,17 @@ pub(in crate::storage) fn folder_cleanup_reads_only_a_changed_kept_weight() {
         // 消す側は、中身を読まない。
         assert_eq!(operation_observation::measurements().0, 0, "{case}");
         let reads = match case {
-            "unchanged" | "removed side differs" => 0,
-            _ => 1,
+            "no record" | "same content replaced" | "rewritten" => 1,
+            _ => 0,
         };
         assert_eq!(weights, reads, "{case}");
-        if case == "rewritten" {
+        if refused {
+            // 記録を作らず、フォルダーも動かさない。
+            assert!(result.is_err(), "{case}");
+            assert!(f.root.join(&f.package).join("models/model.bin").exists());
+            let db = f.storage.connection.lock().unwrap();
+            assert!(super::read(&db, &f.package).unwrap().is_none(), "{case}");
+        } else if case == "rewritten" {
             assert!(result.is_err());
             assert!(f.root.join(&f.package).join("models/model.bin").exists());
         } else {
@@ -269,9 +298,9 @@ pub(in crate::storage) fn folder_cleanup_reads_only_a_changed_kept_weight() {
     }
 }
 
-/// 消す側を予約名へ移した後に残す側が変わったら、消さない。
+/// 消す側を予約名へ移した後に、残す側が変わったり、消す側に項目が足されたりしたら、消さない。
 #[cfg(feature = "test-support")]
-pub(in crate::storage) fn folder_cleanup_keeps_the_duplicate_when_the_keeper_changes_midway() {
+pub(in crate::storage) fn folder_cleanup_keeps_the_duplicate_when_a_side_changes_midway() {
     struct Hooked<'a> {
         lease: &'a dyn MaintenanceAdmission,
         hook: &'a dyn Fn(),
@@ -291,33 +320,37 @@ pub(in crate::storage) fn folder_cleanup_keeps_the_duplicate_when_the_keeper_cha
             self.lease.cancelled()
         }
     }
-    let (f, keeper, target) = recorded_duplicate(200_003);
-    let reserved = f
-        .root
-        .join(format!(".mon-delete-cleanup-{}-folder", f.package));
-    let kept = f.root.join(&keeper).join("models/model.bin");
-    let changed = std::cell::Cell::new(false);
-    let controller = AnalysisController::default();
-    let lease = controller
-        .begin_model_deletion(false, false, || false)
-        .unwrap();
-    let hook = || {
-        if reserved.exists() && !changed.replace(true) {
-            std::fs::write(&kept, b"changed").unwrap();
-        }
-    };
-    let result = execute(
-        &f.storage,
-        &f.root,
-        vec![target],
-        &folder_job(&keeper),
-        &Hooked {
-            lease: &lease,
-            hook: &hook,
-        },
-    );
-    assert!(changed.get() && result.is_err());
-    assert!(reserved.join("models/model.bin").exists() && reserved.join("cli").exists());
+    for side in ["keeper", "removed"] {
+        let (f, keeper, target) = recorded_duplicate(200_003);
+        let reserved = f
+            .root
+            .join(format!(".mon-delete-cleanup-{}-folder", f.package));
+        let kept = f.root.join(&keeper).join("models/model.bin");
+        let added = reserved.join("added");
+        let changed = std::cell::Cell::new(false);
+        let controller = AnalysisController::default();
+        let lease = controller
+            .begin_model_deletion(false, false, || false)
+            .unwrap();
+        let hook = || {
+            if reserved.exists() && !changed.replace(true) {
+                let target = if side == "keeper" { &kept } else { &added };
+                std::fs::write(target, b"changed").unwrap();
+            }
+        };
+        let result = execute(
+            &f.storage,
+            &f.root,
+            vec![target],
+            &folder_job(&keeper),
+            &Hooked {
+                lease: &lease,
+                hook: &hook,
+            },
+        );
+        assert!(changed.get() && result.is_err());
+        assert!(reserved.join("models/model.bin").exists() && reserved.join("cli").exists());
+    }
 }
 
 #[cfg(feature = "test-support")]

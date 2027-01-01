@@ -649,8 +649,8 @@ pub mod storage_integration_tests_retained_deletion_model_cleanup_tests {
     pub fn folder_cleanup_reads_only_a_changed_kept_weight() {
         crate::storage::deletion::models::cleanup::tests::folder_cleanup_reads_only_a_changed_kept_weight();
     }
-    pub fn folder_cleanup_keeps_the_duplicate_when_the_keeper_changes_midway() {
-        crate::storage::deletion::models::cleanup::tests::folder_cleanup_keeps_the_duplicate_when_the_keeper_changes_midway();
+    pub fn folder_cleanup_keeps_the_duplicate_when_a_side_changes_midway() {
+        crate::storage::deletion::models::cleanup::tests::folder_cleanup_keeps_the_duplicate_when_a_side_changes_midway();
     }
     pub fn folder_cleanup_resumes_original_job_and_preserves_unowned_changes() {
         crate::storage::deletion::models::cleanup::tests::folder_cleanup_resumes_original_job_and_preserves_unowned_changes();
