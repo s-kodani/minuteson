@@ -128,6 +128,9 @@ def select(names, *, full=False, main=False):
                 languages |= {"rust", "c-cpp", "swift"}
             if "security" in stem or name == "tools/security-exceptions.json":
                 checks.add("dependencies")
+        elif name.startswith("store/listings/"):
+            # Store listing text and images; only the Python checks read them.
+            checks.add("python")
         elif name.startswith(("app/src/", "app/tests/", "app/scripts/")) or name in (
                 "app/index.html", "app/tsconfig.json", "app/vite.config.ts", "app/playwright.config.mjs"):
             checks.add("browser")

@@ -356,7 +356,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:a9a6a018496a089090634648b945e507608daa61aaf3047c57aa0ec4177ff760
+  content_hash: sha256:2d85070f47e4ceb243bde33b7d91f770758466b96b763ff8f33458904d5b7ea1
 - kind: project-relative
   target: claude
   value: .claude/skills/desktop-verify-release/references/release-handoff.md
@@ -446,7 +446,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:981ded69bb1d5026a3bd4f8e75063681746d2e437e5fe0ee08f4559a0da14b20
+  content_hash: sha256:a426eea972c4fe29d933091375d6362ac11a6340f497c4398fc51ba3c51fb32d
 - kind: project-relative
   target: claude
   value: .claude/skills/github-release-notes/agents/openai.yaml
@@ -923,7 +923,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:a9a6a018496a089090634648b945e507608daa61aaf3047c57aa0ec4177ff760
+  content_hash: sha256:2d85070f47e4ceb243bde33b7d91f770758466b96b763ff8f33458904d5b7ea1
 - kind: project-relative
   target: codex
   value: .agents/skills/desktop-verify-release/references/release-handoff.md
@@ -1013,7 +1013,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:981ded69bb1d5026a3bd4f8e75063681746d2e437e5fe0ee08f4559a0da14b20
+  content_hash: sha256:a426eea972c4fe29d933091375d6362ac11a6340f497c4398fc51ba3c51fb32d
 - kind: project-relative
   target: codex
   value: .agents/skills/github-release-notes/agents/openai.yaml
@@ -1297,14 +1297,14 @@ local_deployed_file_hashes:
   .agents/skills/desktop-verify-release/SKILL.md: sha256:c528d7d216d117af1a6e30823abbf112c64ef7401724131d87f997c0c33fd05c
   .agents/skills/desktop-verify-release/agents/openai.yaml: sha256:fa85d2d8a8625937d0f6c67277eca486c4ec2839e120deb195005a59415622b1
   .agents/skills/desktop-verify-release/references/macos-build.md: sha256:9794692c5dc00daca427b392f03f0116d58043e51b01d3b5c6e1c7e5f7871797
-  .agents/skills/desktop-verify-release/references/publish.md: sha256:a9a6a018496a089090634648b945e507608daa61aaf3047c57aa0ec4177ff760
+  .agents/skills/desktop-verify-release/references/publish.md: sha256:2d85070f47e4ceb243bde33b7d91f770758466b96b763ff8f33458904d5b7ea1
   .agents/skills/desktop-verify-release/references/release-handoff.md: sha256:20aa7eaf34f381c2f1eb312309b4ac75fafd48f1651011bd55e12f9208723605
   .agents/skills/desktop-verify-release/references/windows-build.md: sha256:76752eaebdff337d052d5bc4826f533ca41c4e00bacf238070ee07ec6eefa80d
   .agents/skills/github-issue-workflow/SKILL.md: sha256:e31568857990be030d8dee351c0b6389fe0762ceca821c38c64128084851cb42
   .agents/skills/github-issue-workflow/agents/openai.yaml: sha256:59ff3b5000bf591b8ac1f2e547c6ea7f25b5d42baba98aa9ac646cd9aedadf86
   .agents/skills/github-pr-workflow/SKILL.md: sha256:9d14c6b43307b51775eb35e19106e6c1c6a935251d5dfe02d1028d546860a556
   .agents/skills/github-pr-workflow/agents/openai.yaml: sha256:a3fb26062ce7e2c9c87ece90f07073ad1d7003cba9888489c90d6efe3aedce38
-  .agents/skills/github-release-notes/SKILL.md: sha256:981ded69bb1d5026a3bd4f8e75063681746d2e437e5fe0ee08f4559a0da14b20
+  .agents/skills/github-release-notes/SKILL.md: sha256:a426eea972c4fe29d933091375d6362ac11a6340f497c4398fc51ba3c51fb32d
   .agents/skills/github-release-notes/agents/openai.yaml: sha256:1c45cbe403be6c59ce2777121553f50aba6e268f3a26e28ab22e09777e7265f0
   .agents/skills/local-ai-integration/SKILL.md: sha256:31cea59e2c2a250a150af66e570336b495386ab67224122bc1e01eee5115cf31
   .agents/skills/local-ai-integration/agents/openai.yaml: sha256:0d3301d2b88b8cd0a7c2c972bc88df90a48fb6f0fdef3921c98122b2129184cc
@@ -1345,14 +1345,14 @@ local_deployed_file_hashes:
   .claude/skills/desktop-verify-release/SKILL.md: sha256:c528d7d216d117af1a6e30823abbf112c64ef7401724131d87f997c0c33fd05c
   .claude/skills/desktop-verify-release/agents/openai.yaml: sha256:fa85d2d8a8625937d0f6c67277eca486c4ec2839e120deb195005a59415622b1
   .claude/skills/desktop-verify-release/references/macos-build.md: sha256:9794692c5dc00daca427b392f03f0116d58043e51b01d3b5c6e1c7e5f7871797
-  .claude/skills/desktop-verify-release/references/publish.md: sha256:a9a6a018496a089090634648b945e507608daa61aaf3047c57aa0ec4177ff760
+  .claude/skills/desktop-verify-release/references/publish.md: sha256:2d85070f47e4ceb243bde33b7d91f770758466b96b763ff8f33458904d5b7ea1
   .claude/skills/desktop-verify-release/references/release-handoff.md: sha256:20aa7eaf34f381c2f1eb312309b4ac75fafd48f1651011bd55e12f9208723605
   .claude/skills/desktop-verify-release/references/windows-build.md: sha256:76752eaebdff337d052d5bc4826f533ca41c4e00bacf238070ee07ec6eefa80d
   .claude/skills/github-issue-workflow/SKILL.md: sha256:e31568857990be030d8dee351c0b6389fe0762ceca821c38c64128084851cb42
   .claude/skills/github-issue-workflow/agents/openai.yaml: sha256:59ff3b5000bf591b8ac1f2e547c6ea7f25b5d42baba98aa9ac646cd9aedadf86
   .claude/skills/github-pr-workflow/SKILL.md: sha256:9d14c6b43307b51775eb35e19106e6c1c6a935251d5dfe02d1028d546860a556
   .claude/skills/github-pr-workflow/agents/openai.yaml: sha256:a3fb26062ce7e2c9c87ece90f07073ad1d7003cba9888489c90d6efe3aedce38
-  .claude/skills/github-release-notes/SKILL.md: sha256:981ded69bb1d5026a3bd4f8e75063681746d2e437e5fe0ee08f4559a0da14b20
+  .claude/skills/github-release-notes/SKILL.md: sha256:a426eea972c4fe29d933091375d6362ac11a6340f497c4398fc51ba3c51fb32d
   .claude/skills/github-release-notes/agents/openai.yaml: sha256:1c45cbe403be6c59ce2777121553f50aba6e268f3a26e28ab22e09777e7265f0
   .claude/skills/local-ai-integration/SKILL.md: sha256:31cea59e2c2a250a150af66e570336b495386ab67224122bc1e01eee5115cf31
   .claude/skills/local-ai-integration/agents/openai.yaml: sha256:0d3301d2b88b8cd0a7c2c972bc88df90a48fb6f0fdef3921c98122b2129184cc

@@ -185,13 +185,14 @@ class StoreProvenanceTests(unittest.TestCase):
             summary, output = Path(temporary) / "summary", Path(temporary) / "output"
             with patch.dict(os.environ, {"MON_STORE_RELEASE_ID": "123", "GITHUB_REF": "refs/heads/main",
                                          "GITHUB_STEP_SUMMARY": str(summary), "GITHUB_OUTPUT": str(output)}), \
-                    patch.object(store, "GitHub", return_value=fixture), patch.object(store, "Store") as constructor:
+                    patch.object(store, "GitHub", return_value=fixture), patch.object(store, "Store") as constructor, \
+                    patch.object(store, "release_listings", return_value=(SOURCE, {})):
                 store.main("preview")
                 self.assertIn("### ja-jp", summary.read_text(encoding="utf-8"))
                 self.assertIn("    " + notes["ja-jp"], summary.read_text(encoding="utf-8"))
-                key, approved = output.read_text(encoding="utf-8").strip().split("=")
-                self.assertEqual(key, "notes_sha256")
-                self.assertEqual(approved, store.release_notes_digest(notes))
+                outputs = dict(line.split("=") for line in output.read_text(encoding="utf-8").splitlines())
+                approved = store.release_notes_digest(notes)
+                self.assertEqual(outputs, {"notes_sha256": approved, "listing_sha256": store.listings_digest({})})
                 fixture.value["body"] = fixture.value["body"].replace(notes["ja-jp"], "承認前とは異なる文面")
                 with patch.dict(os.environ, {"MON_STORE_NOTES_SHA256": approved}), \
                         self.assertRaisesRegex(store.ReleaseNotesError, "differ from the preview"):
@@ -215,6 +216,16 @@ class StoreProvenanceTests(unittest.TestCase):
                                  [("/submissions/S1/status",), ("/submissions/S1",)] if pending else [(), ("/submissions/old",)])
                 provider.upload.assert_not_called()
                 self.assertFalse(fixture.saved)
+
+    def test_listing_from_another_commit_cannot_be_submitted(self):
+        fixture = Fixture()
+        provider = fixture.provider()
+        with tempfile.TemporaryDirectory() as temporary, patch.object(store.subprocess, "run", side_effect=fixture.command), \
+                self.assertRaisesRegex(ValueError, "released commit"):
+            store.resume(fixture, provider, fixture.release(123), Path(temporary), MAIN, {})
+        provider.call.assert_not_called()
+        provider.upload.assert_not_called()
+        self.assertFalse(fixture.saved)
 
     def test_notes_for_an_unregistered_language_do_not_create_a_listing(self):
         fixture = Fixture()
@@ -303,13 +314,13 @@ class StoreProvenanceTests(unittest.TestCase):
             for suffix, data, method in (("/submissions", None, "POST"), ("/submissions/S1", {}, "PUT"),
                                           ("/submissions/S1/commit", None, "POST"), ("", None, None)):
                 with self.assertRaises(ValueError): provider.call(suffix, data, method)
-            with self.assertRaises(ValueError): provider.upload("https://example.blob.core.windows.net/upload", Path("unused"))
+            with self.assertRaises(ValueError): provider.upload("https://example.blob.core.windows.net/upload", Path("unused"), {})
             http.assert_called_once()
 
     def run_boundary(self, fixture, provider=None):
         provider = provider or fixture.provider()
         with tempfile.TemporaryDirectory() as temporary, patch.object(store.subprocess, "run", side_effect=fixture.command):
-            store.resume(fixture, provider, fixture.release(123), Path(temporary))
+            store.resume(fixture, provider, fixture.release(123), Path(temporary), SOURCE, {})
         return provider
 
     def assert_rejected(self, fixture, pending=False):
@@ -409,7 +420,9 @@ class StoreProvenanceTests(unittest.TestCase):
         provider = fixture.provider()
         notes_hash = store.release_notes_digest(store.release_notes(fixture.value))
         with patch.dict(os.environ, {"MON_STORE_RELEASE_ID": "123", "GITHUB_REF": "refs/heads/main",
-                                     "MON_STORE_NOTES_SHA256": notes_hash}), patch.object(store, "GitHub", return_value=fixture), patch.object(store, "Store", return_value=provider), \
+                                     "MON_STORE_NOTES_SHA256": notes_hash, "MON_STORE_LISTING_SHA256": store.listings_digest({})}), \
+                patch.object(store, "GitHub", return_value=fixture), patch.object(store, "Store", return_value=provider), \
+                patch.object(store, "release_listings", return_value=(SOURCE, {})), \
                 patch.object(store.subprocess, "run", side_effect=fixture.command):
             store.main("submit")
         provider.call.assert_not_called()
@@ -570,7 +583,7 @@ class StoreProvenanceTests(unittest.TestCase):
         fixture.save_state(fixture.value, fixture.record)
         provider = fixture.provider()
         with patch.object(store.subprocess, "run") as command:
-            store.resume(fixture, provider, fixture.release(123), Path("expired-artifact"))
+            store.resume(fixture, provider, fixture.release(123), Path("expired-artifact"), SOURCE, {})
         command.assert_not_called()
         provider.call.assert_called_once_with("/submissions/S1/status")
         provider.upload.assert_not_called()

@@ -980,6 +980,7 @@ class SecurityPolicyTests(unittest.TestCase):
     def test_scope_selects_components_and_unknown_changes_fail_closed(self):
         cases = [(['docs/guides/testing.md', 'README.md'], set()),
                  (['app/src/main.ts'], {'browser'}), (['tools/mon_release.py'], {'python'}),
+                 (['store/listings/ja-jp/description.txt', 'store/listings/ja-jp/screenshots/recording.png'], {'python'}),
                  (['app/src-tauri/src/storage.rs'], {'frontend', 'native'}),
                  (['crates/mon-contracts/src/model.rs'], {'browser', 'native'}),
                  (['.github/workflows/security.yml'], EVERY_CHECK),
@@ -1838,6 +1839,8 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(submit["needs"], "preview")
         self.assertEqual(submit["environment"], "release-store")
         self.assertEqual(submit["steps"][-1]["env"]["MON_STORE_NOTES_SHA256"], "${{ needs.preview.outputs.notes_sha256 }}")
+        self.assertEqual(preview["outputs"]["listing_sha256"], "${{ steps.notes.outputs.listing_sha256 }}")
+        self.assertEqual(submit["steps"][-1]["env"]["MON_STORE_LISTING_SHA256"], "${{ needs.preview.outputs.listing_sha256 }}")
 
     def test_release_notes_update_preserves_every_other_listing_and_market_field(self):
         submission = {
@@ -1902,7 +1905,7 @@ class StoreTests(unittest.TestCase):
         provider = unittest.mock.Mock()
         provider.call.return_value = {"status": "Published"}
         with patch.object(store.subprocess, "run") as run:
-            store.resume(api, provider, api.release(123), Path("unused"))
+            store.resume(api, provider, api.release(123), Path("unused"), SHA, {})
             run.assert_not_called()
         provider.call.assert_called_once_with("/submissions/S1/status")
         self.assertEqual(release.state(api.value)["store"], "Published")
@@ -1911,7 +1914,7 @@ class StoreTests(unittest.TestCase):
         provider = object.__new__(store.Store)
         provider.read_only = False
         with self.assertRaises(ValueError):
-            provider.upload("https://attacker.example/upload", Path("unused"))
+            provider.upload("https://attacker.example/upload", Path("unused"), {})
 
     def test_interrupted_upload_resumes_same_submission_id(self):
         api = Provider()
@@ -1956,20 +1959,26 @@ class StoreTests(unittest.TestCase):
             return None
         provider.call.side_effect = call
         provider.upload.side_effect = OSError('interrupted')
+        listings = {'ja-jp': {'features': ['録音'], 'screenshots': [
+            {'file': 'one.png', 'fileName': 'ja-jp-1.png', 'caption': '録音の準備', 'path': Path('one.png')}]}}
         with patch.object(store.subprocess, 'run', side_effect=download), patch.object(store, 'verify_manifest', return_value=(receipt, 42)):
             with tempfile.TemporaryDirectory() as temporary:
                 with self.assertRaises(OSError):
-                    store.resume(api, provider, api.release(123), Path(temporary))
+                    store.resume(api, provider, api.release(123), Path(temporary), SHA, listings)
             self.assertEqual(release.state(api.value)['storeSubmissionId'], 'S1')
             self.assertEqual(release.state(api.value)['storeReleaseNotesSha256'],
                              store.release_notes_digest({'ja-jp': '録音を改善しました。'}))
             provider.upload.side_effect = None
             with tempfile.TemporaryDirectory() as temporary:
-                store.resume(api, provider, api.release(123), Path(temporary))
+                store.resume(api, provider, api.release(123), Path(temporary), SHA, listings)
         self.assertEqual(calls.count(('/submissions', 'POST')), 1)
         self.assertEqual(calls.count(('/submissions/S1/commit', 'POST')), 1)
         self.assertEqual(updates[0], updates[1])
         self.assertEqual(updates[1]['listings']['ja-jp']['baseListing']['releaseNotes'], '録音を改善しました。')
+        self.assertEqual(updates[1]['listings']['ja-jp']['baseListing']['features'], ['録音'])
+        self.assertEqual(release.state(api.value)['storeListingSha256'], store.listings_digest(listings))
+        # 再開でも、送り終えていない画像をもう一度送る。
+        self.assertEqual([call.args[2] for call in provider.upload.call_args_list], [{'ja-jp-1.png': Path('one.png')}] * 2)
         target = next(item for item in updates[1]['applicationPackages'] if item['fileName'] == 'test.msix')
         self.assertEqual(target['id'], 'new-package')
         self.assertEqual(target['fileStatus'], 'PendingUpload')
