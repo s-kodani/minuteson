@@ -61,6 +61,7 @@ pub(super) fn load(db: &Connection) -> Result<Vec<Record>, String> {
     }
     Ok(rows)
 }
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn insert(db: &Connection, r: &Record) -> Result<(), String> {
     db.execute(
         "INSERT INTO relocation_restore_bindings VALUES(?1,?2,?3,?4,?5,?6)",
@@ -77,6 +78,7 @@ pub(super) fn insert(db: &Connection, r: &Record) -> Result<(), String> {
     Ok(())
 }
 impl Registry {
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::storage::backup) fn restore_bindings(&self) -> Result<Vec<Record>, String> {
         self.guard()?;
         let db = self.db.lock().map_err(|_| "台帳ロックを取得できません")?;

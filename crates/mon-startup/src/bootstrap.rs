@@ -52,7 +52,6 @@ pub mod move_recovery;
 pub mod movement;
 #[cfg(all(target_os = "macos", any(test, feature = "test-support")))]
 pub mod native_fixture;
-#[allow(dead_code)] // Native coordinator/UI and cutover integration follow.
 mod placement;
 #[cfg(all(any(unix, windows), any(test, feature = "test-support")))]
 pub use placement::{activation_fixture, fixture as placement_fixture};

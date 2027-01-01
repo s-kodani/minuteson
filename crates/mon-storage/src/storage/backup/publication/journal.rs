@@ -820,6 +820,7 @@ pub(in crate::storage::backup) fn recovery_evidence(
 // A transfer preserves even an invalid/explicitly kept operation, but must not
 // turn its historical proof into ownership of a newly copied inode.
 #[cfg(any(target_os = "macos", windows))]
+#[cfg(any(test, feature = "test-support"))]
 pub(in crate::storage::backup) fn source_record_valid(
     root: &Path,
     db: &Connection,

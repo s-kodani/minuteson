@@ -1,7 +1,9 @@
 //! Destination-local durable ownership. The enclosing placement OS lease is
 //! held throughout. Never initialize an existing empty/unproven journal.
 use super::*;
-use crate::storage::backup::relocation::control::{verify_registry_image, ControlHandoff};
+use crate::storage::backup::relocation::control::verify_registry_image;
+#[cfg(any(test, feature = "test-support"))]
+use crate::storage::backup::relocation::control::ControlHandoff;
 
 #[cfg(all(test, any(target_os = "macos", windows)))]
 mod tests;
@@ -233,6 +235,7 @@ impl Local {
             image,
         })
     }
+    #[cfg(any(test, feature = "test-support"))]
     fn committed(&mut self, p: &Placement<'_>) -> Result<(), String> {
         // 書き込んだ後は、時刻とサイズが同じに見えても読み直す。
         p.handoff.replace(None);
@@ -299,6 +302,7 @@ impl Local {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn allowed(p: &Placement<'_>) -> Result<Vec<&'static str>, String> {
     let Some(local) = Local::open(p, false)? else {
         return Ok(vec![]);
@@ -315,6 +319,7 @@ pub(super) fn allowed(p: &Placement<'_>) -> Result<Vec<&'static str>, String> {
     Ok(allowed)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryReceipt {
@@ -322,6 +327,7 @@ pub struct HistoryReceipt {
     pub state: String,
     pub control_hash: String,
 }
+#[cfg(any(test, feature = "test-support"))]
 impl Placement<'_> {
     pub fn install_history(
         &self,
@@ -428,6 +434,7 @@ impl Placement<'_> {
 }
 
 // Read actual owned installed evidence, never a deserialized success receipt.
+#[cfg(any(test, feature = "test-support"))]
 impl Placement<'_> {
     pub fn inspect_deletion_handoff(
         &self,

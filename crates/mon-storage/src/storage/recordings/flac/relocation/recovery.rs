@@ -153,6 +153,7 @@ pub(in crate::storage::recordings) fn recovery_input(
     }))
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn capture(
     storage: &Storage,
     snapshot: &NativeSnapshot<'_>,

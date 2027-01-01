@@ -12,6 +12,7 @@ pub(in crate::storage::backup) mod binding;
 pub(in crate::storage::backup) mod history;
 pub(super) mod review;
 #[cfg(any(target_os = "macos", windows))]
+#[cfg(any(test, feature = "test-support"))]
 pub(in crate::storage::backup) mod transfer;
 
 fn local_version() -> i64 {
