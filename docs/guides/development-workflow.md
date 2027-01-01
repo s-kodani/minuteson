@@ -264,7 +264,7 @@ PRの**Desktop platform validation**は、変更したクレートと、それ�
 
 [初期設定](devsecops.md#自動配布の初期設定)後、次の手順で公開します。
 
-1. `app/package.json`、同ロックファイルのルート版、Tauri設定、Rustの`mon-desktop`の版を揃えたPRをmainへマージします。例は`1.2.3`です。
+1. `app/package.json`、同ロックファイルのルート版、Tauri設定、Rustの`mon-desktop`の版（`Cargo.lock`を含む）、`README.md`の版を揃えたPRをmainへマージします。例は`1.2.3`です。Pythonのテストが`app/package.json`の値と比べるので、テストに版は書きません。
 2. Actionsの**Release candidate → Run workflow**でブランチに`main`を選び、`source_sha`に対象の40桁の完全SHAを入力します。起動は、同じSHAのMain buildとMain security validationが終わってからにします。起動時のmainと入力が一致した場合に、全件検証・全セキュリティ検査を同じ候補実行で行うため、候補を作るSHAには手動のDesktop full validationを起動しません。EXEとMSIXは同じWindows jobで作り、macOSは別jobで署名・公証します。正式DMG・EXE・MSIX、manifest・SBOM・SHA256SUMS・来歴証明をActionsに30日保存します。MSIX原本はStore送信専用の`release-store`で保持します。以前のMain buildで同じSHAの有効な候補があれば、その実行を使えます。
 3. 実行サマリーの「最終ローカル検証用の配布物」からダウンロードして手元で確認します。署名・公証済みDMGと正式EXEをそのまま使います。MSIXの手元での確認は[同一原本からのローカル検証](distribution-store.md)に従い、送信には未署名原本を使います。前回公開版から候補SHAまでの利用者に見える画面差分を一覧にし、変更前後のスクリーンショットをユーザーに示して、公開前に許可を確認します。[Storeの説明文・機能一覧・スクリーンショット](distribution-store.md#storeの説明文機能一覧スクリーンショット)が今の画面と合うかも確かめます。直す場合はmainへ反映してから候補を作り直します。
 4. 同サマリーの「このコミットのRelease下書きを作成」を開きます。`v1.2.3`と確認した完全SHAが入力されています。GitHub向けの本文と[Microsoft Store向けの文面](../../.agents/skills/github-release-notes/SKILL.md#microsoft-store向けの文面を作る)を用意して**Save draft**します。Store向けの文面はPartner Centerに登録済みの掲載言語すべてに用意します。開始チェックボックスは不要です。
