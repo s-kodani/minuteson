@@ -1,0 +1,6 @@
+[
+  {"file": "recording.png", "caption": "マイクを選び、PCの音声と一緒に録音できます。録音前に入力を確認できます。"},
+  {"file": "transcript.png", "caption": "話者ごとに発言を確認し、文字起こしを検索・編集できます。画面はサンプル会議です。"},
+  {"file": "minutes.png", "caption": "議事録をMarkdownでプレビューし、決定事項や担当・期限を整理できます。画面はサンプルです。"},
+  {"file": "minutes-edit.png", "caption": "議事録をテキストで編集・保存できます。画面はサンプルです。"}
+]
