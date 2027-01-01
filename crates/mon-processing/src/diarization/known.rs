@@ -585,9 +585,8 @@ fn engine_record(
         // The backend, preset and device that ran, including a CPU retry.
         DiarizationBackend::NemoSpeech => serde_json::json!(result.execution),
         DiarizationBackend::SherpaOnnx => {
-            let engine = &parameters.engine;
-            let or = |value: u32, default: u32| if value == 0 { default } else { value };
-            serde_json::json!({"numClusters":parameters.tracks[0].num_speakers.map_or(-1,|n|n as i32),"clusterThresholdMilli":or(engine.cluster_threshold_milli,500),"minDurationOnMs":or(engine.min_duration_on_ms,300),"minDurationOffMs":or(engine.min_duration_off_ms,500)})
+            let engine = parameters.engine.effective_settings();
+            serde_json::json!({"numClusters":parameters.tracks[0].num_speakers.map_or(-1,|n|n as i32),"clusterThresholdMilli":engine.cluster_threshold_milli,"minDurationOnMs":engine.min_duration_on_ms,"minDurationOffMs":engine.min_duration_off_ms})
         }
     };
     (backend.record_name(), effective)

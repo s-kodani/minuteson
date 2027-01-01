@@ -525,6 +525,57 @@ fn native_process_gets_literal_frozen_arguments_and_does_not_overwrite_outputs()
 }
 
 #[test]
+fn arguments_and_output_check_use_the_same_effective_settings() {
+    for (settings, [threshold, on, off]) in [
+        ([0, 0, 0], ["0.5", "0.3", "0.5"]),
+        ([700, 125, 800], ["0.7", "0.125", "0.8"]),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let mut config = config(directory.path());
+        [
+            config.cluster_threshold_milli,
+            config.min_duration_on_ms,
+            config.min_duration_off_ms,
+        ] = settings;
+        let header = config.expected_header(None);
+        assert!(header.contains(&format!("threshold={threshold}, ")));
+        assert!(header.ends_with(&format!("min_duration_on={on}, min_duration_off={off})")));
+        let bytes = output(&config, None, "0.000 -- 0.500 speaker_00\n");
+        executable(
+            &mut config,
+            &[
+                Step::RecordArgs {
+                    path: "{unit_dir}/args.txt".into(),
+                },
+                stdout(&bytes),
+            ],
+        );
+        let unit = directory.path().join("unit");
+        std::fs::create_dir(&unit).unwrap();
+        wav(&unit);
+        run_track(
+            &config,
+            None,
+            &unit,
+            1_000_000,
+            Duration::from_secs(3),
+            &crate::test_support::never_cancelled,
+        )
+        .unwrap()
+        .unwrap();
+        let args = std::fs::read_to_string(unit.join("args.txt")).unwrap();
+        let args: Vec<_> = args.lines().collect();
+        for expected in [
+            format!("--clustering.cluster-threshold={threshold}"),
+            format!("--min-duration-on={on}"),
+            format!("--min-duration-off={off}"),
+        ] {
+            assert!(args.contains(&expected.as_str()), "{expected}");
+        }
+    }
+}
+
+#[test]
 fn empty_exit_wrong_input_and_changed_dependencies_cannot_be_checkpointed() {
     let directory = tempfile::tempdir().unwrap();
     let mut config = config(directory.path());
