@@ -107,7 +107,8 @@ function MainWindow() {
   const storageReadOnly = dataOperation.writeState?.readOnly === true;
   const savingRecording = state.kind === "ready" ? state.snapshot : null;
   usePublishProgress("recording-save", recordingSaveJobs(savingRecording, recovery.snapshot, meetings.find(meeting => meeting.id === savingRecording?.meetingId)?.title));
-  const [meetingQuery, setMeetingQuery] = useState("");
+  // The list keeps the search text itself; this only carries it over while another screen is shown.
+  const meetingQuery = useRef("");
   const tagState = useMeetingTags();
   const [tagFilterNames, setTagFilterNames] = useState<string[]>([]);
   // 付いている会議がなくなったタグは、選択からも外れる。
@@ -444,7 +445,7 @@ function MainWindow() {
       if (current !== undefined) setRenameTitle(current?.title ?? "");
     });
   };
-  const shownMeetings = meetings.filter(meeting => (!restoredFilter || restoredFilter.includes(meeting.id)) && meeting.title.toLocaleLowerCase("ja-JP").includes(meetingQuery.toLocaleLowerCase("ja-JP"))
+  const shownMeetings = meetings.filter(meeting => (!restoredFilter || restoredFilter.includes(meeting.id))
     && (!selectedTags.length || (tagState.byMeeting[meeting.id] ?? []).some(name => selectedTags.includes(name))));
   const meetingScreen = screen === "overview" || screen === "meetings";
   const detail = screen === "overview" && !!selectedMeeting;
@@ -616,7 +617,7 @@ function MainWindow() {
             tagFilter={{ tags: tagState.registry, selected: selectedTags,
               toggle: name => setTagFilterNames(selectedTags.includes(name) ? selectedTags.filter(item => item !== name) : [...selectedTags, name]),
               clear: () => setTagFilterNames([]) }}
-            search={{ query: meetingQuery, update: setMeetingQuery }}
+            searchQuery={meetingQuery}
             list={{
               hasMeetings: meetings.length > 0, status: meetingList.status, error: meetingList.error,
               diagnosticError: meetingList.diagnosticError, diagnostics: meetingList.byMeeting.get(null) ?? [],

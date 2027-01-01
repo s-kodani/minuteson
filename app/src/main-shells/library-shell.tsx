@@ -13,6 +13,14 @@ import { ThemeSettingsPanel } from "../theme";
 import { IssueNotice } from "../toast";
 import { DeferredPanel } from "./deferred-panel";
 
+// 行ごとに書式を作らず、使い回す。表示は toLocaleString("ja-JP") と同じ。
+const createdFormat = new Intl.DateTimeFormat("ja-JP", { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" });
+function createdText(createdAt: number) {
+  const date = new Date(createdAt);
+  // format() は日付にできない値で例外を投げるため、以前と同じ「Invalid Date」を出す。
+  return Number.isNaN(date.getTime()) ? String(date) : createdFormat.format(date);
+}
+
 const VoicePeopleSettings = lazy(() => import("../voice").then(module => ({ default: module.VoicePeopleSettings })));
 const MinutesPromptSettings = lazy(() => import("../minutes-prompt-settings").then(module => ({ default: module.MinutesPromptSettings })));
 const InternalLogs = lazy(() => import("../internal-logs").then(module => ({ default: module.InternalLogs })));
@@ -78,7 +86,8 @@ interface LibraryMeetingListProps {
   /** 行でタグを付け外しできないとき。「タグを編集」の画面と同じ、書き込みの制限中。 */
   tagsLocked: boolean;
   tagFilter: { tags: readonly TagCount[]; selected: readonly string[]; toggle: (name: string) => void; clear: () => void };
-  search: { query: string; update: (value: string) => void };
+  /** 検索の文字列の控え。一覧が作り直されても引き継ぐ。 */
+  searchQuery: RefObject<string>;
   list: {
     rows: readonly MeetingRow[];
     hasMeetings: boolean;
@@ -122,16 +131,20 @@ export function LibraryShell(props: LibraryShellProps) {
   }
 }
 
-function LibraryMeetingList({ hidden, locked, meetingError, restoredOnly, tagsLocked, tagFilter, search, list, actions, bulk: bulkActions, selectHost, actionHosts }: LibraryMeetingListProps) {
-  const bulk = useMeetingBulkSelection({ actions: bulkActions, visibleIds: list.rows.map(row => row.id) });
+function LibraryMeetingList({ hidden, locked, meetingError, restoredOnly, tagsLocked, tagFilter, searchQuery, list, actions, bulk: bulkActions, selectHost, actionHosts }: LibraryMeetingListProps) {
+  // 検索の文字列は一覧が持つ。入力のたびにメイン画面全体を描き直さないため。
+  const [query, setQuery] = useState(searchQuery.current);
+  const needle = query.toLocaleLowerCase("ja-JP");
+  const rows = list.rows.filter(row => row.title.toLocaleLowerCase("ja-JP").includes(needle));
+  const bulk = useMeetingBulkSelection({ actions: bulkActions, visibleIds: rows.map(row => row.id), hidden });
   const selecting = bulk.selecting;
   const section = useRef<HTMLElement>(null);
-  const tagRemoval = useRowTagRemoval(section, hidden, list.rows);
+  const tagRemoval = useRowTagRemoval(section, hidden, rows);
   return <section ref={section} className="meetings-card" aria-label="保存済み会議" hidden={hidden}>
     <p className="sr-only" role="status">{tagRemoval.notice}</p>
-    <div className="card-head meeting-search-row"><input type="search" className="meeting-search" aria-label="会議名を検索" placeholder="会議名を検索" value={search.query} onChange={event => search.update(event.target.value)} /><div className="meeting-list-heading-actions"><div ref={actionHosts.import} /><div ref={actionHosts.select} /></div></div>
-    {!hidden && selectHost && (list.rows.length > 0 || selecting) && createPortal(<BulkToggle bulk={bulk} disabled={!isTauri() || (locked && !selecting)} />, selectHost)}
-    <TagFilterBar tags={tagFilter.tags} selected={tagFilter.selected} shown={list.rows.length} locked={locked} onToggle={tagFilter.toggle} onClear={tagFilter.clear} />
+    <div className="card-head meeting-search-row"><input type="search" className="meeting-search" aria-label="会議名を検索" placeholder="会議名を検索" value={query} onChange={event => { searchQuery.current = event.target.value; setQuery(event.target.value); }} /><div className="meeting-list-heading-actions"><div ref={actionHosts.import} /><div ref={actionHosts.select} /></div></div>
+    {!hidden && selectHost && (rows.length > 0 || selecting) && createPortal(<BulkToggle bulk={bulk} disabled={!isTauri() || (locked && !selecting)} />, selectHost)}
+    <TagFilterBar tags={tagFilter.tags} selected={tagFilter.selected} shown={rows.length} locked={locked} onToggle={tagFilter.toggle} onClear={tagFilter.clear} />
     {selecting && <BulkBar bulk={bulk} disabled={locked} />}
     {!hidden && <IssueNotice scope="main" type="meeting-operation" label="会議の操作" message={meetingError} />}
     {restoredOnly && <p className="meeting-list-notice">今回復元した会議を表示しています。<button type="button" className="small-secondary" data-screen-navigation disabled={locked} onClick={actions.clearRestoredFilter}>すべての会議を表示</button></p>}
@@ -140,11 +153,11 @@ function LibraryMeetingList({ hidden, locked, meetingError, restoredOnly, tagsLo
     <IssueNotice scope="main" type="meeting-list" label="会議一覧" message={list.error} />
     {list.status === "ready" && list.diagnosticError && <p className="meeting-list-notice" role="status">会議の利用状態を取得できませんでした。再読込してください。<button type="button" className="small-secondary" disabled={!isTauri() || locked} onClick={actions.reload}>再読込</button></p>}
     {list.diagnostics.map(item => <p key={`${item.reason}:${item.message}`} className="meeting-list-notice" role="status">{item.message}</p>)}
-    <VisibleOnly hidden={hidden} render={() => list.rows.length === 0 ? list.status === "ready" && <p className="empty-meetings">{search.query || tagFilter.selected.length ? "条件に合う会議はありません。" : restoredOnly ? "対象の復元会議は現在の一覧にありません。" : "保存済み会議はありません。"}</p> : <div className="meeting-table-frame" role="region" aria-label="会議一覧の表（横にスクロールできます）" tabIndex={0} data-selecting={selecting || undefined}>
+    <VisibleOnly hidden={hidden} render={() => rows.length === 0 ? list.status === "ready" && <p className="empty-meetings">{query || tagFilter.selected.length ? "条件に合う会議はありません。" : restoredOnly ? "対象の復元会議は現在の一覧にありません。" : "保存済み会議はありません。"}</p> : <div className="meeting-table-frame" role="region" aria-label="会議一覧の表（横にスクロールできます）" tabIndex={0} data-selecting={selecting || undefined}>
       <table className="meeting-table"><thead><tr>
           {selecting ? <th scope="col" colSpan={2} className="bulk-head"><BulkSelectAll bulk={bulk} /></th> : <th scope="col">会議名</th>}
           <th scope="col">時間</th><th scope="col">作成日時</th><th scope="col">状態</th>{!selecting && <th scope="col"><span className="sr-only">操作</span></th>}</tr></thead>
-        <tbody>{list.rows.map(row => {
+        <tbody>{rows.map(row => {
           const reason = selecting ? bulk.reasonOf(row.id) : null, audioNote = selecting && !reason ? bulk.audioNote(row.id) : null;
           const noteId = `bulk-note-${row.id}`;
           return <tr key={row.id} data-meeting-id={row.id} data-selected={selecting && bulk.selected.has(row.id) && !reason ? "true" : undefined} data-blocked={reason ? "true" : undefined}>
@@ -152,7 +165,7 @@ function LibraryMeetingList({ hidden, locked, meetingError, restoredOnly, tagsLo
             <td><button type="button" className="meeting-name" data-screen-navigation onClick={() => actions.select(row.id)} disabled={locked}>{row.title}</button>{row.restored && <small className="restore-badge">バックアップから復元</small>}{selecting ? <TagList names={row.tags} /> : <MeetingTagsInline meetingId={row.id} attached={row.tags} registry={tagFilter.tags} locked={tagsLocked} row={tagRemoval.row(row)} />}
               {(reason || audioNote) && <small id={noteId} className="bulk-reason" data-blocked={reason ? "true" : undefined}>{reason ? `選べません：${reason}` : audioNote}</small>}</td>
             <td className="meeting-duration"><MeetingDuration durationUs={row.durationUs} /></td>
-            <td className="meeting-date">{new Date(row.createdAt).toLocaleString("ja-JP")}</td>
+            <td className="meeting-date">{createdText(row.createdAt)}</td>
             <td><span className="state-pill">{row.status}</span>{row.recoveryWarning && <small role="status">保存状態を確認できません。表示は前回取得した状態です。</small>}</td>
             {!selecting && <td><RowMenu label={`${row.title}の操作`} disabled={locked} onOpenChange={open => actions.trackMenu(row.id, open)}>
               <button type="button" role="menuitem" data-screen-navigation onClick={() => actions.select(row.id)} disabled={locked}>開く</button>
