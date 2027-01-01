@@ -173,7 +173,7 @@ impl Storage {
         }
         let base = self
             .root
-            .join("meetings")
+            .join(mon_native::layout::MEETINGS)
             .join(meeting)
             .join("audio")
             .join(owner);

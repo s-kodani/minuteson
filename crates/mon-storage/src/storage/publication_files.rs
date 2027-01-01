@@ -495,6 +495,27 @@ impl Directory {
         Ok(Some((bytes, stamp)))
     }
     pub fn rename(&self, from: &str, to: &str, exclusive: bool) -> Result<(), String> {
+        self.rename_between(from, self, to, exclusive)?;
+        crate::native_fs::sync_handle(&self.file).map_err(|e| e.to_string())?;
+        self.verify()
+    }
+    /// 別のフォルダーへ、上書きせずに名前を変える。フォルダーは呼び出し側が同期する。
+    pub(in crate::storage) fn move_to(
+        &self,
+        from: &str,
+        target: &Self,
+        to: &str,
+    ) -> Result<(), String> {
+        target.verify()?;
+        self.rename_between(from, target, to, true)
+    }
+    fn rename_between(
+        &self,
+        from: &str,
+        target: &Self,
+        to: &str,
+        exclusive: bool,
+    ) -> Result<(), String> {
         self.verify()?;
         let from = name(from)?;
         let to = name(to)?;
@@ -503,7 +524,7 @@ impl Directory {
             libc::renameatx_np(
                 self.file.as_raw_fd(),
                 from.as_ptr(),
-                self.file.as_raw_fd(),
+                target.file.as_raw_fd(),
                 to.as_ptr(),
                 if exclusive { libc::RENAME_EXCL } else { 0 },
             )
@@ -514,7 +535,7 @@ impl Directory {
                 libc::SYS_renameat2,
                 self.file.as_raw_fd(),
                 from.as_ptr(),
-                self.file.as_raw_fd(),
+                target.file.as_raw_fd(),
                 to.as_ptr(),
                 if exclusive { libc::RENAME_NOREPLACE } else { 0 },
             ) as i32
@@ -524,8 +545,7 @@ impl Directory {
         if result != 0 {
             return Err(std::io::Error::last_os_error().to_string());
         }
-        crate::native_fs::sync_handle(&self.file).map_err(|e| e.to_string())?;
-        self.verify()
+        Ok(())
     }
     pub(in crate::storage) fn remove_empty_child(
         &self,

@@ -33,15 +33,27 @@ impl Fixture {
     }
 
     pub(crate) fn with_weight_size(bytes: usize) -> Self {
-        Self::with_engine(Engine::Llama, bytes)
+        Self::with_engine(Engine::Llama, bytes, None)
+    }
+
+    /// 重みの導入時の照合の記録が残るパッケージ。重みは `models/` にあり、ハッシュを宣言する。
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn with_recorded_weight(bytes: usize) -> Self {
+        let sha = mon_core::hash::sha256_hex(vec![b'm'; bytes]);
+        Self::with_engine(Engine::Llama, bytes, Some(sha))
     }
 
     /// A package that an earlier version placed for Whisper, which can no longer run.
     pub(crate) fn legacy_whisper() -> Self {
-        Self::with_engine(Engine::Whisper, 150000)
+        Self::with_engine(Engine::Whisper, 150000, None)
     }
 
-    fn with_engine(engine: Engine, bytes: usize) -> Self {
+    fn with_engine(engine: Engine, bytes: usize, declared: Option<String>) -> Self {
+        let weight = if declared.is_some() {
+            "models/model.bin"
+        } else {
+            "weights/model.bin"
+        };
         let weights = if engine == Engine::Whisper {
             Role::Asr
         } else {
@@ -51,9 +63,9 @@ impl Fixture {
         let meetings = tempfile::tempdir().unwrap();
         let app_data = tempfile::tempdir().unwrap();
         let source_path = source.path().canonicalize().unwrap();
-        std::fs::create_dir(source_path.join("weights")).unwrap();
+        std::fs::create_dir(source_path.join(weight.split_once('/').unwrap().0)).unwrap();
         std::fs::write(source_path.join("cli"), b"synthetic; do not execute").unwrap();
-        std::fs::write(source_path.join("weights/model.bin"), vec![b'm'; bytes]).unwrap();
+        std::fs::write(source_path.join(weight), vec![b'm'; bytes]).unwrap();
         let manifest = PackageManifest {
             backend: None,
             schema_version: 1,
@@ -72,10 +84,10 @@ impl Fixture {
                     expected_hash: None,
                 },
                 PackageFile {
-                    relative_path: "weights/model.bin".into(),
+                    relative_path: weight.into(),
                     role: weights,
                     expected_size: None,
-                    expected_hash: None,
+                    expected_hash: declared,
                 },
             ],
         };

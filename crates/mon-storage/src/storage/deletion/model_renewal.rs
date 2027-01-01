@@ -233,7 +233,14 @@ pub fn inventory(
                 BTreeMap::new()
             };
             let mut local = BTreeMap::new();
-            models::walk(&child, "", &registered, &mut local, check)?;
+            models::walk(
+                &child,
+                "",
+                &registered,
+                &mut local,
+                models::Content::Read,
+                check,
+            )?;
             if all.len() + local.len() > models::MAX_ENTRIES {
                 return Err("モデル再確認の全対象が256件の上限を超えています".into());
             }

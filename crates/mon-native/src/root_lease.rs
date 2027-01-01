@@ -83,9 +83,9 @@ impl RootLease {
         // inode before acquiring this lease can release POSIX process locks.
         for name in [
             DATABASE,
-            "meetings.sqlite3-wal",
-            "meetings.sqlite3-shm",
-            "meetings.sqlite3-journal",
+            crate::layout::DATABASE_WAL,
+            crate::layout::DATABASE_SHM,
+            crate::layout::DATABASE_JOURNAL,
         ] {
             match crate::fs::symlink_metadata(root.join(name)) {
                 Ok(m) if regular(&m, false) && m.dev() == identity.device => {}

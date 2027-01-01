@@ -316,7 +316,10 @@ fn remove_old_data(app: &AppHandle, storage: &Storage, stopping: &impl Fn() -> b
             .app_data_dir()
             .map_err(|e| e.to_string())
             .and_then(|root| {
-                crate::model_download::leftovers::remove(&root.join("model-downloads"), stopping)
+                crate::model_download::leftovers::remove(
+                    &root.join(mon_native::layout::MODEL_DOWNLOADS),
+                    stopping,
+                )
             }),
     );
     report(

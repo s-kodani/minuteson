@@ -365,7 +365,8 @@ impl Storage {
                 return Err("追加復元後のDB制約が変化しています".into());
             }
             installed.verify(check)?;
-            sealed.verify(check)?;
+            // 音声は作業領域から移し終えているので、作業領域のDBだけを確かめる。
+            sealed.verify_database(check)?;
             check_cancelled(check)?;
             let changed = tx.execute(
                 "UPDATE restore_batches SET state='published',published_at=?1 WHERE batch_id=?2 AND state='prepared'",
@@ -393,6 +394,8 @@ impl Storage {
                     check,
                 )?;
             }
+            #[cfg(test)]
+            files::fault::at("commit")?;
             check_cancelled(check)?;
             Ok(())
         })();

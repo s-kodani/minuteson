@@ -3,10 +3,12 @@
 //! registered WAV and of the generation WAVs retired into it. Partial rescues,
 //! unconfirmed diagnostics and retained sources keep theirs.
 use super::*;
+use crate::storage::app_settings;
 use crate::storage::audio_publication::cleanup::RetiredAudio;
 use crate::storage::meeting_access::RECEIPT_HOUSEKEEPING;
 use crate::storage::publication_files::Identity as FileIdentity;
 use crate::storage::recording_generations as generation_files;
+use std::collections::BTreeSet;
 
 #[cfg(any(test, feature = "test-support"))]
 #[path = "receipts_test_support.rs"]
@@ -16,6 +18,17 @@ pub mod test_support;
 mod tests;
 
 const AUDIO: &str = mon_core::capture::wav::AUDIO_NAME;
+
+/// 確定記録の整理が済んだ会議を記録する設定。
+const RETIRED_KEY: &str = "wav_receipt_maintenance";
+const RETIRED_MAX_BYTES: i64 = 1_048_576;
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Retired {
+    schema_version: u32,
+    meetings: BTreeSet<String>,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ReceiptRetirement {
@@ -77,9 +90,7 @@ fn saved_recording(
     db: &Connection,
     meeting: &str,
 ) -> Result<Option<Saved>, String> {
-    if crate::storage::deletion::fence::audio_pending(db, meeting)?
-        || crate::storage::salvage_schema::meeting(db, meeting)?.is_some()
-    {
+    if crate::storage::salvage_schema::meeting(db, meeting)?.is_some() {
         return Ok(None);
     }
     let row: Option<(String, String, String, String)> = db
@@ -253,6 +264,44 @@ impl Storage {
         Ok(meetings)
     }
 
+    /// 起動後の保守が整理を済ませた会議。これらの会議は行もファイルも調べない。
+    /// 記録がない・上限を超える・読めない場合は空にして、全部調べ直す。
+    pub fn retired_wav_receipt_meetings(&self) -> Result<BTreeSet<String>, String> {
+        let db = self
+            .connection
+            .lock()
+            .map_err(|_| "DBロックを取得できません")?;
+        let Ok(Some((Some(json), hash, _))) =
+            app_settings::read_limited(&db, RETIRED_KEY, RETIRED_MAX_BYTES)
+        else {
+            return Ok(BTreeSet::new());
+        };
+        Ok(serde_json::from_str::<Retired>(&json)
+            .ok()
+            .filter(|saved| {
+                saved.schema_version == 1 && hash == mon_core::hash::sha256_hex(json.as_bytes())
+            })
+            .map(|saved| saved.meetings)
+            .unwrap_or_default())
+    }
+
+    pub fn record_retired_wav_receipt_meetings(
+        &self,
+        meetings: BTreeSet<String>,
+    ) -> Result<(), String> {
+        self.require_data_writable()?;
+        let json = serde_json::to_string(&Retired {
+            schema_version: 1,
+            meetings,
+        })
+        .map_err(|error| error.to_string())?;
+        let db = self
+            .connection
+            .lock()
+            .map_err(|_| "DBロックを取得できません")?;
+        app_settings::write(&db, RETIRED_KEY, &json, 1)
+    }
+
     /// 起動後の保守用。会議に再生以外の作業や削除の予約がある場合は残す。
     /// 呼び出し側は、保存領域全体の操作と削除に譲る受付を保持する。
     pub fn retire_idle_wav_receipts(
@@ -294,14 +343,21 @@ impl Storage {
         self.require_data_writable()?;
         #[cfg(any(unix, windows))]
         self.managed_anchor.verify()?;
+        #[cfg(any(test, feature = "test-support"))]
+        test_support::count_examination();
+        let mut result = ReceiptRetirement::default();
         let saved = {
             let db = self
                 .connection
                 .lock()
                 .map_err(|_| "DBロックを取得できません")?;
+            // 音声の削除が終わるまでは残し、後でもう一度調べる。
+            if crate::storage::deletion::fence::audio_pending(&db, meeting)? {
+                result.deferred = true;
+                return Ok(result);
+            }
             saved_recording(self, &db, meeting)?
         };
-        let mut result = ReceiptRetirement::default();
         let Some(saved) = saved else {
             return Ok(result);
         };

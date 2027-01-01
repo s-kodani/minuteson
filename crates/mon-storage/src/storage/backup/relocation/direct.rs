@@ -29,7 +29,7 @@ fn generation(db: &Connection) -> Result<(u64, i64), String> {
 
 #[cfg(any(test, feature = "test-support"))]
 fn wal_proof(root: &Path) -> Result<Option<Proof>, String> {
-    let path = root.join("meetings.sqlite3-wal");
+    let path = root.join(mon_native::layout::DATABASE_WAL);
     match crate::native_fs::symlink_metadata(&path) {
         Ok(metadata) if metadata.is_file() && metadata.nlink() == 1 => {
             Proof::read(&metadata).map(Some)

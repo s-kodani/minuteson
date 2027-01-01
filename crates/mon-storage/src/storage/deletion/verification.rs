@@ -145,6 +145,29 @@ pub(super) fn proof(
     }
     Ok(before)
 }
+/// 導入したときの照合の記録と大きさ・更新日時・ファイル ID が同じ重みは読まず、記録した
+/// ハッシュを返す。記録がないファイルと変わったファイルは読む。
+pub(super) fn recorded_hash(
+    dir: &Directory,
+    leaf: &str,
+    check: &impl Fn() -> bool,
+) -> Result<(Proof, String), String> {
+    cancel(check)?;
+    let mut file = dir.regular(leaf)?;
+    let before = Proof::read(&crate::native_fs::metadata(&file).map_err(|e| e.to_string())?)?;
+    before.validate(false)?;
+    let sha = mon_native::file_verification::verification::hash(
+        &dir.path().join(leaf),
+        &mut file,
+        check,
+        false,
+    )?;
+    dir.verify_file(leaf, &file)?;
+    if Proof::read(&crate::native_fs::metadata(&file).map_err(|e| e.to_string())?)? != before {
+        return Err("検査中にファイルが変更されました".into());
+    }
+    Ok((before, sha))
+}
 pub(super) fn hash(
     dir: &Directory,
     leaf: &str,

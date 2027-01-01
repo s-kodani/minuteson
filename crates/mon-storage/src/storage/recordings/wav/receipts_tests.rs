@@ -524,6 +524,45 @@ fn restored_and_undiagnosed_commits_are_left_untouched() {
     assert_eq!(retire(&storage, &capture.meeting_id), removed(2));
 }
 
+#[test]
+fn an_unreadable_or_oversized_record_is_treated_as_empty() {
+    let (_root, storage) = store();
+    let meetings = BTreeSet::from([Uuid::new_v4().to_string()]);
+    storage
+        .record_retired_wav_receipt_meetings(meetings.clone())
+        .unwrap();
+    assert_eq!(storage.retired_wav_receipt_meetings().unwrap(), meetings);
+    let replace = |json: &str, hash: &str| {
+        storage
+            .connection
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE app_settings SET value_json=?1,content_hash=?2 WHERE key='wav_receipt_maintenance'",
+                params![json, hash],
+            )
+            .unwrap();
+        assert!(
+            storage.retired_wav_receipt_meetings().unwrap().is_empty(),
+            "{:.80}",
+            json
+        );
+    };
+    let valid = r#"{"schemaVersion":1,"meetings":["a"]}"#;
+    replace(valid, &"0".repeat(64));
+    for json in [
+        "{}",
+        r#"{"schemaVersion":2,"meetings":["a"]}"#,
+        r#"{"schemaVersion":1,"meetings":["a"],"more":1}"#,
+        &format!(
+            r#"{{"schemaVersion":1,"meetings":["{}"]}}"#,
+            "a".repeat(1_048_576)
+        ),
+    ] {
+        replace(json, &mon_core::hash::sha256_hex(json.as_bytes()));
+    }
+}
+
 /// 停止の処理（照合・登録・整理）でフォルダーを開き直す回数は、確定記録の数によらない。
 #[test]
 fn saving_opens_folders_a_fixed_number_of_times() {

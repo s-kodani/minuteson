@@ -6,8 +6,8 @@ use crate::storage::backup::relocation::control::{verify_registry_image, Control
 #[cfg(all(test, any(target_os = "macos", windows)))]
 mod tests;
 
-pub(super) const JOURNAL: &str = ".mon-handoff.sqlite3";
-pub(super) const REGISTRY: &str = ".mon-scratch.sqlite3";
+pub(super) const JOURNAL: &str = mon_native::layout::HANDOFF_DATABASE;
+pub(super) const REGISTRY: &str = mon_native::layout::SCRATCH_DATABASE;
 const SCHEMA:&str="
 CREATE TABLE handoff(id INTEGER PRIMARY KEY CHECK(id=1),intent TEXT NOT NULL CHECK(length(CAST(intent AS BLOB))<=65536),intent_hash TEXT NOT NULL CHECK(length(intent_hash)=64),journal_identity TEXT NOT NULL CHECK(length(journal_identity)<=512),journal_hash TEXT NOT NULL CHECK(length(journal_hash)=64),registry_identity TEXT CHECK(length(registry_identity)<=512),registry_hash TEXT CHECK(length(registry_hash)=64),control_json TEXT CHECK(length(CAST(control_json AS BLOB))<=67108864),control_hash TEXT CHECK(length(control_hash)=64),image_size INTEGER CHECK(image_size>=0),image_hash TEXT CHECK(length(image_hash)=64),state TEXT NOT NULL CHECK(state IN ('pending','owned','installed')),CHECK((state='pending')=(registry_identity IS NULL)),CHECK((registry_identity IS NULL)=(registry_hash IS NULL)),CHECK((control_json IS NULL)=(control_hash IS NULL)),CHECK((image_size IS NULL)=(image_hash IS NULL)),CHECK(state!='installed' OR (control_json IS NOT NULL AND image_hash IS NOT NULL)));
 CREATE TRIGGER handoff_fixed BEFORE UPDATE ON handoff WHEN NEW.id!=OLD.id OR NEW.intent!=OLD.intent OR NEW.intent_hash!=OLD.intent_hash OR NEW.journal_identity!=OLD.journal_identity OR NEW.journal_hash!=OLD.journal_hash OR (OLD.registry_identity IS NOT NULL AND (NEW.registry_identity IS NOT OLD.registry_identity OR NEW.registry_hash IS NOT OLD.registry_hash)) OR OLD.state='installed' OR (OLD.state='owned' AND NEW.state='pending') BEGIN SELECT RAISE(ABORT,'handoff ownership is monotonic'); END;

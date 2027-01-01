@@ -10,7 +10,10 @@ use super::{
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 const SUBTYPE: &str = "audioHistorySupersession";
 const PROGRESS: &str = "{\"version\":1,\"audioHistorySuperseded\":true}";
 fn uuid(s: &str) -> bool {
@@ -27,6 +30,107 @@ fn valid_hash(s: &str) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
+/// 引き継ぎの記録が、操作の ID を持つ一覧。
+#[derive(Clone, Copy)]
+enum Listed {
+    Audio,
+    KeptAudio,
+    KeptMeeting,
+}
+/// 一覧と操作の ID から、その操作を引き継いだ記録の ID を引く。
+type Members = BTreeMap<(u8, String), BTreeSet<String>>;
+
+const MEMBERS: &str = "WITH marker AS (SELECT id,target_manifest_json AS json FROM maintenance_operations WHERE kind='delete_assets' AND state='completed' AND json_extract(target_manifest_json,'$.subtype')='audioHistorySupersession')
+ SELECT 0,j.value,marker.id FROM marker,json_each(marker.json,'$.audioOperations') j
+ UNION ALL SELECT 1,j.value,marker.id FROM marker,json_each(marker.json,'$.keptAudioOperations') j
+ UNION ALL SELECT 2,j.value,marker.id FROM marker,json_each(marker.json,'$.keptMeetingOperations') j";
+/// 重複の検査は、完了していない記録も数える。
+const DELETE_OPERATIONS: &str = "SELECT json_extract(target_manifest_json,'$.deleteOperation') FROM maintenance_operations WHERE kind='delete_assets' AND json_extract(target_manifest_json,'$.subtype')='audioHistorySupersession'";
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static MARKER_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+/// このスレッドで引き継ぎの記録を読み出した問い合わせの回数。
+#[cfg(any(test, feature = "test-support"))]
+pub(in crate::storage) fn marker_reads() -> usize {
+    MARKER_READS.get()
+}
+
+/// 全記録の JSON を読む問い合わせ。文字列でない値は、どの操作の ID とも一致しない。
+fn read_markers<T>(
+    db: &Connection,
+    sql: &str,
+    mut row: impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+) -> Result<Vec<T>, String> {
+    #[cfg(any(test, feature = "test-support"))]
+    MARKER_READS.set(MARKER_READS.get() + 1);
+    let mut query = db.prepare(sql).map_err(|e| e.to_string())?;
+    let rows = query
+        .query_map([], |r| row(r))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(rows)
+}
+fn text(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<Option<String>> {
+    Ok(match row.get_ref(column)? {
+        rusqlite::types::ValueRef::Text(value) => {
+            std::str::from_utf8(value).ok().map(str::to_owned)
+        }
+        _ => None,
+    })
+}
+
+/// `operation` を一覧に持つ引き継ぎの記録。記録は DB が変わらない間は一度だけ読み、
+/// 操作ごとに全記録を読み直さない。
+fn markers_listing(
+    db: &Connection,
+    listed: Listed,
+    operation: &str,
+) -> Result<Vec<String>, String> {
+    let members = super::verification::unchanged(
+        db,
+        || "audioSupersessionMembers".into(),
+        || {
+            let mut members = Members::new();
+            for (list, value, marker) in read_markers(db, MEMBERS, |r| {
+                Ok((r.get::<_, u8>(0)?, text(r, 1)?, r.get::<_, String>(2)?))
+            })? {
+                if let Some(value) = value {
+                    members.entry((list, value)).or_default().insert(marker);
+                }
+            }
+            Ok(Rc::new(members))
+        },
+    )?;
+    Ok(members
+        .get(&(listed as u8, operation.to_owned()))
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect())
+}
+
+/// `delete_operation` を引き継いだ記録の数。
+fn markers_of_deletion(db: &Connection, delete_operation: &str) -> Result<usize, String> {
+    let counts = super::verification::unchanged(
+        db,
+        || "audioSupersessionDeletions".into(),
+        || {
+            let mut counts = BTreeMap::<String, usize>::new();
+            for value in read_markers(db, DELETE_OPERATIONS, |r| text(r, 0))?
+                .into_iter()
+                .flatten()
+            {
+                *counts.entry(value).or_default() += 1;
+            }
+            Ok(Rc::new(counts))
+        },
+    )?;
+    Ok(counts.get(delete_operation).copied().unwrap_or(0))
+}
+
 fn cancel(check: &impl Fn() -> bool) -> Result<(), String> {
     if check() {
         Err("音声履歴の引継ぎ検査を取り消しました".into())
@@ -194,11 +298,7 @@ impl<'a> Proof<'a> {
         if paths {
             return Err("音声履歴引継ぎへ削除対象を登録しません".into());
         }
-        let duplicates: i64 = db.query_row(
-            "SELECT count(*) FROM (SELECT id FROM maintenance_operations WHERE kind='delete_assets' AND json_extract(target_manifest_json,'$.subtype')='audioHistorySupersession' AND json_extract(target_manifest_json,'$.deleteOperation')=?1 LIMIT 2)",
-            [&h.delete_operation], |r| r.get(0),
-        ).map_err(|e| e.to_string())?;
-        if duplicates != 1 {
+        if markers_of_deletion(db, &h.delete_operation)? != 1 {
             return Err("完全削除に対応する音声履歴の引継ぎが重複・欠落しています".into());
         }
         let (original, files) = startup::supersession_source(db, &h.delete_operation, check)?;
@@ -287,9 +387,7 @@ pub(super) fn inspect_kept(
         saved.verify_kept_history_anchor(db, anchor)?;
         saved.verify_kept_ancestry(db, check)?;
     } else {
-        let markers = db.prepare("SELECT id FROM maintenance_operations WHERE kind='delete_assets' AND state='completed' AND json_extract(target_manifest_json,'$.subtype')='audioHistorySupersession' AND EXISTS(SELECT 1 FROM json_each(target_manifest_json,'$.keptAudioOperations') WHERE value=?1) LIMIT 2")
-            .map_err(|e| e.to_string())?.query_map([operation], |r| r.get::<_, String>(0))
-            .map_err(|e| e.to_string())?.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+        let markers = markers_listing(db, Listed::KeptAudio, operation)?;
         if markers.len() != 1 {
             return Err("参照が外れた保持音声履歴の引継ぎ元が欠落・重複しています".into());
         }
@@ -333,9 +431,7 @@ pub(super) fn inspect_kept_meeting(
             return Err("保持した会議削除履歴の保存先・DB実体が一致しません".into());
         }
     } else {
-        let markers = db.prepare("SELECT id FROM maintenance_operations WHERE kind='delete_assets' AND state='completed' AND json_extract(target_manifest_json,'$.subtype')='audioHistorySupersession' AND EXISTS(SELECT 1 FROM json_each(target_manifest_json,'$.keptMeetingOperations') WHERE value=?1) LIMIT 2")
-            .map_err(|e| e.to_string())?.query_map([operation], |r| r.get::<_, String>(0))
-            .map_err(|e| e.to_string())?.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+        let markers = markers_listing(db, Listed::KeptMeeting, operation)?;
         if markers.len() != 1 {
             return Err("参照が外れた保持会議履歴の引継ぎ元が欠落・重複しています".into());
         }
@@ -399,7 +495,7 @@ pub(super) fn superseded(
     }
 }
 fn marker_for(db: &Connection, audio: &str) -> Result<Option<String>, String> {
-    let ids=db.prepare("SELECT m.id FROM maintenance_operations m WHERE kind='delete_assets' AND state='completed' AND json_extract(target_manifest_json,'$.subtype')='audioHistorySupersession' AND EXISTS(SELECT 1 FROM json_each(target_manifest_json,'$.audioOperations') j WHERE j.value=?1) LIMIT 2").map_err(|e|e.to_string())?.query_map([audio],|r|r.get::<_,String>(0)).map_err(|e|e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
+    let ids = markers_listing(db, Listed::Audio, audio)?;
     if ids.len() > 1 {
         return Err("音声履歴の引継ぎ元が重複しています".into());
     }
