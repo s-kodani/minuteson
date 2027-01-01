@@ -764,7 +764,10 @@ class DesktopWorkflowTests(unittest.TestCase):
                 with self.subTest(event=event, os=operating_system):
                     commands = self.native_commands(event=event, operating_system=operating_system,
                                                     capture_integration=event == "pull_request")
-                    self.assertIn("--suite quick --threads 8", commands)
+                    threads = "${{ runner.os == 'Windows' && 16 || 8 }}"
+                    self.assertIn(f"--suite quick --threads {threads}", commands)
+                    self.assertEqual(self.expression(threads, {"runner.os": operating_system}),
+                                     16 if operating_system == "Windows" else 8)
                     self.assert_nextest_installed_before_native_tests(
                         self.native_steps(event=event, operating_system=operating_system))
                     self.assertIn("--timings-json", commands)

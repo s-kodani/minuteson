@@ -522,7 +522,8 @@ jobs:
         if: env.MON_CI_FULL != 'true' && matrix.scope == 'desktop'
         env:
           TAURI_CONFIG: '{"bundle":{"resources":null,"externalBin":null,"active":false}}'
-        run: python tools/mon_ci_native_tests.py --suite quick --threads 8 --timings-json output/rust-tests/${{ runner.os }}.json
+        # Windows のランナー（4コア）は16並列で実行する（#579）。
+        run: python tools/mon_ci_native_tests.py --suite quick --threads ${{ runner.os == 'Windows' && 16 || 8 }} --timings-json output/rust-tests/${{ runner.os }}.json
       - name: Windows capture regression tests without packaged resources
         # Rust-only quick checks do not execute WASAPI ownership, Bluetooth
         # reconnection or the production Lane/LiveWav append boundary.
