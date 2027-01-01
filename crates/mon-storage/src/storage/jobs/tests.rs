@@ -492,7 +492,8 @@ fn notification_jobs_query_count_does_not_grow_with_meetings() {
         assert_eq!(rows.len(), meetings * 2);
         statements
     };
-    assert_eq!(prepared(300), prepared(10));
+    // 60件は120行で、画面の履歴の上限（100行）を超える。
+    assert_eq!(prepared(60), prepared(10));
 }
 
 // 解析工程との対応は、工程のジョブ、その再実行、自動の後続処理の印だけで決まる。

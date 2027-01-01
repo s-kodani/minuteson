@@ -17,8 +17,7 @@ ignore = [
 
 [lint.per-file-ignores]
 # tools/ を import するため、sys.path を調整してから import する。
-"tests/test_mon_ci_rust_scope.py" = ["E402"]
-"tests/test_mon_ci_rust_selection.py" = ["E402"]
+"tests/test_mon_ci_native_cargo.py" = ["E402"]
 "tests/test_mon_inference_runtime_build.py" = ["E402"]
 "tests/test_mon_llama_runtime_check.py" = ["E402"]
 "tests/test_mon_model_catalog.py" = ["E402"]

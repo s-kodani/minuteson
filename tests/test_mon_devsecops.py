@@ -27,7 +27,6 @@ from urllib.parse import parse_qs, urlsplit
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-import mon_ci_rust_scope as rust_scope
 import mon_ci_scope as scope
 import mon_docs as docs
 import mon_macos_release as mac
@@ -218,8 +217,9 @@ class DesktopWorkflowTests(unittest.TestCase):
         context["env.MON_PACKAGE_QA"] = str(bool(self.expression(native["env"]["MON_PACKAGE_QA"], context))).lower()
         return [step for step in native["steps"] if self.expression(step.get("if", "True"), context)]
 
-    def native_commands(self, event="pull_request", full=False, suite="", operating_system="Windows"):
-        return "\n".join(step.get("run", "") for step in self.native_steps(event, full, suite, operating_system))
+    def native_commands(self, event="pull_request", full=False, suite="", operating_system="Windows", **options):
+        return "\n".join(step.get("run", "")
+                         for step in self.native_steps(event, full, suite, operating_system, **options))
 
     def test_selected_native_scope_runs_its_checks_and_skips_desktop_build(self):
         for operating_system, capture_step in (
@@ -227,7 +227,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                 ("macOS", "macOS Swift compiler and capture regression tests")):
             with self.subTest(os=operating_system):
                 capture = {step.get("name") for step in self.native_steps(
-                    operating_system=operating_system, native_scope="capture")}
+                    operating_system=operating_system, native_scope="capture", capture_integration=True)}
                 updater = {step.get("name") for step in self.native_steps(
                     operating_system=operating_system, native_scope="updater")}
                 self.assertIn(capture_step, capture)
@@ -240,6 +240,19 @@ class DesktopWorkflowTests(unittest.TestCase):
                 for steps in (capture, updater):
                     self.assertIn("Rust formatting", steps)
                     self.assertNotIn("Quick native Rust tests without packaged resources", steps)
+
+    def test_only_a_pr_without_recording_changes_skips_the_helper_build_and_ctest(self):
+        build = "Windows capture regression tests without packaged resources"
+        def runs(**options):
+            return build in [step.get("name") for step in self.native_steps(**options)]
+        self.assertFalse(runs(capture_integration=False))
+        self.assertTrue(runs(capture_integration=True))
+        # Anything but an explicit "false" runs them.
+        self.assertTrue(runs(capture_integration=""))
+        # Main pushes, nightly and manual quick runs always run them.
+        for event in ("push", "schedule", "workflow_dispatch"):
+            with self.subTest(event=event):
+                self.assertTrue(runs(event=event, suite="quick", capture_integration=False))
 
     def test_recording_changes_run_the_helper_only_tests_after_quick_and_the_helper_build_on_windows(self):
         name = "Windows recording helper integration tests without packaged resources"
@@ -271,7 +284,6 @@ class DesktopWorkflowTests(unittest.TestCase):
         for text in (step["run"], str(step.get("if"))):
             self.assertNotIn("prepare-windows", text)
             self.assertNotIn("ctest", text)
-        self.assertNotIn("MON_RUST_SELECTION", step["env"])
         self.assertEqual(self.workflow["jobs"]["changes"]["outputs"]["capture_integration"],
                          "${{ steps.scope.outputs.capture_integration }}")
         self.assertEqual(self.workflow["jobs"]["native"]["env"]["MON_CAPTURE_INTEGRATION"],
@@ -750,8 +762,12 @@ class DesktopWorkflowTests(unittest.TestCase):
         for event in ("pull_request", "push"):
             for operating_system in ("Windows", "macOS"):
                 with self.subTest(event=event, os=operating_system):
-                    commands = self.native_commands(event=event, operating_system=operating_system)
-                    self.assertIn("--suite quick --threads 8", commands)
+                    commands = self.native_commands(event=event, operating_system=operating_system,
+                                                    capture_integration=event == "pull_request")
+                    threads = "${{ runner.os == 'Windows' && 16 || 8 }}"
+                    self.assertIn(f"--suite quick --threads {threads}", commands)
+                    self.assertEqual(self.expression(threads, {"runner.os": operating_system}),
+                                     16 if operating_system == "Windows" else 8)
                     self.assert_nextest_installed_before_native_tests(
                         self.native_steps(event=event, operating_system=operating_system))
                     self.assertIn("--timings-json", commands)
@@ -1003,13 +1019,21 @@ class SecurityPolicyTests(unittest.TestCase):
                      'app/src-tauri/src/recording_recovery.rs', 'app/src-tauri/src/recorder.rs',
                      'app/src-tauri/src/input_status/diagnostics.rs',
                      'tools/rust-test-suites.json', 'tools/mon_rust_suites.py', 'tools/mon_ci_scope.py',
-                     'tools/mon_ci_native_tests.py', '.github/workflows/desktop-platform-build.yml'):
+                     'tools/mon_ci_native_tests.py', '.github/workflows/desktop-platform-build.yml',
+                     # Built by the helper's CMake project or read by its CTest.
+                     'crates/mon-core/src/media/m4a.rs', 'crates/mon-core/src/media/resampling.rs',
+                     'crates/mon-core/src/hash.rs', 'crates/mon-core/src/lib.rs', 'crates/mon-core/Cargo.toml',
+                     'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml',
+                     'tools/mon_windows_capture_dependencies.py', 'tools/mon_windows_parity_assets.py',
+                     'tests/fixtures/audio-import/manifest.json'):
             with self.subTest(path=path):
                 self.assertTrue(scope.capture_integration([path]), path)
         for path in ('docs/guides/testing.md', 'app/src/main.ts', 'probes/windows-capture/README.md',
                      'crates/mon-processing/src/generation.rs', 'crates/mon-storage/src/storage/backup/archive.rs',
                      'crates/mon-contracts/src/model.rs', 'app/src-tauri/src/generation.rs',
-                     'probes/macos-capture/Sources/MONMacOSCapture/App.swift', 'tests/test_mon_rust_suites.py'):
+                     'probes/macos-capture/Sources/MONMacOSCapture/App.swift', 'tests/test_mon_rust_suites.py',
+                     'crates/mon-core/src/model.rs', 'app/src-tauri/Cargo.toml',
+                     'tests/fixtures/audio-import/README.md', 'tests/contracts/model-recipes.json'):
             with self.subTest(path=path):
                 self.assertFalse(scope.capture_integration([path]), path)
         self.assertTrue(scope.capture_integration(['docs/guides/testing.md', 'crates/mon-core/src/capture/wav.rs']))
@@ -1022,7 +1046,7 @@ class SecurityPolicyTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as temporary, chdir(temporary):
                 root = Path(temporary)
                 values = {"MON_BASE": SHA, "MON_FULL": "false", "MON_MAIN": "false", "MON_DESKTOP": "true",
-                          "MON_DESKTOP_PR": "true", "MON_RUST_SELECTION": "", "MON_SECURITY_PR": "false",
+                          "MON_DESKTOP_PR": "true", "MON_SECURITY_PR": "false",
                           "GITHUB_OUTPUT": str(root / "output.txt"), "GITHUB_STEP_SUMMARY": str(root / "summary"),
                           **environment}
                 with patch.dict(os.environ, values), patch.object(scope, "pr_changes", return_value=changes), \
@@ -1307,12 +1331,12 @@ class SecurityPolicyTests(unittest.TestCase):
             self.assertIn("Diff unavailable", summary.read_text())
 
 
-class RustSelectionScopeTests(unittest.TestCase):
+class RustPullRequestScopeTests(unittest.TestCase):
     def run_scope(self, changes, **environment):
         with tempfile.TemporaryDirectory() as temporary, chdir(temporary):
             root = Path(temporary)
             values = {"MON_BASE": SHA, "MON_FULL": "false", "MON_MAIN": "false", "MON_DESKTOP": "true",
-                      "MON_DESKTOP_PR": "true", "MON_RUST_SELECTION": "true", "MON_SECURITY_PR": "false",
+                      "MON_DESKTOP_PR": "true", "MON_SECURITY_PR": "false",
                       "GITHUB_OUTPUT": str(root / "output.txt"), "GITHUB_STEP_SUMMARY": str(root / "summary"),
                       **environment}
             with patch.dict(os.environ, values), patch.object(scope, "pr_changes", return_value=changes), \
@@ -1323,17 +1347,11 @@ class RustSelectionScopeTests(unittest.TestCase):
             summary = root / "summary"
             return outputs, summary.read_text(encoding="utf-8") if summary.is_file() else ""
 
-    def test_pr_plans_the_rust_packages_without_narrowing_the_planned_jobs(self):
+    def test_pr_rust_sources_also_run_the_tests_that_read_them(self):
         change = [("M", "crates/mon-processing/src/generation.rs"), ("M", "docs/guides/testing.md")]
-        outputs, summary = self.run_scope(change)
-        # This directory is not a checkout, so the plan falls back to every package.
-        self.assertEqual(outputs["rust_selection"]["selection"], "all")
-        self.assertEqual(outputs["rust_selection"]["baseSha"], SHA)
-        self.assertEqual(outputs["rust_selection"]["candidatePackages"], [])
-        self.assertNotIn("mode", outputs["rust_selection"])
+        outputs, _ = self.run_scope(change)
         self.assertEqual(outputs["native_matrix"]["include"],
                          [{"os": label, "scope": "desktop"} for label in scope.NATIVE_OS])
-        self.assertIn("### Rust quick test selection", summary)
         # Tests outside Cargo's graph read Rust sources.
         self.assertEqual((outputs["python"], outputs["frontend"], outputs["browser"]), (True, True, False))
 
@@ -1354,57 +1372,16 @@ class RustSelectionScopeTests(unittest.TestCase):
                 self.assertEqual((outputs["native"], outputs["python"], outputs["browser"]), (True, True, True))
                 self.assertEqual(outputs["browser_suites"], [])
         outputs, _ = self.run_scope([("M", "app/src/main.ts")])
-        self.assertEqual((outputs["native"], outputs["rust_selection"]["selection"]), (False, "not-applicable"))
+        self.assertFalse(outputs["native"])
 
-    def test_unavailable_diff_and_planner_errors_leave_the_planned_jobs_alone(self):
-        outputs, _ = self.run_scope(None)
-        self.assertEqual({key for key in scope.CHECKS if outputs[key]}, EVERY_CHECK)
-        self.assertEqual(outputs["rust_selection"]["selection"], "all")
-        change = [("M", "crates/mon-processing/src/lib.rs")]
-        with patch.object(rust_scope, "plan", side_effect=RecursionError("unexpected")):
-            outputs, _ = self.run_scope(change)
-        self.assertNotIn("rust_selection", outputs)
-        self.assertEqual(len(outputs["native_matrix"]["include"]), 2)
-
-    def test_security_main_and_manual_runs_never_start_the_rust_selection(self):
-        change = [("M", "crates/mon-processing/src/lib.rs")]
-        for environment in ({"MON_DESKTOP": "false", "MON_SECURITY_PR": "true"},
-                            {"MON_DESKTOP_PR": "false", "MON_MAIN": "true"},
-                            {"MON_FULL": "true"}, {"MON_RUST_SELECTION": ""}):
-            with self.subTest(environment=environment), \
-                    patch.object(rust_scope, "plan", side_effect=AssertionError("must not run")) as plan:
-                outputs, _ = self.run_scope(change, **environment)
-                plan.assert_not_called()
-                self.assertNotIn("rust_selection", outputs)
-
-    def test_workflow_hands_the_plan_only_to_the_quick_run_and_keeps_the_gate(self):
+    def test_workflow_runs_every_workspace_library_and_keeps_the_gate(self):
         jobs = yaml.safe_load((release.ROOT / ".github/workflows/desktop-platform-build.yml")
                               .read_text(encoding="utf-8"))["jobs"]
-        changes, native = jobs["changes"], jobs["native"]
-        self.assertEqual(changes["outputs"]["rust_selection"], "${{ steps.scope.outputs.rust_selection }}")
-        classifier = next(step for step in changes["steps"] if step.get("id") == "scope")
-        self.assertEqual(classifier["env"]["MON_RUST_SELECTION"], "true")
-        toolchain = next(step for step in changes["steps"] if "rust-toolchain@" in step.get("uses", ""))
-        # Without Cargo the plan names no narrower selection, so every package runs.
-        self.assertIn("github.event_name == 'pull_request'", toolchain["if"])
-        self.assertTrue(toolchain["continue-on-error"])
-        self.assertEqual(toolchain["with"]["toolchain"], "1.100.1")
-        self.assertLess(changes["steps"].index(toolchain), changes["steps"].index(classifier))
-        self.assertFalse([step for step in changes["steps"] if "upload-artifact@" in step.get("uses", "")])
-        steps = {step.get("name"): step for step in native["steps"]}
+        native = jobs["native"]
         # Every workspace library is built and run by the native entry, once per job.
         self.assertFalse([step for step in native["steps"] if "cargo test" in step.get("run", "")])
         from mon_ci_native_tests import selection_arguments
         self.assertIn("--workspace", selection_arguments(release.ROOT, False))
-        self.assertEqual([step["name"] for step in native["steps"] if "MON_RUST_SELECTION" in step.get("env", {})],
-                         ["Quick native Rust tests without packaged resources"])
-        quick = steps["Quick native Rust tests without packaged resources"]
-        self.assertEqual(quick["env"]["MON_RUST_SELECTION"], "${{ needs.changes.outputs.rust_selection }}")
-        self.assertFalse([name for name in steps if name and "shadow" in name.lower()])
-        # Only the planned PR quick run narrows; no job or step condition may depend on the plan.
-        for definition in jobs.values():
-            for item in (definition, *definition.get("steps", [])):
-                self.assertNotIn("rust_selection", str(item.get("if", "")))
         self.assertEqual(jobs["gate"]["needs"], ["changes", "python", "frontend", "browser", "native"])
 
 

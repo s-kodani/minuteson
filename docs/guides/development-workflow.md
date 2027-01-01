@@ -209,50 +209,34 @@ PRではRustとSwiftのCodeQLを実行せず、mainのpushと夜間で検査し�
 
 PRでは、対応表に登録したフロントエンドの既存ファイルだけを変更した場合、Nodeテストとビルドを実行し、両OSのブラウザー検査を代表シナリオと変更に対応するシナリオに絞ります。録音ヘルパーのテストソースだけを変更した場合は、該当OSでヘルパーの回帰を実行します。更新署名の検証CLI本体だけを変更した場合は、Cargoの逆依存がないことを確認して両OSでCLIのビルドと関連検査を実行します。共有コード、ファイルの追加・削除、複数領域にまたがる変更では、変更範囲に応じた通常の検査を実行します。差分が取得できない場合は全コンポーネントを検査します。Actionsの変更判定サマリーで選択理由、OS、ブラウザーのシナリオを確認できます。
 
+JavaScriptとPythonのテストはRustのソースを読むため、PRではネイティブの対象になるRustソースの変更で、Pythonの工具テストとNodeのテストも実行します。`Cargo.toml`や`.cargo/`などの共通ビルド設定の変更では、ブラウザーも実行します。Rustが読み込む`app/tests/fixtures/`・`tests/contracts/`・`tests/fixtures/`の変更（案内用の文書を除く）は、ネイティブも実行します。
+
 文書扱いには、`README.md`・`SECURITY.md`・`AGENTS.md`、`docs/`・`assets/readme/`、`evaluation/`のMarkdown、PRテンプレート、Issueフォーム3種類と選択画面の設定を含めます。Issue用ディレクトリ全体を除外せず、登録した4ファイルだけを対象にします。`.apm/skills/`・`.agents/skills/`・`.claude/skills/`配下のMarkdownと各スキルの`agents/openai.yaml`、APMの`apm.yml`・`apm.lock.yaml`も、アプリの検査・ビルドを必要としない作業説明・表示設定として扱います。
 
 音声取り込みfixtureと第三者資料の3ディレクトリ（`model-licenses`・`notices`・`runtime-notices`）の案内用`README.md`、`evaluation/runs/.gitkeep`、worktreeの準備設定（ルートの`orca.yaml`・`.worktreeinclude`）も軽い検査だけを行います。ライセンス本文・通知index・モデル定義・実行スクリプトまで一括除外せず、未知のファイルは引き続き全経路を検査します。文書とコードが混在する変更はコード側の検査を維持し、手動fullは文書だけでも全件を実行します。
 
-通常Rustは、ワークスペースの全ライブラリを1回のCargoコマンドでビルドし、cargo-nextestで実行ファイルをまたいで最大8件を同時に実行します。PRでは、実行するのは[候補のクレート](#rustテストのクレート単位の選別)のテストだけです。0件のバイナリテスト・doctestのための追加コンパイルを省き、実行ファイルのリンクは正式パッケージ生成で確認します。全件検証の同時実行数はCPU数です。実行方法は[テストガイド](testing.md#通常重い検証全件の使い分け)を参照してください。
+通常Rustは、ワークスペースの全ライブラリを1回のCargoコマンドでビルドし、cargo-nextestで実行ファイルをまたいで最大8件を同時に実行します。PRでも全ライブラリのquickを実行します。0件のバイナリテスト・doctestのための追加コンパイルを省き、実行ファイルのリンクは正式パッケージ生成で確認します。全件検証の同時実行数はCPU数です。実行方法は[テストガイド](testing.md#通常重い検証全件の使い分け)を参照してください。
 
-通常ネイティブ検証でも、macOSのSwift検査とWindowsの録音ヘルパーのCMake・CTestを実行します。WindowsのBluetooth再接続・停止待ち・単一WAVの回帰検査はPR段階で必須とし、推論資材やインストーラーを準備する全件検証まで先送りしません。
+通常ネイティブ検証でも、macOSのSwift検査とWindowsの録音ヘルパーのCMake・CTestを実行します。Windowsの録音ヘルパーのCMake・CTestは、PRでは[録音に関わる変更](#録音処理の変更で実行するwindowsの結合テスト)があるときだけ実行し、mainのpush・夜間・手動の実行では毎回実行します。録音に関わる変更では、WindowsのBluetooth再接続・停止待ち・単一WAVの回帰検査をPR段階で必須とし、推論資材やインストーラーを準備する全件検証まで先送りしません。録音に関わらないPRではCTestを実行しないため、ランナーやツールの更新でCTestが壊れた場合に分かるのは、mainのpushか夜間です。
 
 ### 録音処理の変更で実行するWindowsの結合テスト
 
-`windows_integration_tests`と`capture_test`のうち、ビルド済みの録音ヘルパーだけで動く19件（`helperOnly`）は、これまで夜間の全件でしか実行されず、録音ヘルパーの変更による退行がマージ後まで見つかりませんでした（#427、#432で修正）。PRでは、録音に関わるファイルを変更した場合だけ、Windowsのdesktopのnativeジョブで`python tools/mon_ci_native_tests.py --suite helper`を、ヘルパーのCMakeビルドとCTestの後に実行します。`changes`ジョブの出力`capture_integration`が`true`のときに限ります。
+`windows_integration_tests`と`capture_test`のうち、ビルド済みの録音ヘルパーだけで動く19件（`helperOnly`）は、これまで夜間の全件でしか実行されず、録音ヘルパーの変更による退行がマージ後まで見つかりませんでした（#427、#432で修正）。PRでは、録音に関わるファイルを変更した場合だけ、Windowsのnativeジョブで録音ヘルパーのCMakeビルドとCTestを実行し、desktopのジョブではその後に`python tools/mon_ci_native_tests.py --suite helper`も実行します。`changes`ジョブの出力`capture_integration`で判定し、CTestは`false`のときだけ省き、helperは`true`のときだけ実行します。
 
-- 対象のファイル：`probes/windows-capture/`、`crates/mon-core/src/capture/`、`crates/mon-core/src/media/voice.rs`、`crates/mon-capture-ffi/`、録音の保存・回復を行うRust（`crates/mon-recording/`、`crates/mon-media/src/`、`crates/mon-storage`の録音・音声の確定と回復、`app/src-tauri/src`の録音・入力状態・音声取り込み・Windowsのファイル操作）、`windows_integration_tests.rs`、この仕組み自体（スイート定義、`tools/mon_ci_scope.py`・`mon_rust_suites.py`・`mon_ci_native_tests.py`、このワークフロー）。正確な一覧は`tools/mon_ci_scope.py`の`CAPTURE_INTEGRATION_INPUTS`です。Markdownは対象外です。差分が取得できない場合は実行します。
-- 対象外のPRの時間は変わりません。quickと同じ`TAURI_CONFIG`で実行し、quickのテストの実行ファイルを使い回します。推論ランタイム・モデル一覧の資源の準備（`app/prepare-windows.ps1`）はPRでは実行しません。
+- 対象のファイル：`probes/windows-capture/`、`crates/mon-core/src/capture/`、`crates/mon-core/src/media/`、`crates/mon-capture-ffi/`、ヘルパーのビルドとCTestが使うほかの入力（`crates/mon-core`の`hash.rs`・`lib.rs`・`Cargo.toml`、ルートの`Cargo.toml`・`Cargo.lock`・`rust-toolchain.toml`、`.cargo/`、`tools/mon_windows_capture_dependencies.py`・`mon_windows_parity_assets.py`、`tests/fixtures/audio-import/`）、録音の保存・回復を行うRust（`crates/mon-recording/`、`crates/mon-media/src/`、`crates/mon-storage`の録音・音声の確定と回復、`app/src-tauri/src`の録音・入力状態・音声取り込み・Windowsのファイル操作）、`windows_integration_tests.rs`、この仕組み自体（スイート定義、`tools/mon_ci_scope.py`・`mon_rust_suites.py`・`mon_ci_native_tests.py`、このワークフロー）。正確な一覧は`tools/mon_ci_scope.py`の`CAPTURE_INTEGRATION_INPUTS`です。Markdownは対象外です。差分が取得できない場合は実行します。
+- 対象外のPRでは、ヘルパーのCMakeビルド・CTest・helperを実行しません。helperはquickと同じ`TAURI_CONFIG`で実行し、quickのテストの実行ファイルを使い回します。推論ランタイム・モデル一覧の資源の準備（`app/prepare-windows.ps1`）はPRでは実行しません。
 - 夜間・Release candidate・手動のfullは、これまでどおり全件（19件も資源が要るテストも）を1回ずつ実行します。mainのpushと手動のquickは、対象のファイルがあれば同じ段階を実行します。
 - 資源が要るテストと、ignoredの実モデル・QA・外部フィクスチャのテストは、これまでどおり夜間・Release candidateでだけ実行します。分類の根拠と手順は[テストガイド](testing.md#録音ヘルパーだけで動く結合テスト)です。
 
 mainのコード変更では、[Main build](../../.github/workflows/main-validation.yml)が両OSのネイティブquick全体、Swift／Windows録音ヘルパー、全ブラウザー、Node・Pythonを検査します。[Main security validation](../../.github/workflows/main-security.yml)は同じSHAで全言語のCodeQLと全依存検査を並行して実行し、別の実行結果を記録します。文書だけの変更では文書・方針・秘密情報などを軽量に検査します。
 
-[Desktop full validation](../../.github/workflows/desktop-daily.yml)は毎日03:20（日本時間）に、同じmainのSHAでネイティブ全件、Swift合成、代表モデル、所有境界、全ブラウザーと全セキュリティ検査を実行します。夜間はインストーラー作成・署名を省き、手動実行では従来のQAパッケージ検査を使えます。mainの定期実行と手動実行でWindowsの推論ランタイムを新しくビルドした場合は、全件検証の成功後に[来歴付きのキャッシュ](testing.md)を保存します。夜間の失敗や未実行を調べるときは、Actionsに表示された対象SHAと直近の成功日時を確認し、同じSHAで失敗箇所を再現して、PRの検査選択と照合します。手動の全件の検証は、候補を作らないSHAの確認と、QAパッケージの確認に使います。候補を作るSHAは、Release candidateが全件を検証します。
+[Desktop full validation](../../.github/workflows/desktop-daily.yml)は毎日03:20（日本時間）を指定して、同じmainのSHAでネイティブ全件、Swift合成、代表モデル、所有境界、全ブラウザーと全セキュリティ検査を実行します。夜間はインストーラー作成・署名を省き、手動実行では従来のQAパッケージ検査を使えます。mainの定期実行と手動実行でWindowsの推論ランタイムを新しくビルドした場合は、全件検証の成功後に[来歴付きのキャッシュ](testing.md)を保存します。夜間の失敗や未実行を調べるときは、Actionsに表示された対象SHAと直近の成功日時を確認し、同じSHAで失敗箇所を再現して、PRの検査選択と照合します。手動の全件の検証は、候補を作らないSHAの確認と、QAパッケージの確認に使います。候補を作るSHAは、Release candidateが全件を検証します。
+
+GitHubの定期実行は指定の時刻には始まりません。2026年12月の実測では、夜間の開始の遅れは中央値で約6時間でした。
+
+macOSのホストランナーを取得できず、ジョブが手順を1つも実行しないまま打ち切られることがあります。この場合は[夜間の再実行](../../.github/workflows/desktop-daily-rerun.yml)が、失敗したジョブを1回だけ再実行します（`gh run rerun --failed`）。対象は、定期実行で起動した`main`の1回目の実行です。テストのジョブが1つでも失敗した夜は再実行しません（`CI gate`・`Security gate`・依存の検査などの`security / policy`以外は、すべてテストのジョブとして扱います）。依存の検査が失敗していた場合は、そのジョブも一緒に再実行します。判定の正本は[再実行の判定](../../tools/mon_nightly_rerun.py)です。
 
 Actionsの**Desktop platform validation → Run workflow**では`quick`／`full`を選びます。既定は`full`で、QAインストーラー・MSIXの内容検証を含みます。この診断用実行はバイナリを配布せず、JSON証跡と診断を残します。ローカルのコマンド・分類は[テストガイド](testing.md)を参照してください。
-
-### Rustテストのクレート単位の選別
-
-PRの**Desktop platform validation**は、変更したクレートと、それに依存するクレートを「候補」として計算します。ネイティブのquickは、ワークスペース全体を1回でビルドしたうえで、候補のクレートのテストだけを実行します。ビルドを絞らないのは、`-p`で絞ると依存のfeature（例：synの`fold`）が変わり、mainが保存した依存のキャッシュが使えなくなるためです。候補以外のクレートのテストは、mainのpushと夜間で確認します。main、夜間、手動実行、リリース候補は選別せず、全クレートのquick（夜間とリリース候補は全件）を実行します。
-
-候補を絞るのは、差分がワークスペースのライブラリクレートの`src/`配下の通常のRustソースだけの場合です。追加・削除・移動は、旧パスと新パスの両方の所有クレートを数えます。逆依存は`cargo metadata`の通常・dev・build・optionalの依存と、全OSの`cfg`の依存を合わせてたどり、両OSで同じ候補を使います。次の場合は候補を作らず、全クレートを実行します。
-
-- ルートやメンバーの`Cargo.toml`、`Cargo.lock`、`rust-toolchain.toml`、`.cargo/`、`build.rs`、CIの定義と工具、資材やfixtureなど、通常のソース以外を含む変更
-- クレートの外、バイナリのソース、ライブラリを持たないクレートの変更
-- 変更したソースで、`include!`・`include_str!`・`#[path]`・`CARGO_MANIFEST_DIR`・クレート外を指すパスの記述が増減または変化した場合
-- 差分やCargoのメタデータを取得できない場合、依存表に未知の辺がある場合、確認していないCargoのtargetがある場合
-
-実行する側（[ネイティブ検査の工具](../../tools/mon_ci_native_tests.py)）は、計画を次の場合に使わず、全クレートを実行して、ログに`Running every package: <理由>`を出します。計画がテスト対象のコミットのものでない場合、JSONが壊れている場合、候補がワークスペースのライブラリにない場合です。絞った場合は、nextestの一覧が「候補のクレートのquick」と一致することを実行前に確かめ、違えば失敗します。候補のquickのテストが0件でも成功します。
-
-判定の正本は[候補の計算](../../tools/mon_ci_rust_scope.py)です。Cargoの依存表に現れない入力を補うため、PRではネイティブの対象になるRustソースの変更でPythonの工具テストとNodeのテストも実行し、`.cargo/`などの共通ビルド設定の変更ではブラウザーも実行します。Rustが読み込む`app/tests/fixtures/`・`tests/contracts/`・`tests/fixtures/`の変更（案内用の文書を除く）は、ネイティブも実行します。
-
-| 記録 | 場所 | 内容 |
-| --- | --- | --- |
-| 候補の計画 | `changes`ジョブのサマリー「Rust quick test selection」 | 比較元と実行したSHA、`selection`（`candidates`／`all`／`not-applicable`）と理由、候補 |
-| 実行したクレート | 各OSのnativeジョブのサマリー「Rust quick tests — <OS>」と、成果物`rust-tests-<OS>`の時間のJSON（`rustSelection`） | 絞ったか、実行したクレート、理由 |
-
-選び漏れは、mainのpushのMain build（全クレートのquick）と夜間（全件）で見つけます。PRが通ったのにmainで候補外のテストが失敗した場合は、候補の計算の退行として、その変更の形を[候補の自動テスト](../../tests/test_mon_ci_rust_scope.py)に加えます。
 
 ## 文書を同じPRで更新する
 
@@ -264,11 +248,11 @@ PRの**Desktop platform validation**は、変更したクレートと、それ�
 
 [初期設定](devsecops.md#自動配布の初期設定)後、次の手順で公開します。
 
-1. `app/package.json`、同ロックファイルのルート版、Tauri設定、Rustの`mon-desktop`の版を揃えたPRをmainへマージします。例は`1.2.3`です。
+1. `app/package.json`、同ロックファイルのルート版、Tauri設定、Rustの`mon-desktop`の版（`Cargo.lock`を含む）、`README.md`の版を揃えたPRをmainへマージします。例は`1.2.3`です。Pythonのテストが`app/package.json`の値と比べるので、テストに版は書きません。
 2. Actionsの**Release candidate → Run workflow**でブランチに`main`を選び、`source_sha`に対象の40桁の完全SHAを入力します。起動は、同じSHAのMain buildとMain security validationが終わってからにします。起動時のmainと入力が一致した場合に、全件検証・全セキュリティ検査を同じ候補実行で行うため、候補を作るSHAには手動のDesktop full validationを起動しません。EXEとMSIXは同じWindows jobで作り、macOSは別jobで署名・公証します。正式DMG・EXE・MSIX、manifest・SBOM・SHA256SUMS・来歴証明をActionsに30日保存します。MSIX原本はStore送信専用の`release-store`で保持します。以前のMain buildで同じSHAの有効な候補があれば、その実行を使えます。
 3. 実行サマリーの「最終ローカル検証用の配布物」からダウンロードして手元で確認します。署名・公証済みDMGと正式EXEをそのまま使います。MSIXの手元での確認は[同一原本からのローカル検証](distribution-store.md)に従い、送信には未署名原本を使います。前回公開版から候補SHAまでの利用者に見える画面差分を一覧にし、変更前後のスクリーンショットをユーザーに示して、公開前に許可を確認します。[Storeの説明文・機能一覧・スクリーンショット](distribution-store.md#storeの説明文機能一覧スクリーンショット)が今の画面と合うかも確かめます。直す場合はmainへ反映してから候補を作り直します。
 4. 同サマリーの「このコミットのRelease下書きを作成」を開きます。`v1.2.3`と確認した完全SHAが入力されています。GitHub向けの本文と[Microsoft Store向けの文面](../../.agents/skills/github-release-notes/SKILL.md#microsoft-store向けの文面を作る)を用意して**Save draft**します。Store向けの文面はPartner Centerに登録済みの掲載言語すべてに用意します。開始チェックボックスは不要です。
-5. 約5分間隔のcontrollerが保存済み成果物を下書きへ添付します。GitHubのスケジュールは混雑で遅れる場合があります。急ぐ場合は**Release draft controller → Run workflow**をmainで実行します。再ビルド・再署名は行いません。
+5. controllerの定期実行が保存済み成果物を下書きへ添付します。指定は5分ごとですが、GitHubの定期実行は間引かれ、実際の間隔は数時間です（2026年12月の実測で中央値約6.5時間、最短約3時間）。待たずに添付するには、**Release draft controller → Run workflow**をmainで実行します。再ビルド・再署名は行いません。
 6. 添付完了、対象SHA、掲載言語ごとのStore向け文面を確認して**Publish release**を押します。新規タグはこの公開時に作成され、添付済みのバイナリが公開されます。ローカルでのタグpushを通常手順に含めません。タグをpushするだけではReleaseを公開しません。
 7. Actionsの**Microsoft Store submission**で、mainの対象実行の**Summary**を開きます。`preview`のサマリーで、言語ごとの文面の全文と、説明文・機能一覧・スクリーンショットを確認し、**Review deployments** → `release-store` → **Approve and deploy**で承認します。同じmainビルドのMSIXと、確認した文面・掲載内容がStoreへ送信されます。却下した場合は送信しません。
 
