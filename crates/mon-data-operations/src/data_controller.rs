@@ -10,6 +10,7 @@ use crate::storage::deletion::models::operations as model_deletion;
 #[cfg(any(unix, windows))]
 use crate::storage::deletion::operations as deletion;
 use crate::storage::Storage;
+use mon_contracts::DataOperationPhase as Phase;
 use mon_core::operation::require_target;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -125,13 +126,20 @@ pub struct Snapshot {
     pub retry_allowed: bool,
 }
 
+impl Snapshot {
+    /// 受付と後処理の判断に使う状態。保存側の進み具合の名前を表示している間は None。
+    fn control_phase(&self) -> Option<Phase> {
+        self.phase.parse().ok()
+    }
+}
+
 impl Default for Snapshot {
     fn default() -> Self {
         Self {
             revision: 0,
             token: None,
             kind: None,
-            phase: "idle".into(),
+            phase: Phase::Idle.into(),
             busy: false,
             progress: None,
             backup_preview: None,
@@ -262,19 +270,19 @@ fn history_operation(snapshot: &Snapshot) -> Option<HistoryOperation> {
 }
 
 fn history_entry(state: &State, snapshot: &Snapshot) -> Option<crate::storage::job_history::Entry> {
-    if snapshot.token != state.snapshot.token
-        || ["idle", "ready", "choosing", "discarding"].contains(&snapshot.phase.as_str())
-    {
+    if snapshot.token != state.snapshot.token {
         return None;
     }
     let operation = state.history_operation.as_ref()?;
     let (kind, target) = history_target(snapshot.kind)?;
-    let outcome = match snapshot.phase.as_str() {
-        "completed" => "succeeded",
-        "failed" => "failed",
-        "cancelled" => "cancelled",
-        "attention" => "attention",
-        _ => "running",
+    let outcome = match snapshot.control_phase() {
+        Some(Phase::Idle | Phase::Ready | Phase::Choosing | Phase::Discarding) => return None,
+        Some(Phase::Completed) => "succeeded",
+        Some(Phase::Failed) => "failed",
+        Some(Phase::Cancelled) => "cancelled",
+        Some(Phase::Attention) => "attention",
+        // None は、保存側の進み具合の名前。
+        Some(Phase::Verifying | Phase::Publishing | Phase::Cancelling) | None => "running",
     };
     let mut entry = crate::storage::job_history::Entry::new(
         kind,
@@ -328,10 +336,10 @@ impl DataController {
         let mut jobs = s.jobs.clone();
         if matches!(s.snapshot.kind, Some(Kind::Backup | Kind::Restore))
             && !matches!(
-                s.snapshot.phase.as_str(),
-                "idle" | "choosing" | "discarding"
+                s.snapshot.control_phase(),
+                Some(Phase::Idle | Phase::Choosing | Phase::Discarding)
             )
-            && (s.snapshot.busy || s.snapshot.phase == "ready")
+            && (s.snapshot.busy || s.snapshot.control_phase() == Some(Phase::Ready))
         {
             if let Some(token) = &s.snapshot.token {
                 jobs.insert(
@@ -355,7 +363,11 @@ impl DataController {
             .lock()
             .map_err(|_| "データ操作の状態を取得できません")?;
         if s.snapshot.token.as_deref() == Some(token)
-            && (s.snapshot.busy || matches!(s.snapshot.phase.as_str(), "ready" | "attention"))
+            && (s.snapshot.busy
+                || matches!(
+                    s.snapshot.control_phase(),
+                    Some(Phase::Ready | Phase::Attention)
+                ))
         {
             return Err("進行中・確認待ちのジョブは閉じられません".into());
         }
@@ -377,7 +389,9 @@ impl DataController {
     /// keep its selection only to replay a lost reply.
     pub fn holds_files(&self) -> bool {
         self.state.lock().map_or(true, |s| {
-            s.closing || s.snapshot.busy || s.selection.is_some() && s.snapshot.phase != "completed"
+            s.closing
+                || s.snapshot.busy
+                || s.selection.is_some() && s.snapshot.control_phase() != Some(Phase::Completed)
         })
     }
 
@@ -396,11 +410,11 @@ impl DataController {
             return Err("バックアップ・復元・終了処理が進行中です".into());
         }
         if matches!(s.snapshot.kind, Some(Kind::Backup | Kind::Restore))
-            && s.snapshot.phase == "ready"
+            && s.snapshot.control_phase() == Some(Phase::Ready)
         {
             if let Some(token) = s.snapshot.token.clone() {
                 let mut snapshot = s.snapshot.clone();
-                snapshot.phase = "cancelled".into();
+                snapshot.phase = Phase::Cancelled.into();
                 snapshot.retry_allowed = false;
                 snapshot.progress = None;
                 let job = DataJob {
@@ -417,7 +431,7 @@ impl DataController {
             revision: s.snapshot.revision + 1,
             token: Some(Uuid::new_v4().to_string()),
             kind: Some(kind),
-            phase: "choosing".into(),
+            phase: Phase::Choosing.into(),
             busy: true,
             ..Snapshot::default()
         };
@@ -448,7 +462,7 @@ impl DataController {
                 || deletion_completed
                 || s.snapshot.attention_required
                 || (matches!(request.action, Action::Refresh | Action::ReviewRemaining)
-                    && s.snapshot.phase == "ready"))
+                    && s.snapshot.control_phase() == Some(Phase::Ready)))
         {
             return Ok(true);
         }
@@ -591,7 +605,7 @@ impl DataController {
                 request.action,
                 Action::Publish | Action::DeleteIncludingUnregistered
             )
-            && s.snapshot.phase != "ready"
+            && s.snapshot.control_phase() != Some(Phase::Ready)
         {
             return Err("削除確認が失効しています。残りの状態を再検査してください".into());
         }
@@ -618,9 +632,9 @@ impl DataController {
         let selection = s.selection.take().ok_or("確認済みの選択がありません")?;
         s.snapshot.busy = true;
         s.snapshot.phase = if matches!(request.action, Action::Refresh | Action::ReviewRemaining) {
-            "verifying"
+            Phase::Verifying
         } else {
-            "publishing"
+            Phase::Publishing
         }
         .into();
         s.snapshot.error_message = None;
@@ -686,17 +700,17 @@ impl DataController {
         // Publication wins over late cancellation. Never label a committed
         // restore cancelled or destroy its receipt after a successful commit.
         s.snapshot.phase = if published {
-            "completed"
+            Phase::Completed
         } else if completion.attention {
-            "attention"
+            Phase::Attention
         } else if completion.cancelled || s.cancel.load(Ordering::Acquire) {
-            "cancelled"
+            Phase::Cancelled
         } else if s.snapshot.error_message.is_some() {
-            "failed"
+            Phase::Failed
         } else if s.selection.is_some() {
-            "ready"
+            Phase::Ready
         } else {
-            "idle"
+            Phase::Idle
         }
         .into();
         s.snapshot.backup_preview = match &s.selection {
@@ -726,11 +740,14 @@ impl DataController {
         s.snapshot.busy = false;
         s.snapshot.revision += 1;
         if matches!(s.snapshot.kind, Some(Kind::Backup | Kind::Restore))
-            && s.snapshot.phase != "idle"
+            && s.snapshot.control_phase() != Some(Phase::Idle)
         {
             if let Some(token) = s.snapshot.token.clone() {
-                let finished_at_ms = (!matches!(s.snapshot.phase.as_str(), "ready" | "attention"))
-                    .then(|| chrono::Utc::now().timestamp_millis());
+                let finished_at_ms = (!matches!(
+                    s.snapshot.control_phase(),
+                    Some(Phase::Ready | Phase::Attention)
+                ))
+                .then(|| chrono::Utc::now().timestamp_millis());
                 let job = DataJob {
                     snapshot: s.snapshot.clone(),
                     started_at_ms: s.started_at_ms,
@@ -849,7 +866,7 @@ impl DataController {
             }
             if s.snapshot.busy {
                 s.cancel.store(true, Ordering::Release);
-                s.snapshot.phase = "cancelling".into();
+                s.snapshot.phase = Phase::Cancelling.into();
                 s.snapshot.revision += 1;
                 (s.snapshot.clone(), None)
             } else if s.selection.is_some()
@@ -886,7 +903,7 @@ impl DataController {
             {
                 let discarded = s.selection.take();
                 s.snapshot.busy = true;
-                s.snapshot.phase = "discarding".into();
+                s.snapshot.phase = Phase::Discarding.into();
                 s.snapshot.retry_allowed = false;
                 s.snapshot.revision += 1;
                 (s.snapshot.clone(), discarded)

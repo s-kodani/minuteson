@@ -10,7 +10,7 @@ pub fn reserve(state: &DataController) -> Result<Option<(Snapshot, Arc<AtomicBoo
         .map_err(|_| "データ操作の状態を確認できません")?;
     if guard.closing
         || guard.selection.is_some()
-        || guard.snapshot.phase != "idle"
+        || guard.snapshot.control_phase() != Some(Phase::Idle)
         || guard.snapshot.token.is_some()
     {
         return Ok(None);
@@ -19,7 +19,7 @@ pub fn reserve(state: &DataController) -> Result<Option<(Snapshot, Arc<AtomicBoo
         revision: guard.snapshot.revision + 1,
         token: Some(Uuid::new_v4().to_string()),
         kind: Some(Kind::Deletion),
-        phase: "verifying".into(),
+        phase: Phase::Verifying.into(),
         busy: true,
         ..Snapshot::default()
     };
