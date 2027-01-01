@@ -68,7 +68,6 @@ FRONTEND_TEST_INPUTS = {
     "probes/macos-capture/Package.swift",
     "probes/macos-capture/build-bundle.sh",
     "probes/macos-capture/Sources/MONMacOSCapture/App.swift",
-    "probes/macos-capture/Sources/MONMacOSCapture/CaptureApplications.swift",
     "probes/macos-capture/Sources/MONMacOSCaptureCLI/App.swift",
 }
 NATIVE_TOOLS = ("mon_ci_", "mon_rust_", "mon_contracts", "mon_model_catalog",

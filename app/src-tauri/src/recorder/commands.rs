@@ -1,5 +1,4 @@
 use crate::analysis_worker::AnalysisController;
-use crate::capture_scope;
 use crate::capture_test;
 use crate::import_controller::ImportController;
 use crate::input_levels;
@@ -81,7 +80,6 @@ pub(crate) async fn start_recording(
     window: WebviewWindow,
     meeting_id: String,
     microphone_uid: Option<String>,
-    capture_scope: capture_scope::CaptureScope,
     new_title: Option<String>,
 ) -> Result<RecordingSnapshot, mon_contracts::AppError> {
     async move {
@@ -104,7 +102,6 @@ pub(crate) async fn start_recording(
                         } else {
                             inputs.require_automatic_microphone()?;
                         }
-                        RecorderController::require_scope(&app, &capture_scope)?;
                         ImportController::prepare_recording(&app)?;
                         AnalysisController::prepare_recording(&app)?;
                         let result = (|| {
@@ -113,12 +110,7 @@ pub(crate) async fn start_recording(
                                 app.state::<Storage>()
                                     .create_recording_draft(&meeting_id, &title)?;
                             }
-                            RecorderController::start(
-                                &app,
-                                &meeting_id,
-                                microphone_uid.as_deref(),
-                                &capture_scope,
-                            )
+                            RecorderController::start(&app, &meeting_id, microphone_uid.as_deref())
                         })();
                         if result.is_err() {
                             AnalysisController::recording_finished(&app);

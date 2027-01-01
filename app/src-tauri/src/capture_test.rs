@@ -127,34 +127,13 @@ fn worker(app: AppHandle, request: Request) {
             }
             let inputs = RecorderController::inputs(&app)?;
             inputs.require_microphone(&request.microphone_uid)?;
-            RecorderController::require_scope(&app, &request.capture_scope)?;
             let microphone_name = inputs
                 .devices
                 .iter()
                 .find(|d| d.uid == request.microphone_uid)
                 .map(|d| d.name.clone());
-            let application_name = if let Some(identity) = &request.capture_scope.application {
-                RecorderController::applications(&app)?
-                    .applications
-                    .into_iter()
-                    .find(|a| {
-                        a.pid == identity.pid
-                            && a.bundle_identifier == identity.bundle_identifier
-                            && a.launch_time_us == identity.launch_time_us
-                    })
-                    .map(|a| a.name)
-            } else {
-                None
-            };
             let binary = crate::recorder::probe_path(&app)?;
-            tests.launch(
-                &request,
-                &binary,
-                microphone_name,
-                application_name,
-                &cancel,
-                &publish,
-            )
+            tests.launch(&request, &binary, microphone_name, &cancel, &publish)
         })?;
         tests.capture(&request, &session, &cancel, &publish)
     }))

@@ -64,7 +64,6 @@ import {CaptureTestPanel,useCaptureTest} from "./capture-test";
 import {RecordingInputProvider} from "./recording-input-status";
 import {validRecordingPreparation,type RecordingPreparation} from "./recording-preparation-state";
 import {useRecordingMicrophoneSelection} from "./microphone-selection-status";
-import {useCaptureScope} from "./capture-applications";
 import { assertCloseRecording, recordingActive } from "./application-close";
 import { useAppName } from "./window-environment";
 import { useMeetingList } from "./meeting-list";
@@ -167,7 +166,6 @@ function MainWindow() {
   const captureInputs=useCaptureInputs(captureEnabled||activeMicrophoneInput,captureOwner);
   const microphoneSession=state.kind==="ready"&&isCapturingPhase(state.snapshot.phase)?state.snapshot.sessionId:null;
   const microphoneSelection=useRecordingMicrophoneSelection(microphoneSession);
-  const captureScope=useCaptureScope(captureEnabled,captureOwner);
   const captureTest=useCaptureTest();
   const [closingBusy, setClosingBusy] = useState(false);
   const closing = useRef(false);
@@ -258,7 +256,7 @@ function MainWindow() {
   const modelPreparationStopRequested = modelDownloadStopRequested || recordingDecision.visible || recordingDecision.requestBusy || captureTest.blocked || captureBusy || startConfirm.pending;
   const publication = useAnalysisPublication(writeLocked, action => withSavedEdits(action, "transcription"));
   const { root, startRecording, selectRecordingMicrophone, startCaptureTest, cancelCaptureTest, finishCaptureTest, stopRecording, prepareNewRecording, confirmPreparationResult } = useCaptureActions({
-    context: { selectedMeeting, preparation, screen, baseWriteLocked: baseWriteLocked || (screen === "recording" && selectedProtected), modelCleanupActive, modelCleanupRetired: modelCleanup.active?.retired === true, reconcileModelCleanup: modelCleanup.reconcile, captureAvailable, captureInputs, captureScope, captureTest, state },
+    context: { selectedMeeting, preparation, screen, baseWriteLocked: baseWriteLocked || (screen === "recording" && selectedProtected), modelCleanupActive, modelCleanupRetired: modelCleanup.active?.retired === true, reconcileModelCleanup: modelCleanup.reconcile, captureAvailable, captureInputs, captureTest, state },
     controller: captureController, captureOwner, closing, activeMicrophoneInput, microphoneSession, microphoneSelection,
     startConfirm, withSavedEdits: saveEdits, recordingDecision, navigationLocked, setPreparation, setSelectedMeeting, setRenameTitle, setScreen, refreshMeetings,
   });
@@ -557,7 +555,7 @@ function MainWindow() {
               meeting={selectedMeeting && { title: selectedMeeting.title }}
               snapshot={savingRecording && { meetingId: savingRecording.meetingId, sessionId: savingRecording.sessionId, phase: savingRecording.phase }}
               owner={captureOwner} locked={selectedWriteLocked}
-              canStart={!modelCleanupActive&&isTauri()&&captureAvailable&&!!captureInputs.selected&&!!captureScope.scope&&!selectedWriteLocked&&state.kind==="ready"&&canStartRecording(state.snapshot.phase)&&(preparation?validRecordingPreparation(preparation):selectedMeeting?.lifecycle==="draft"&&selectedMeeting.sourceType==null)}
+              canStart={!modelCleanupActive&&isTauri()&&captureAvailable&&!!captureInputs.selected&&!selectedWriteLocked&&state.kind==="ready"&&canStartRecording(state.snapshot.phase)&&(preparation?validRecordingPreparation(preparation):selectedMeeting?.lifecycle==="draft"&&selectedMeeting.sourceType==null)}
               canStop={!captureBusy&&!navigationBusy&&!recordingDecision.requestBusy&&!recordingDecision.visible&&recordingDecision.connected&&state.kind==="ready"&&isCapturingPhase(state.snapshot.phase)}
               actions={{
                 setTitle: title => setPreparation(current => current && !current.submitted ? { ...current, title } : current),
@@ -565,10 +563,10 @@ function MainWindow() {
                 openSettings,
                 confirmResult: () => void confirmPreparationResult(),
               }}
-              inputs={captureAvailable?<CaptureInputSelection control={captureInputs} scopeControl={captureScope} locked={writeLocked||!!preparation?.submitted||state.kind!=="ready"||!canStartRecording(state.snapshot.phase)}/>:<p>録音ヘルパーを利用できません。アプリのインストール状態と内部ログを確認してください。</p>}
+              inputs={captureAvailable?<CaptureInputSelection control={captureInputs} locked={writeLocked||!!preparation?.submitted||state.kind!=="ready"||!canStartRecording(state.snapshot.phase)}/>:<p>録音ヘルパーを利用できません。アプリのインストール状態と内部ログを確認してください。</p>}
               activeMicrophone={captureAvailable&&activeMicrophoneInput?<ActiveMicrophoneSelection control={captureInputs} locked={writeLocked||!captureInputs.inputs} onSelect={value=>void selectRecordingMicrophone(value)} status={microphoneSelection} pending={microphoneSelection?.source==="pending"||microphoneRequest?.owner===microphoneSession&&(!microphoneSelection||microphoneSelection.requestRevision<microphoneRequest.revision)}/>:null}
-              test={captureAvailable?<CaptureTestPanel operationError={captureTestError} control={captureTest} currentUid={captureInputs.uid} currentScope={captureScope.scope}
-                canStart={!modelCleanupActive&&!!captureInputs.selected&&!!captureScope.scope&&!captureTest.blocked&&!operationWriteLocked&&!preparation?.submitted&&state.kind==="ready"&&canStartRecording(state.snapshot.phase)}
+              test={captureAvailable?<CaptureTestPanel operationError={captureTestError} control={captureTest} currentUid={captureInputs.uid}
+                canStart={!modelCleanupActive&&!!captureInputs.selected&&!captureTest.blocked&&!operationWriteLocked&&!preparation?.submitted&&state.kind==="ready"&&canStartRecording(state.snapshot.phase)}
                 locked={operationWriteLocked||captureBusy||closingBusy||startConfirm.pending} onStart={startCaptureTest} onCancel={()=>void cancelCaptureTest()} onFinish={finishCaptureTest}/>:null}
               errors={{ capture: captureError, confirmation: recordingDecision.error, meeting: meetingError }} />
           </> : <MeetingEditorShell detail={detail} activeTab={detailTab}

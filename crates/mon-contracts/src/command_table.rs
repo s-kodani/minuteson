@@ -94,7 +94,6 @@ pub fn command_policy(command: &str) -> Option<CommandPolicy> {
         "get_application_close_activity" => CommandPolicy { roles: &["main"], read: true, while_read_only: true, during_reset: false, during_salvage: false },
         "capture_available" => CommandPolicy { roles: &["main"], read: true, while_read_only: true, during_reset: false, during_salvage: false },
         "get_capture_inputs" => CommandPolicy { roles: &["main"], read: true, while_read_only: true, during_reset: false, during_salvage: false },
-        "get_capture_applications" => CommandPolicy { roles: &["main"], read: true, while_read_only: true, during_reset: false, during_salvage: false },
         "start_recording" => CommandPolicy { roles: &["main"], read: false, while_read_only: false, during_reset: false, during_salvage: false },
         "select_recording_microphone" => CommandPolicy { roles: &["main"], read: false, while_read_only: false, during_reset: false, during_salvage: false },
         "get_recording_microphone_selection" => CommandPolicy { roles: &["main"], read: true, while_read_only: true, during_reset: false, during_salvage: false },

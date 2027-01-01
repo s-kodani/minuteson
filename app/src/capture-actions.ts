@@ -4,7 +4,6 @@ import { invoke } from "./ipc.ts";
 import { toasts } from "./toast";
 import { cleanupBlocksRecording } from "./operation-progress-state";
 import type { useCaptureInputs } from "./capture-inputs";
-import type { useCaptureScope } from "./capture-applications";
 import type { useCaptureTest } from "./capture-test";
 import type { useRecordingStatus, RecordingSnapshot } from "./session";
 import { canStartRecording, isCapturingPhase } from "./recording-phase";
@@ -17,7 +16,6 @@ import { withConfirmedEdits } from "./confirmed-action";
 import { stopAllPlayback } from "./playback-barrier";
 import { newRecordingPreparation, sameRecordingPreparation, validRecordingPreparation, type RecordingPreparation } from "./recording-preparation-state";
 import { checkedCaptureInputs, usableAutomaticMicrophone, usableMicrophone } from "./capture-input-state";
-import { captureApplicationScope, checkedCaptureApplications, checkedCaptureScope } from "./capture-scope-state";
 import { assertCloseImport, assertCloseRecording, importNeedsConsent, recordingActive } from "./application-close";
 
 export interface CaptureMeeting {
@@ -52,7 +50,6 @@ interface CaptureContext {
   modelCleanupRetired: boolean;
   reconcileModelCleanup: () => void;
   captureInputs: ReturnType<typeof useCaptureInputs>;
-  captureScope: ReturnType<typeof useCaptureScope>;
   captureTest: ReturnType<typeof useCaptureTest>;
   state: ReturnType<typeof useRecordingStatus>;
 }
@@ -80,7 +77,7 @@ interface CaptureDependencies {
 export function useCaptureActions(dependencies: CaptureDependencies) {
   const { context, controller, captureOwner, closing, activeMicrophoneInput, microphoneSession, microphoneSelection,
     startConfirm, withSavedEdits, recordingDecision, navigationLocked, setPreparation, setSelectedMeeting, setRenameTitle, setScreen, refreshMeetings } = dependencies;
-  const { selectedMeeting, preparation, screen, captureInputs, captureScope, captureTest, state } = context;
+  const { selectedMeeting, preparation, screen, captureInputs, captureTest, state } = context;
   const { starting, captureBusy, setCaptureBusy, setCaptureError, setCaptureTestError, microphoneRequest, setMicrophoneRequest } = controller;
   const root = useRef(context);
   root.current = context;
@@ -94,13 +91,10 @@ export function useCaptureActions(dependencies: CaptureDependencies) {
   },[activeMicrophoneInput,microphoneSelection?.revision,captureInputs.inputs,captureInputs.mode,captureInputs.uid,microphoneRequest,microphoneSession]);
   const startRecording = async () => {
     const local=screen==="recording"?preparation:null;
-    if ((!selectedMeeting&&!local) || local&&!validRecordingPreparation(local) || !captureInputs.selected || !captureScope.scope || starting.current || closing.current || root.current.baseWriteLocked || root.current.modelCleanupActive) return;
+    if ((!selectedMeeting&&!local) || local&&!validRecordingPreparation(local) || !captureInputs.selected || starting.current || closing.current || root.current.baseWriteLocked || root.current.modelCleanupActive) return;
     const owner=local?.id??selectedMeeting!.id;
     const microphoneMode=captureInputs.mode;
     const microphoneUID=microphoneMode==="fixed"?captureInputs.uid:null;
-    const scope=checkedCaptureScope(captureScope.scope,captureScope.applications);
-    const scopeKey=JSON.stringify(scope);
-    const scopeUnchanged=()=>JSON.stringify(root.current.captureScope.scope)===scopeKey;
     starting.current = true; setCaptureBusy(true); setCaptureError("");
     try {
       const saved = await invoke<CaptureMeeting | null>("get_meeting", { id: owner });
@@ -113,21 +107,17 @@ export function useCaptureActions(dependencies: CaptureDependencies) {
       const currentInputList=checkedCaptureInputs(await invoke("get_capture_inputs"));
       const microphone=microphoneUID===null?usableAutomaticMicrophone(currentInputList):usableMicrophone(currentInputList,microphoneUID);
       if(!microphone)throw Error("マイクまたは権限を再確認してください。録音は開始していません。");
-      const applications=scope.mode==="application"?checkedCaptureApplications(await invoke("get_capture_applications")):null;
-      checkedCaptureScope(scope,applications);
       if (!expected || expected.lifecycle !== "draft" || expected.sourceType != null || !ownerUnchanged()) throw Error("録音対象の会議を再確認してください。");
       await startConfirm({ title: "選択した会議の録音を開始しますか？", target: expected.title, confirmLabel: "録音を開始する", message: "",
-        validate: () => ownerUnchanged() && root.current.captureAvailable && root.current.captureInputs.mode===microphoneMode&&(microphoneUID===null||root.current.captureInputs.uid===microphoneUID)&&!!root.current.captureInputs.selected && scopeUnchanged() && !root.current.baseWriteLocked && root.current.state.kind === "ready" && canStartRecording(root.current.state.snapshot.phase), action: () => withConfirmedEdits(withSavedEdits, async () => {
+        validate: () => ownerUnchanged() && root.current.captureAvailable && root.current.captureInputs.mode===microphoneMode&&(microphoneUID===null||root.current.captureInputs.uid===microphoneUID)&&!!root.current.captureInputs.selected && !root.current.baseWriteLocked && root.current.state.kind === "ready" && canStartRecording(root.current.state.snapshot.phase), action: () => withConfirmedEdits(withSavedEdits, async () => {
         if (root.current.modelCleanupActive) throw {
           code: "recording_model_cleanup_not_started", operationId: null, retryDisposition: "not_started",
           message: cleanupBlocksRecording(root.current.modelCleanupRetired),
         };
-        const [meeting, recording, currentImport, currentInputs, currentApplications] = await Promise.all([invoke<CaptureMeeting | null>("get_meeting", { id: expected.id }), invoke<RecordingSnapshot>("get_recording_snapshot"), invoke<ImportSnapshot>("get_audio_import"),invoke("get_capture_inputs").then(checkedCaptureInputs),scope.mode==="application"?invoke("get_capture_applications").then(checkedCaptureApplications):Promise.resolve(null)]);
+        const [meeting, recording, currentImport, currentInputs] = await Promise.all([invoke<CaptureMeeting | null>("get_meeting", { id: expected.id }), invoke<RecordingSnapshot>("get_recording_snapshot"), invoke<ImportSnapshot>("get_audio_import"),invoke("get_capture_inputs").then(checkedCaptureInputs)]);
         assertCloseRecording(recording);
         assertCloseImport(currentImport);
         if(!(microphoneUID===null?usableAutomaticMicrophone(currentInputs):usableMicrophone(currentInputs,microphoneUID))||root.current.captureInputs.mode!==microphoneMode||microphoneUID!==null&&root.current.captureInputs.uid!==microphoneUID)throw Error("確認したマイクまたは権限が変更されました。録音は開始していません。");
-        checkedCaptureScope(scope,currentApplications);
-        if(!scopeUnchanged())throw Error("PC音声の取得範囲が変更されました。録音は開始していません。");
         const meetingUnchanged=local?meeting===null:!!meeting&&meeting.id===expected.id&&meeting.title===expected.title&&meeting.lockVersion===expected.lockVersion&&meeting.lifecycle==="draft"&&meeting.sourceType==null;
         if (!meetingUnchanged || !ownerUnchanged() || recordingActive(recording) || currentImport.token !== importing.token || !importing.busy && currentImport.revision !== importing.revision) throw Error("録音対象が確認後に変更されました。録音は開始していません。");
         await stopAllPlayback();
@@ -135,7 +125,7 @@ export function useCaptureActions(dependencies: CaptureDependencies) {
         if((currentTest?.runId??null)!==(expectedTest?.runId??null)||currentTest?.busy)throw Error("録音前テストの対象・状態が変更されました。録音は開始していません。");
         await captureTest.finish();
         if(local)setPreparation(current=>current?.id===local.id?{...current,submitted:true}:current);
-        await invoke("start_recording", { meetingId: expected.id, microphoneUid:microphoneUID, captureScope:scope, newTitle:local?expected.title:null });
+        await invoke("start_recording", { meetingId: expected.id, microphoneUid:microphoneUID, newTitle:local?expected.title:null });
         const accepted=await invoke<CaptureMeeting | null>("get_meeting", { id: expected.id });
         if(!accepted||accepted.id!==expected.id)throw Error("録音の会議保存結果を確認できません。開始は再送していません。");
         setSelectedMeeting(accepted);setRenameTitle(accepted.title);setPreparation(null);setScreen("recording");
@@ -174,9 +164,9 @@ export function useCaptureActions(dependencies: CaptureDependencies) {
     }finally{setCaptureBusy(false);}
   };
   const startCaptureTest=async(source:HTMLElement)=>{
-    if(!captureOwner||!captureInputs.selected||!captureScope.scope||root.current.baseWriteLocked||root.current.modelCleanupActive||starting.current||closing.current)return;
-    const owner=captureOwner,uid=captureInputs.uid,scope=checkedCaptureScope(captureScope.scope,captureScope.applications),scopeKey=JSON.stringify(scope);
-    const sameInputs=()=>root.current.screen==="recording"&&(root.current.preparation?.id??root.current.selectedMeeting?.id)===owner&&root.current.captureInputs.uid===uid&&JSON.stringify(root.current.captureScope.scope)===scopeKey;
+    if(!captureOwner||!captureInputs.selected||root.current.baseWriteLocked||root.current.modelCleanupActive||starting.current||closing.current)return;
+    const owner=captureOwner,uid=captureInputs.uid;
+    const sameInputs=()=>root.current.screen==="recording"&&(root.current.preparation?.id??root.current.selectedMeeting?.id)===owner&&root.current.captureInputs.uid===uid;
     starting.current=true;setCaptureBusy(true);setCaptureTestError("");
     try{
       const previous=await captureTest.client.refresh();
@@ -184,27 +174,24 @@ export function useCaptureActions(dependencies: CaptureDependencies) {
       const importing=await invoke<ImportSnapshot>("get_audio_import");assertCloseImport(importing);
       const microphone=usableMicrophone(checkedCaptureInputs(await invoke("get_capture_inputs")),uid);
       if(!microphone)throw Error("選択したマイクまたは権限を再確認してください。");
-      const apps=scope.mode==="application"?checkedCaptureApplications(await invoke("get_capture_applications")):null;
-      checkedCaptureScope(scope,apps);
-      const app=captureApplicationScope(scope,apps);
-      return await startConfirm({opener:source,inlineErrors:true,title:"5秒の録音前テストを開始しますか？",target:`${microphone.name} ／ ${scope.mode==="system"?"PCの再生音全体":app?.name}`,confirmLabel:"5秒テストを開始する",
+      return await startConfirm({opener:source,inlineErrors:true,title:"5秒の録音前テストを開始しますか？",target:`${microphone.name} ／ PCの再生音全体`,confirmLabel:"5秒テストを開始する",
         message:"選択したマイクとPC音声を5秒間録音し、再生して確認できます。テスト音声は一時保存されます。"+
           (captureInputs.mode==="automatic"?"\nマイクはOSの既定入力を使います。":"")+
           (previous?"\n前のテスト音声は破棄します。":"")+
           (importNeedsConsent(importing)?"\n進行中の取り込みは取り消します。元ファイルは残ります。":""),
         validate:()=>sameInputs()&&!root.current.baseWriteLocked&&!root.current.modelCleanupActive&&root.current.state.kind==="ready"&&canStartRecording(root.current.state.snapshot.phase),
         action:()=>withConfirmedEdits(withSavedEdits,async()=>{
-          const [recording,currentImport,inputs,applications]=await Promise.all([
+          const [recording,currentImport,inputs]=await Promise.all([
             invoke<RecordingSnapshot>("get_recording_snapshot"),invoke<ImportSnapshot>("get_audio_import"),
-            invoke("get_capture_inputs").then(checkedCaptureInputs),scope.mode==="application"?invoke("get_capture_applications").then(checkedCaptureApplications):Promise.resolve(null),
+            invoke("get_capture_inputs").then(checkedCaptureInputs),
           ]);
-          assertCloseRecording(recording);assertCloseImport(currentImport);checkedCaptureScope(scope,applications);
+          assertCloseRecording(recording);assertCloseImport(currentImport);
           if(!sameInputs()||recordingActive(recording)||!usableMicrophone(inputs,uid)||currentImport.token!==importing.token||!importing.busy&&(currentImport.busy||currentImport.revision!==importing.revision))throw Error("確認した入力または取り込み状態が変更されました。テストは開始していません。");
           await stopAllPlayback();
           const current=await captureTest.client.refresh();
           if((current?.runId??null)!==(previous?.runId??null)||current?.busy)throw Error("前のテストの状態が変更されています。");
           await captureTest.finish();
-          await captureTest.client.start({runId:crypto.randomUUID(),microphoneUid:uid,captureScope:scope,expectedImport:{token:importing.token,revision:importing.revision,busy:importing.busy}});
+          await captureTest.client.start({runId:crypto.randomUUID(),microphoneUid:uid,expectedImport:{token:importing.token,revision:importing.revision,busy:importing.busy}});
         }),onError:cause=>setCaptureTestError(String(cause))});
     }catch(cause){setCaptureTestError(String(cause));}
     finally{starting.current=false;setCaptureBusy(false);}

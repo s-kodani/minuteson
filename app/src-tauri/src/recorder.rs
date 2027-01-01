@@ -65,7 +65,6 @@ fn spawn_capture(
     binary: &Path,
     output: &Path,
     microphone_uid: Option<&str>,
-    scope: &crate::capture_scope::CaptureScope,
     session_id: &str,
     meeting_id: &str,
 ) -> Result<ActiveCapture, String> {
@@ -79,13 +78,8 @@ fn spawn_capture(
         operation_id: Some(session_id.to_owned()),
         ..Default::default()
     };
-    let process = capture_process::spawn(
-        binary,
-        output,
-        microphone_uid,
-        scope,
-        session_id,
-        move |value| {
+    let process =
+        capture_process::spawn(binary, output, microphone_uid, session_id, move |value| {
             crate::internal_logs::detail(
                 context.clone(),
                 "recording",
@@ -93,8 +87,7 @@ fn spawn_capture(
                 Duration::ZERO,
                 value,
             )
-        },
-    )?;
+        })?;
     let feed_release = FeedRelease(process.levels.clone());
     // If the thread cannot start, the cache is never maintained and every
     // request keeps doing the full check itself.
@@ -169,14 +162,8 @@ fn parse_microphone_selection_status(
             value.fallback_reason.as_deref(),
         ) {
             ("fixed", "fixed" | "pending", None)
-            | ("automatic", "application", None)
-            | ("automatic", "pending", None) => true,
-            ("automatic", "systemDefault", Some(reason)) => matches!(
-                reason,
-                "mon_direct_recording"
-                    | "application_input_unavailable"
-                    | "application_input_ambiguous"
-            ),
+            | ("automatic", "pending", None)
+            | ("automatic", "systemDefault", Some("mon_direct_recording")) => true,
             _ => false,
         }
     {
@@ -544,33 +531,10 @@ impl RecorderController {
         Ok(inputs)
     }
 
-    pub(crate) fn applications(
-        app: &AppHandle,
-    ) -> Result<crate::capture_scope::Applications, String> {
-        let binary = probe_path(app)?;
-        let applications = crate::capture_scope::read(&binary)?;
-        if probe_path(app)? != binary {
-            return Err("録音ヘルパーが変更されました。再確認してください".into());
-        }
-        Ok(applications)
-    }
-
-    pub(crate) fn require_scope(
-        app: &AppHandle,
-        scope: &crate::capture_scope::CaptureScope,
-    ) -> Result<(), String> {
-        scope.validate()?;
-        if let Some(identity) = &scope.application {
-            Self::applications(app)?.require(identity)?;
-        }
-        Ok(())
-    }
-
     pub fn start(
         app: &AppHandle,
         meeting_id: &str,
         microphone_uid: Option<&str>,
-        scope: &crate::capture_scope::CaptureScope,
     ) -> Result<RecordingSnapshot, String> {
         app.state::<Storage>().require_data_writable()?;
         let meeting_owner =
@@ -582,7 +546,6 @@ impl RecorderController {
         } else {
             inputs.require_automatic_microphone()?;
         }
-        Self::require_scope(app, scope)?;
         let binary = probe_path(app)?;
         let controller = app.state::<RecorderController>();
         let mut active = controller
@@ -600,15 +563,11 @@ impl RecorderController {
             return Err("解析処理の安全な停止を待っています。停止後に再試行してください".into());
         }
         let config = RecordingConfig {
-            mode: scope.mode.clone(),
+            mode: "system".into(),
             backend: capture_backend().into(),
-            target_pids: scope
-                .application
-                .as_ref()
-                .map(|a| vec![a.pid])
-                .unwrap_or_default(),
+            target_pids: Vec::new(),
             microphone_device_uid: microphone_uid.map(str::to_owned),
-            target_application_identity: scope.application.clone(),
+            target_application_identity: None,
         };
         let session =
             storage.prepare_recording(meeting_id, &config, &Uuid::new_v4().to_string())?;
@@ -623,7 +582,6 @@ impl RecorderController {
                 &binary,
                 &generation,
                 microphone_uid,
-                scope,
                 &session.id,
                 meeting_id,
             )
@@ -659,20 +617,12 @@ impl RecorderController {
         );
         let worker_app = app.clone();
         let worker_session = session.id.clone();
-        let scope = scope.clone();
         let meeting_id = meeting_id.to_owned();
         // Supervision starts independently of the focus-driven panel. A
         // delayed/failed UI must not leave an exited helper unobserved.
         std::thread::spawn(move || {
             let _meeting_owner = meeting_owner;
-            watch_probe(
-                worker_app,
-                worker_session,
-                output,
-                binary,
-                scope,
-                meeting_id,
-            )
+            watch_probe(worker_app, worker_session, output, binary, meeting_id)
         });
         Ok(snapshot)
     }
@@ -997,7 +947,6 @@ fn watch_probe(
     session_id: String,
     output: PathBuf,
     binary: PathBuf,
-    scope: crate::capture_scope::CaptureScope,
     meeting_id: String,
 ) {
     use crate::storage::recording_generations as generations;
@@ -1143,7 +1092,6 @@ fn watch_probe(
                     &binary,
                     &generation,
                     current.microphone_uid.as_deref(),
-                    &scope,
                     &session_id,
                     &meeting_id,
                 )
@@ -1488,14 +1436,14 @@ mod tests {
         let valid = serde_json::json!({
             "schemaVersion":1,"ownerId":SESSION,"revision":1,"requestRevision":0,
             "mode":"automatic","deviceUID":"built-in","source":"systemDefault",
-            "fallbackReason":"application_input_unavailable"
+            "fallbackReason":"mon_direct_recording"
         });
         assert_eq!(
             parse_microphone_selection_status(&serde_json::to_vec(&valid).unwrap(), SESSION)
                 .unwrap()
                 .fallback_reason
                 .as_deref(),
-            Some("application_input_unavailable")
+            Some("mon_direct_recording")
         );
         let mut pending = valid.clone();
         pending["mode"] = serde_json::json!("fixed");
@@ -1509,6 +1457,12 @@ mod tests {
             ("ownerId", serde_json::json!("../other")),
             ("revision", serde_json::json!(0)),
             ("source", serde_json::json!("anyDevice")),
+            // アプリ指定で使っていた値は、今の録音ヘルパーは出さないので受け付けない。
+            ("source", serde_json::json!("application")),
+            (
+                "fallbackReason",
+                serde_json::json!("application_input_unavailable"),
+            ),
             ("fallbackReason", serde_json::json!("arbitrary user text")),
             ("deviceUID", serde_json::json!("bad\nuid")),
         ] {
@@ -1536,7 +1490,7 @@ mod tests {
         assert_eq!(result.device_uid, "built-in");
         assert_eq!(
             result.fallback_reason.as_deref(),
-            Some("application_input_unavailable")
+            Some("mon_direct_recording")
         );
     }
 }

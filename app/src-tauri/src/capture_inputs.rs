@@ -88,22 +88,16 @@ impl Drop for Probe {
     }
 }
 pub(crate) fn read(binary: &Path) -> Result<InputDevices, String> {
-    parse(&read_metadata(binary, "--list-input-devices")?)
-}
-pub(crate) fn read_metadata(binary: &Path, flag: &str) -> Result<Vec<u8>, String> {
-    if !matches!(flag, "--list-input-devices" | "--list-capture-applications") {
-        return Err("一覧取得のコマンドが不正です".into());
-    }
-    let (report, child) = spawn_report(binary, flag)?;
-    wait_report(
+    let (report, child) = spawn_report(binary)?;
+    parse(&wait_report(
         report,
         child,
         PROCESS_POLICY.timeout().expect("metadata deadline"),
-    )
+    )?)
 }
 /// 一覧を一時ファイルへ書き出す補助プログラムを起動する。OSのプロセス生成は途中で
 /// 打ち切れないため、時間上限はこの呼び出しに掛けず、`wait_report`の待ちに掛ける。
-fn spawn_report(binary: &Path, flag: &str) -> Result<(File, Probe), String> {
+fn spawn_report(binary: &Path) -> Result<(File, Probe), String> {
     let report = tempfile::tempfile().map_err(|e| e.to_string())?;
     let mut command = Command::new(binary);
     mon_native::process::configure(&mut command, mon_native::process::Purpose::CaptureMetadata);
@@ -114,7 +108,7 @@ fn spawn_report(binary: &Path, flag: &str) -> Result<(File, Probe), String> {
     }
     let child = Probe(
         command
-            .arg(flag)
+            .arg("--list-input-devices")
             .stdin(Stdio::null())
             .stdout(Stdio::from(report.try_clone().map_err(|e| e.to_string())?))
             .stderr(Stdio::null())
@@ -236,7 +230,7 @@ mod tests {
         // 起動の呼び出しは時間上限の対象外なので測らない。Windows の標準ライブラリは
         // プロセスの起動を直列にするため、並列のテストが新しい実行ファイルの初回起動を
         // 待つ間は、この起動も数秒待たされる（#384）。
-        let (report, child) = spawn_report(&helper, "--list-input-devices").unwrap();
+        let (report, child) = spawn_report(&helper).unwrap();
         // 起動した直後で、補助プログラムの処理がまだ始まっていなくても、上限で打ち切る。
         let start = Instant::now();
         assert!(wait_report(report, child, Duration::from_millis(100))

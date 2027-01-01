@@ -183,7 +183,7 @@ async page => {
   results.push("the meeting detail polls until a failed event registration succeeds");
 
   // 収音テストはこの画面からしか始まらない。進行中と後片付け待ちの間だけ確認を続ける。
-  const run={schemaVersion:1,revision:1,runId:"8f0b3f3a-81cd-4e4c-89a1-0147d66396e9",phase:"preparing",busy:true,microphoneUid:"USB input",microphoneName:null,captureScope:{mode:"system",application:null},applicationName:null,microphone:null,system:null,cleanupPending:false,errorMessage:null};
+  const run={schemaVersion:1,revision:1,runId:"8f0b3f3a-81cd-4e4c-89a1-0147d66396e9",phase:"preparing",busy:true,microphoneUid:"USB input",microphoneName:null,microphone:null,system:null,cleanupPending:false,errorMessage:null};
   const capture=value=>page.evaluate(value=>{window.monReads.capture=value;},value);
   const polled=async label=>{await reset();await page.clock.runFor(5000);const n=await count("get_capture_test_snapshot");check(n>=8,`${label}: 500ms の確認を続けない (${n})`);};
   const stopped=async label=>{await page.clock.runFor(1000);await reset();await page.clock.runFor(10_000);const n=await count("get_capture_test_snapshot");check(n===0,`${label}: 確認が止まらない (${n})`);};

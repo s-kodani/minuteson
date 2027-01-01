@@ -1,4 +1,3 @@
-use crate::capture_scope::CaptureScope;
 use mon_media::input_levels::LevelFeed;
 use std::fs::File;
 use std::io::Read;
@@ -11,10 +10,8 @@ fn recording_command(
     output: &Path,
     parent_pid: u32,
     microphone_uid: Option<&str>,
-    scope: &CaptureScope,
     session_id: &str,
 ) -> Result<Command, String> {
-    scope.validate()?;
     if !mon_media::input_levels::valid_owner(session_id) {
         return Err("入力確認の録音IDが不正です".into());
     }
@@ -25,12 +22,10 @@ fn recording_command(
         .arg("wav-v1")
         .arg("--output")
         .arg(output)
-        .arg("--mode")
-        .arg(&scope.mode)
         .arg("--backend")
         .arg(capture_backend())
         .arg("--scenario")
-        .arg(format!("mon-app-{}", scope.mode))
+        .arg("mon-app-system")
         .arg("--stop-on-file")
         .arg("--parent-pid")
         .arg(parent_pid.to_string())
@@ -43,13 +38,6 @@ fn recording_command(
         command.arg("--microphone-uid").arg(uid);
     }
     command.arg("--input-level-owner").arg(session_id);
-    if let Some(identity) = &scope.application {
-        command
-            .arg("--pid")
-            .arg(identity.pid.to_string())
-            .arg("--application-identity")
-            .arg(serde_json::to_string(identity).map_err(|e| e.to_string())?);
-    }
     Ok(command)
 }
 
@@ -65,7 +53,6 @@ pub fn spawn(
     binary: &Path,
     output: &Path,
     microphone_uid: Option<&str>,
-    scope: &CaptureScope,
     session_id: &str,
     report_diagnostic: impl Fn(&str) + Send + Sync + 'static,
 ) -> Result<SpawnedCapture, String> {
@@ -74,7 +61,6 @@ pub fn spawn(
         output,
         std::process::id(),
         microphone_uid,
-        scope,
         session_id,
     )?;
     command.arg("--generation-lease");
@@ -251,10 +237,6 @@ mod tests {
 
     #[test]
     fn invalid_level_owner_never_becomes_a_capture_command() {
-        let scope = crate::capture_scope::CaptureScope {
-            mode: "system".into(),
-            application: None,
-        };
         for id in [
             "../outside",
             "735027d4-a03e-13d3-830a-21e767dfaf88",
@@ -265,7 +247,6 @@ mod tests {
                 Path::new("/tmp/output"),
                 1234,
                 Some("usb"),
-                &scope,
                 id
             )
             .is_err());
@@ -276,16 +257,11 @@ mod tests {
     fn product_recording_waits_for_stop_or_parent_exit_without_a_duration_deadline() {
         let binary = Path::new("/tmp/mon-command-test/probe");
         let output = Path::new("/tmp/mon-command-test/audio with spaces");
-        let scope = crate::capture_scope::CaptureScope {
-            mode: "system".into(),
-            application: None,
-        };
         let command = recording_command(
             binary,
             output,
             1234,
             Some("USB input/名前 with spaces"),
-            &scope,
             SESSION,
         )
         .unwrap();
@@ -296,8 +272,6 @@ mod tests {
             "wav-v1",
             "--output",
             output.to_str().unwrap(),
-            "--mode",
-            "system",
             "--backend",
             if cfg!(windows) { "wasapi" } else { "coreaudio" },
             "--scenario",
@@ -323,16 +297,11 @@ mod tests {
 
     #[test]
     fn automatic_microphone_command_omits_fixed_uid_but_keeps_owner() {
-        let scope = crate::capture_scope::CaptureScope {
-            mode: "system".into(),
-            application: None,
-        };
         let command = recording_command(
             Path::new("/tmp/probe"),
             Path::new("/tmp/output"),
             1234,
             None,
-            &scope,
             SESSION,
         )
         .unwrap();
@@ -349,60 +318,5 @@ mod tests {
                 + 1],
             SESSION
         );
-    }
-
-    #[test]
-    fn application_command_binds_the_process_instance_as_one_json_argument() {
-        let identity = crate::capture_scope::ApplicationIdentity {
-            pid: 456,
-            bundle_identifier: "com.example.名前 with spaces".into(),
-            launch_time_us: 1791100000000001,
-        };
-        let scope = crate::capture_scope::CaptureScope {
-            mode: "application".into(),
-            application: Some(identity.clone()),
-        };
-        let command = recording_command(
-            Path::new("/tmp/probe"),
-            Path::new("/tmp/output"),
-            1234,
-            Some("usb"),
-            &scope,
-            SESSION,
-        )
-        .unwrap();
-        let args: Vec<_> = command.get_args().map(|a| a.to_str().unwrap()).collect();
-        let value = |flag: &str| args[args.iter().position(|a| *a == flag).unwrap() + 1];
-        assert_eq!(value("--mode"), "application");
-        assert_eq!(value("--scenario"), "mon-app-application");
-        assert_eq!(value("--pid"), "456");
-        assert_eq!(
-            serde_json::from_str::<crate::capture_scope::ApplicationIdentity>(value(
-                "--application-identity"
-            ))
-            .unwrap(),
-            identity
-        );
-        assert_eq!(
-            args.iter()
-                .filter(|a| **a == "--application-identity")
-                .count(),
-            1
-        );
-        assert!(!args.contains(&"--duration"));
-        assert!(args.contains(&"--until-stopped"));
-        let malformed = crate::capture_scope::CaptureScope {
-            mode: "system".into(),
-            application: scope.application,
-        };
-        assert!(recording_command(
-            Path::new("/tmp/probe"),
-            Path::new("/tmp/output"),
-            1234,
-            Some("usb"),
-            &malformed,
-            SESSION
-        )
-        .is_err());
     }
 }

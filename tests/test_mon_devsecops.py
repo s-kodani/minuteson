@@ -1056,7 +1056,6 @@ class SecurityPolicyTests(unittest.TestCase):
             'probes/macos-capture/Package.swift',
             'probes/macos-capture/build-bundle.sh',
             'probes/macos-capture/Sources/MONMacOSCapture/App.swift',
-            'probes/macos-capture/Sources/MONMacOSCapture/CaptureApplications.swift',
             'probes/macos-capture/Sources/MONMacOSCaptureCLI/App.swift',
         )
         for path in paths:

@@ -1,8 +1,6 @@
 import {invoke,isTauri} from "./ipc.ts";
 import {useEffect} from "react";
-import {checkedMicrophoneSelectionStatus,microphoneFallbackMessage,type MicrophoneSelectionStatus} from "./microphone-selection-state";
-import {toasts} from "./toast";
-import {toastKey} from "./toast-state";
+import {checkedMicrophoneSelectionStatus,type MicrophoneSelectionStatus} from "./microphone-selection-state";
 import {runWhileVisible} from "./page-visibility";
 import { useStableState } from "./stable-state";
 
@@ -11,8 +9,7 @@ export function useRecordingMicrophoneSelection(owner:string|null):MicrophoneSel
   useEffect(()=>{
     setStatus(null);
     if(!owner||!isTauri())return;
-    let disposed=false,inFlight=false,lastSuccess=0,lastRevision=0,lastRequestRevision=0,lastFallback:string|null=null;
-    const key=toastKey(owner,"microphone-auto-fallback");
+    let disposed=false,inFlight=false,lastSuccess=0,lastRevision=0,lastRequestRevision=0;
     const poll=async()=>{
       if(disposed||inFlight)return;
       inFlight=true;
@@ -21,12 +18,6 @@ export function useRecordingMicrophoneSelection(owner:string|null):MicrophoneSel
         if(disposed||next.revision<lastRevision||next.requestRevision<lastRequestRevision)return;
         lastSuccess=performance.now();lastRevision=next.revision;lastRequestRevision=next.requestRevision;
         setStatus(current=>current?.revision===next.revision?current:next);
-        const fallback=microphoneFallbackMessage(next),identity=fallback?`${next.source}:${next.fallbackReason}:${next.deviceUID}`:null;
-        if(identity!==lastFallback){
-          lastFallback=identity;
-          if(fallback)toasts.show({key,level:"info",message:fallback,eventId:`${owner}:${next.revision}`});
-          else toasts.resolve(key);
-        }
       }catch{
         if(!disposed&&performance.now()-lastSuccess>1000)setStatus(null);
       }finally{inFlight=false;}
@@ -36,7 +27,7 @@ export function useRecordingMicrophoneSelection(owner:string|null):MicrophoneSel
       void poll();const timer=window.setInterval(()=>void poll(),500);
       return()=>window.clearInterval(timer);
     });
-    return()=>{disposed=true;stopWatching();toasts.resolve(key);};
+    return()=>{disposed=true;stopWatching();};
   },[owner]);
   return status?.ownerId===owner?status:null;
 }

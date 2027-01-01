@@ -90,8 +90,7 @@ export interface CommandArguments {
   "get_application_close_activity": Record<string, never>;
   "capture_available": Record<string, never>;
   "get_capture_inputs": Record<string, never>;
-  "get_capture_applications": Record<string, never>;
-  "start_recording": { "meetingId": string; "microphoneUid"?: (string) | null; "captureScope": unknown; "newTitle"?: (string) | null };
+  "start_recording": { "meetingId": string; "microphoneUid"?: (string) | null; "newTitle"?: (string) | null };
   "select_recording_microphone": { "sessionId": string; "microphoneUid"?: (string) | null };
   "get_recording_microphone_selection": { "sessionId": string };
   "get_recording_confirmation": Record<string, never>;
@@ -1698,15 +1697,6 @@ export const commandContracts = {
       "error": "mon_contracts::AppError"
     }
   },
-  "get_capture_applications": {
-    "async": true,
-    "arguments": [],
-    "response": {
-      "type": "Result<capture_scope::Applications,mon_contracts::AppError>",
-      "ok": "capture_scope::Applications",
-      "error": "mon_contracts::AppError"
-    }
-  },
   "start_recording": {
     "async": true,
     "arguments": [
@@ -1721,12 +1711,6 @@ export const commandContracts = {
         "wireName": "microphoneUid",
         "type": "Option<String>",
         "optional": true
-      },
-      {
-        "name": "capture_scope",
-        "wireName": "captureScope",
-        "type": "capture_scope::CaptureScope",
-        "optional": false
       },
       {
         "name": "new_title",
