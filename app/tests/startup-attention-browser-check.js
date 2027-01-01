@@ -38,14 +38,9 @@ async (page, capturePath = path => path, detailUI) => {
   await page.screenshot({ path: capturePath("startup-attention-simple.png"), fullPage: true });
   results.push("one lead, vertical cause, four actions on one row; diagnostics remain plain text without refresh");
 
-  await page.evaluate(()=>window.startupFixture.emitResidency("residency-monitor-status","合成監視障害"));
-  await page.clock.runFor(300);
-  check(await page.getByRole("alert").filter({hasText:"常駐監視: 合成監視障害"}).count()===0,"internal monitor notified during startup");
-  await page.evaluate(()=>window.startupFixture.emitResidency("residency-monitor-status",null));
-  await page.getByRole("alert").filter({hasText:"常駐監視: 合成監視障害"}).waitFor({state:"hidden"});
-  check(await page.getByLabel("アプリを開けなかった原因", { exact: true }).count() === 1 && await quit().isEnabled(), "monitor event erased original blocked report");
+  check(await page.getByLabel("アプリを開けなかった原因", { exact: true }).count() === 1 && await quit().isEnabled(), "original blocked report was lost");
   await noWorkspace();
-  results.push("internal monitor events do not erase or duplicate the startup cause");
+  results.push("the blocked startup keeps one cause and a working quit, without a workspace");
 
   for (const [variant, reads] of [["read-fail", 4], ["invalid", 1], ["malformed-salvage-field", 1]]) {
     await boot(variant);

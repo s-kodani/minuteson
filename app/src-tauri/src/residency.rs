@@ -256,9 +256,6 @@ fn set_monitor_error(app: &tauri::AppHandle, error: Option<String>) {
             ),
         }
     }
-    // A busy/loading WebView may subscribe after a transition. Re-publish the
-    // current state each pulse; presenters deduplicate it, logs stay transition-only.
-    let _ = app.emit_to("main", "residency-monitor-status", error);
 }
 fn monitor_available() -> bool {
     #[cfg(windows)]

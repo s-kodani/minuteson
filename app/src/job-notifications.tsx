@@ -181,7 +181,7 @@ export function JobNotifications({ locked, onOpen }: { locked: boolean; onOpen: 
       // 処理の変化は analysis-job-changed の後、200ms以内に analysis-records-changed でも届くため、まとめて1回読む。
       subscribe: async changed => {
         let timer: number | undefined;
-        const stop = await subscribeInvalidations(["analysis-job-changed", "analysis-version-changed", "meetings-changed", "analysis-records-changed"], () => {
+        const stop = await subscribeInvalidations(["analysis-job-changed", "analysis-version-changed", "analysis-records-changed"], () => {
           timer ??= window.setTimeout(() => { timer = undefined; changed(null); }, 250);
         });
         return () => { window.clearTimeout(timer); stop(); };
