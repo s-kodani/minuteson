@@ -31,71 +31,7 @@ pub(crate) async fn save_dialog(
     window: &tauri::WebviewWindow,
     filename: String,
 ) -> Result<Option<PathBuf>, String> {
-    save_dialog_with(window, filename, "議事録をMarkdownで保存", "md").await
-}
-
-pub(crate) async fn save_dialog_with(
-    window: &tauri::WebviewWindow,
-    filename: String,
-    title: &'static str,
-    extension: &'static str,
-) -> Result<Option<PathBuf>, String> {
-    #[cfg(target_os = "macos")]
-    {
-        let (send, receive) = std::sync::mpsc::sync_channel(1);
-        window
-            .run_on_main_thread(move || {
-                use objc2::MainThreadMarker;
-                use objc2_app_kit::{NSModalResponseCancel, NSModalResponseOK, NSSavePanel};
-                use objc2_foundation::{NSArray, NSString};
-                let result = (|| -> Result<Option<PathBuf>, String> {
-                    let mtm = MainThreadMarker::new()
-                        .ok_or("保存ダイアログはメインスレッドが必要です")?;
-                    let panel = NSSavePanel::savePanel(mtm);
-                    panel.setTitle(Some(&NSString::from_str(title)));
-                    panel.setCanCreateDirectories(true);
-                    panel.setAllowsOtherFileTypes(false);
-                    #[allow(deprecated)]
-                    panel.setAllowedFileTypes(Some(&NSArray::from_retained_slice(&[
-                        NSString::from_str(extension),
-                    ])));
-                    // File-type changes can rewrite the name field. Set the full
-                    // default last so a reused panel does not append it twice.
-                    panel.setNameFieldStringValue(&NSString::from_str(&filename));
-                    let response = panel.runModal();
-                    if response == NSModalResponseCancel {
-                        return Ok(None);
-                    }
-                    if response != NSModalResponseOK {
-                        return Err("保存ダイアログを完了できませんでした".into());
-                    }
-                    let url = panel.URL().ok_or("保存先がありません")?;
-                    if !url.isFileURL() {
-                        return Err("ローカルの保存先を選んでください".into());
-                    }
-                    let path = url.path().ok_or("保存先パスを読み取れません")?;
-                    Ok(Some(PathBuf::from(path.to_string())))
-                })();
-                let _ = send.send(result);
-            })
-            .map_err(|e| e.to_string())?;
-        tauri::async_runtime::spawn_blocking(move || {
-            receive
-                .recv()
-                .map_err(|_| "保存ダイアログの応答を受け取れません".to_owned())?
-        })
-        .await
-        .map_err(|e| e.to_string())?
-    }
-    #[cfg(target_os = "windows")]
-    {
-        crate::platform_dialog::save(window, &filename, title, extension).await
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        let _ = (window, filename, title, extension);
-        Err("このOSの保存ダイアログはまだ接続していません".into())
-    }
+    crate::platform_dialog::save(window, filename, "議事録をMarkdownで保存", "md").await
 }
 
 #[cfg(test)]

@@ -270,6 +270,8 @@ impl Cursor {
     fn save(&self, manifest: &Manifest, previous: Option<&Self>) -> Result<(), String> {
         let folder = &manifest.folder;
         folder.verify()?;
+        #[cfg(test)]
+        RECORDS.set(RECORDS.get() + 1);
         let temporary = folder
             .path
             .join(format!(".salvage-cleanup-{}.tmp", Uuid::new_v4()));
@@ -300,13 +302,21 @@ impl Cursor {
         Ok(())
     }
 
-    fn retain_audio(&mut self, manifest: &Manifest) -> Result<(), String> {
+    /// 今の1件を終える。次が音声なら、この記録が次の1件の Armed を兼ねる
+    /// （音声の記録は1件につき1回）。DBの制御ファイルは段階ごとに記録する。
+    fn finish_target(&mut self, manifest: &Manifest, retained: bool) -> Result<(), String> {
         self.transition(manifest, |next| {
             next.next += 1;
-            next.boundary = None;
+            next.boundary = (manifest.database_files..manifest.targets.len())
+                .contains(&next.next)
+                .then_some(Boundary::Armed);
             // The manifest's audio count already fits in the public u32 view.
-            next.retained_audio_files += 1;
-        })
+            next.retained_audio_files += u32::from(retained);
+        })?;
+        match self.boundary {
+            Some(_) => cleanup_checkpoint("armed"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -377,6 +387,14 @@ impl Bootstrap {
             .source_cleanup_manifest(&state, operation_id)?
             .ok_or("現在の復元先に対応する元データの削除記録がありません")?;
         let existing = Cursor::read(&manifest, &digest)?;
+        // 開始の時点で記録が Armed だった音声の1件は、削除の後に次の記録を書く前に
+        // 止まった可能性がある。この実行で書いた Armed には当てはめない。
+        let resumed = existing
+            .as_ref()
+            .filter(|cursor| {
+                cursor.next >= manifest.database_files && cursor.boundary == Some(Boundary::Armed)
+            })
+            .map(|cursor| cursor.next);
         if existing
             .as_ref()
             .is_some_and(|cursor| cursor.next == manifest.targets.len())
@@ -428,12 +446,13 @@ impl Bootstrap {
             check_cleanup_cancel(cancelled)?;
             guard()?;
             manifest.verify_controls(cursor.next, cursor.boundary.is_some())?;
+            let resumed = resumed == Some(cursor.next);
             if cursor.next >= manifest.database_files
-                && !can_remove_audio(&manifest, &cursor, target)
+                && !can_remove_audio(&manifest, &cursor, target, resumed)
             {
-                cursor.retain_audio(&manifest)?;
+                cursor.finish_target(&manifest, true)?;
             } else {
-                remove_target(&manifest, &mut cursor, target)?;
+                remove_target(&manifest, &mut cursor, target, resumed)?;
             }
             crate::operation_observation::advance(1);
         }
@@ -441,7 +460,7 @@ impl Bootstrap {
     }
 }
 
-fn can_remove_audio(manifest: &Manifest, cursor: &Cursor, target: &Target) -> bool {
+fn can_remove_audio(manifest: &Manifest, cursor: &Cursor, target: &Target, resumed: bool) -> bool {
     let observe = || {
         let (parent, leaf) = target.parent(&manifest.source.path)?;
         Ok::<_, String>((
@@ -455,13 +474,20 @@ fn can_remove_audio(manifest: &Manifest, cursor: &Cursor, target: &Target) -> bo
     match (&cursor.boundary, original, reserved) {
         (None | Some(Boundary::Armed), Some(original), None) => original == target.proof,
         (Some(Boundary::Armed), None, Some(staged)) => staged.matches_after_rename(&target.proof),
+        (Some(Boundary::Armed), None, None) => resumed,
         (Some(Boundary::Staged(expected)), None, Some(staged)) => expected == &staged,
         (Some(Boundary::Staged(_)), None, None) => true,
         _ => false,
     }
 }
 
-fn remove_target(manifest: &Manifest, cursor: &mut Cursor, target: &Target) -> Result<(), String> {
+/// `resumed` は、開始の時点で記録が Armed だった音声の1件。
+fn remove_target(
+    manifest: &Manifest,
+    cursor: &mut Cursor,
+    target: &Target,
+    resumed: bool,
+) -> Result<(), String> {
     let (parent, leaf) = target.parent(&manifest.source.path)?;
     let reserved = manifest.reserved(cursor.next);
     if cursor.boundary.is_none() {
@@ -473,53 +499,64 @@ fn remove_target(manifest: &Manifest, cursor: &mut Cursor, target: &Target) -> R
         cursor.transition(manifest, |next| next.boundary = Some(Boundary::Armed))?;
         cleanup_checkpoint("armed")?;
     }
-    if cursor.boundary == Some(Boundary::Armed) {
-        let renamed = match (parent.observe(leaf)?, parent.observe(&reserved)?) {
-            (Some(original), None) if original == target.proof => {
-                parent.reserve(leaf, &reserved)?;
-                cleanup_checkpoint("reserved")?;
-                true
-            }
-            (None, Some(staged)) if staged.matches_after_rename(&target.proof) => {
-                parent.sync()?;
-                false
-            }
-            _ => return Err("削除途中のファイルを確認できないため、削除を止めました".into()),
-        };
-        let staged = match parent.observe(&reserved) {
-            Ok(Some(staged)) if staged.matches_after_rename(&target.proof) => staged,
-            other => {
-                if renamed {
-                    // A raced replacement is never unlinked. Move it back only
-                    // when the original name is still vacant.
-                    let _ = parent.reserve(&reserved, leaf);
+    let staged = match &cursor.boundary {
+        Some(Boundary::Staged(staged)) => staged.clone(),
+        _ => {
+            let renamed = match (parent.observe(leaf)?, parent.observe(&reserved)?) {
+                (Some(original), None) if original == target.proof => {
+                    parent.reserve(leaf, &reserved)?;
+                    cleanup_checkpoint("reserved")?;
+                    true
                 }
-                return Err(other.err().unwrap_or_else(|| {
-                    "削除途中のファイルが変わったため、削除を止めました".into()
-                }));
+                (None, Some(staged)) if staged.matches_after_rename(&target.proof) => {
+                    parent.sync()?;
+                    false
+                }
+                // 削除の後、次の記録を書く前に止まった。
+                (None, None) if resumed => {
+                    parent.sync()?;
+                    return cursor.finish_target(manifest, false);
+                }
+                _ => return Err("削除途中のファイルを確認できないため、削除を止めました".into()),
+            };
+            let staged = match parent.observe(&reserved) {
+                Ok(Some(staged)) if staged.matches_after_rename(&target.proof) => staged,
+                other => {
+                    if renamed {
+                        // A raced replacement is never unlinked. Move it back only
+                        // when the original name is still vacant.
+                        let _ = parent.reserve(&reserved, leaf);
+                    }
+                    return Err(other.err().unwrap_or_else(|| {
+                        "削除途中のファイルが変わったため、削除を止めました".into()
+                    }));
+                }
+            };
+            // 音声は予約名への変更を記録しない。中断後は Armed の記録と2つの名前から再開する。
+            if cursor.next < manifest.database_files {
+                cursor.transition(manifest, |next| {
+                    next.boundary = Some(Boundary::Staged(staged.clone()))
+                })?;
+                cleanup_checkpoint("staged")?;
             }
-        };
-        cursor.transition(manifest, |next| {
-            next.boundary = Some(Boundary::Staged(staged))
-        })?;
-        cleanup_checkpoint("staged")?;
-    }
-    let Some(Boundary::Staged(staged)) = &cursor.boundary else {
-        return Err("どのファイルまで削除したか確認できないため、削除を続けられません".into());
+            staged
+        }
     };
     if parent.observe(leaf)?.is_some() {
         return Err("元の名前に別のファイルが作成されています。削除を停止しました".into());
     }
     match parent.observe(&reserved)? {
-        Some(actual) if &actual == staged => parent.remove(&reserved, staged)?,
+        Some(actual) if actual == staged => {
+            parent.remove(&reserved, &staged)?;
+            // 削除をディスクへ反映してから次を記録する。macOS の remove は同期まで行う。
+            #[cfg(windows)]
+            parent.sync()?;
+        }
         None => parent.sync()?,
         Some(_) => return Err("削除途中のファイルが変わったため、削除を続けられません".into()),
     }
     cleanup_checkpoint("removed")?;
-    cursor.transition(manifest, |next| {
-        next.next += 1;
-        next.boundary = None;
-    })
+    cursor.finish_target(manifest, false)
 }
 
 #[cfg(not(test))]
@@ -530,14 +567,22 @@ fn cleanup_checkpoint(_: &str) -> Result<(), String> {
 #[cfg(test)]
 thread_local! {
     static INTERRUPT_AT: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+    /// 中断する点を、何回通り過ぎてから止めるか。
+    static INTERRUPT_SKIP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static RECORDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
 fn cleanup_checkpoint(phase: &str) -> Result<(), String> {
-    if INTERRUPT_AT.get() == Some(phase) {
-        Err("simulated source cleanup interruption".into())
-    } else {
-        Ok(())
+    if INTERRUPT_AT.get() != Some(phase) {
+        return Ok(());
+    }
+    match INTERRUPT_SKIP.get().checked_sub(1) {
+        Some(left) => {
+            INTERRUPT_SKIP.set(left);
+            Ok(())
+        }
+        None => Err("simulated source cleanup interruption".into()),
     }
 }
 
@@ -575,6 +620,242 @@ mod tests {
         session.leave().unwrap();
         assert!(source.join(CONTROL[0]).is_file());
         id
+    }
+
+    /// 音声 `audio` 件を持つ保存先を復元し、元データの削除を待つ状態にする。
+    fn committed_with_audio(base: &Path, audio: usize) -> (PathBuf, PathBuf, PathBuf, String) {
+        let config = base.join("config");
+        let app_data = base.join("application");
+        let b = Bootstrap::open(&config, &app_data).unwrap();
+        let storage = b.open_storage().unwrap();
+        let source = storage.root().to_owned();
+        for index in 0..audio {
+            salvage::seed_cleanup_audio_fixture(&storage, &format!("cleanup-audio-{index}"));
+        }
+        storage.keep_sqlite_controls_on_close(true).unwrap();
+        b.request_salvage().unwrap();
+        drop(storage);
+        drop(b);
+        let id = rescue(base, &config, &app_data, &source);
+        (config, app_data, source, id)
+    }
+
+    fn planned(b: &Bootstrap, id: &str) -> (Manifest, String) {
+        b.source_cleanup_manifest(&b.state.lock().unwrap(), id)
+            .unwrap()
+            .unwrap()
+    }
+
+    /// `checkpoint` を `skip` 回通り過ぎた所で止める。点の番号は対象の番号と同じ。
+    fn interrupt(b: &Bootstrap, id: &str, checkpoint: &'static str, skip: usize) {
+        INTERRUPT_AT.set(Some(checkpoint));
+        INTERRUPT_SKIP.set(skip);
+        let interrupted = b.delete_salvage_source(id, &|| false);
+        INTERRUPT_AT.set(None);
+        assert!(
+            interrupted
+                .as_ref()
+                .is_err_and(|error| error.contains("simulated")),
+            "{checkpoint} {skip}: {interrupted:?}"
+        );
+    }
+
+    #[test]
+    fn source_cleanup_writes_one_record_for_each_audio_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let (config, app_data, _, id) =
+            committed_with_audio(&temp.path().canonicalize().unwrap(), 3);
+        let b = Bootstrap::open(&config, &app_data).unwrap();
+        let (manifest, _) = planned(&b, &id);
+        let database = manifest.database_files;
+        assert_eq!(manifest.targets.len() - database, 3);
+        RECORDS.set(0);
+        b.delete_salvage_source(&id, &|| false).unwrap();
+        // 同意の1回、DBの制御ファイルは3回ずつ、音声は1回ずつ。
+        assert_eq!(RECORDS.get(), 1 + 3 * database + 3);
+    }
+
+    #[test]
+    fn source_cleanup_resumes_database_and_audio_boundaries() {
+        let mut points = Vec::new();
+        {
+            let temp = tempfile::tempdir().unwrap();
+            let (config, app_data, _, id) =
+                committed_with_audio(&temp.path().canonicalize().unwrap(), 2);
+            let b = Bootstrap::open(&config, &app_data).unwrap();
+            let database = planned(&b, &id).0.database_files;
+            // DBの最初と最後（完了の記録が最初の音声の Armed を兼ねる）、音声の2件。
+            for index in [0, database - 1] {
+                points.extend(["armed", "reserved", "staged", "removed"].map(|p| (p, index)));
+            }
+            for index in [database, database + 1] {
+                points.extend(["armed", "reserved", "removed"].map(|p| (p, index)));
+            }
+        }
+        for (checkpoint, index) in points {
+            let temp = tempfile::tempdir().unwrap();
+            let (config, app_data, source, id) =
+                committed_with_audio(&temp.path().canonicalize().unwrap(), 2);
+            let b = Bootstrap::open(&config, &app_data).unwrap();
+            let (manifest, _) = planned(&b, &id);
+            interrupt(&b, &id, checkpoint, index);
+            drop(b);
+
+            let b = Bootstrap::open(&config, &app_data).unwrap();
+            let finished = b.delete_salvage_source(&id, &|| false).unwrap();
+            assert_eq!(finished.state, CleanupState::Completed);
+            assert_eq!(finished.retained_audio_files, None, "{checkpoint} {index}");
+            for target in &manifest.targets {
+                assert!(
+                    !source.join(&target.relative).exists(),
+                    "{checkpoint} {index}"
+                );
+            }
+        }
+    }
+
+    /// 中断している間に消えたファイル。再開の時点で Armed の音声の1件だけを削除済みに数える。
+    #[test]
+    fn source_cleanup_counts_only_the_resumed_audio_file_as_removed() {
+        for interrupted in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let (config, app_data, source, id) =
+                committed_with_audio(&temp.path().canonicalize().unwrap(), 2);
+            let b = Bootstrap::open(&config, &app_data).unwrap();
+            let (manifest, _) = planned(&b, &id);
+            let database = manifest.database_files;
+            if interrupted {
+                interrupt(&b, &id, "armed", database);
+            }
+            for target in &manifest.targets[database..] {
+                std::fs::remove_file(source.join(&target.relative)).unwrap();
+            }
+            let finished = b.delete_salvage_source(&id, &|| false).unwrap();
+            assert_eq!(finished.state, CleanupState::Completed);
+            // 2件目の Armed はこの実行で書くので、残した音声に数える。
+            assert_eq!(
+                finished.retained_audio_files,
+                Some(if interrupted { 1 } else { 2 })
+            );
+        }
+
+        // DBの制御ファイルは、Armed の再開で両方の名前に無ければ止める。
+        let temp = tempfile::tempdir().unwrap();
+        let (config, app_data, source, id) =
+            committed_with_audio(&temp.path().canonicalize().unwrap(), 1);
+        let b = Bootstrap::open(&config, &app_data).unwrap();
+        interrupt(&b, &id, "armed", 0);
+        std::fs::remove_file(source.join(CONTROL[0])).unwrap();
+        assert!(b.delete_salvage_source(&id, &|| false).is_err());
+        assert!(source
+            .join(&planned(&b, &id).0.targets.last().unwrap().relative)
+            .is_file());
+    }
+
+    #[test]
+    fn source_cleanup_counts_a_retained_audio_file_once_after_interruption() {
+        let temp = tempfile::tempdir().unwrap();
+        let (config, app_data, source, id) =
+            committed_with_audio(&temp.path().canonicalize().unwrap(), 2);
+        let b = Bootstrap::open(&config, &app_data).unwrap();
+        let (manifest, _) = planned(&b, &id);
+        let database = manifest.database_files;
+        let changed = source.join(&manifest.targets[database].relative);
+        std::fs::write(&changed, b"changed since restoration").unwrap();
+        // 1件目を残した記録（2件目の Armed）を書いた直後に止める。
+        interrupt(&b, &id, "armed", database + 1);
+        assert_eq!(
+            b.salvage_source_cleanup(&id)
+                .unwrap()
+                .unwrap()
+                .retained_audio_files,
+            Some(1)
+        );
+        drop(b);
+
+        let b = Bootstrap::open(&config, &app_data).unwrap();
+        let finished = b.delete_salvage_source(&id, &|| false).unwrap();
+        assert_eq!(finished.state, CleanupState::Completed);
+        assert_eq!(finished.retained_audio_files, Some(1));
+        assert_eq!(
+            std::fs::read(changed).unwrap(),
+            b"changed since restoration"
+        );
+        assert!(!source
+            .join(&manifest.targets[database + 1].relative)
+            .exists());
+    }
+
+    /// 以前の版は、音声も段階なし→Armed→Staged→次の段階なし、と記録した。
+    #[test]
+    fn source_cleanup_continues_audio_records_of_an_earlier_version() {
+        for (record, removed, retained) in [
+            ("none", false, None),
+            ("none", true, Some(1)),
+            ("armed", false, None),
+            ("staged", false, None),
+            ("staged", true, None),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let writing = mon_native::identity::earlier_format::writing();
+            let (config, app_data, source, id) =
+                committed_with_audio(&temp.path().canonicalize().unwrap(), 1);
+            let b = Bootstrap::open(&config, &app_data).unwrap();
+            let (manifest, digest) = planned(&b, &id);
+            let index = manifest.database_files;
+            // DBの完了まで進め、以前の版が残した記録に置き換える。
+            interrupt(&b, &id, "armed", index);
+            let current = Cursor::read(&manifest, &digest).unwrap().unwrap();
+            let target = &manifest.targets[index];
+            let (parent, leaf) = target.parent(&source).unwrap();
+            let reserved = manifest.reserved(index);
+            let boundary = match record {
+                "none" => {
+                    if removed {
+                        std::fs::remove_file(source.join(&target.relative)).unwrap();
+                    }
+                    None
+                }
+                "armed" => {
+                    parent.reserve(leaf, &reserved).unwrap();
+                    Some(Boundary::Armed)
+                }
+                _ => {
+                    parent.reserve(leaf, &reserved).unwrap();
+                    let staged = parent.observe(&reserved).unwrap().unwrap();
+                    if removed {
+                        parent.remove(&reserved, &staged).unwrap();
+                    }
+                    Some(Boundary::Staged(staged))
+                }
+            };
+            Cursor {
+                boundary,
+                ..current.clone()
+            }
+            .save(&manifest, Some(&current))
+            .unwrap();
+            drop(writing);
+            if record == "staged" {
+                let saved = std::fs::read_to_string(manifest.folder.path.join(PROGRESS)).unwrap();
+                assert!(saved.contains("\"changeSeconds\""), "{saved}");
+            }
+            drop(b);
+
+            let b = Bootstrap::open(&config, &app_data).unwrap();
+            let finished = b.delete_salvage_source(&id, &|| false).unwrap();
+            assert_eq!(
+                finished.state,
+                CleanupState::Completed,
+                "{record} {removed}"
+            );
+            assert_eq!(
+                finished.retained_audio_files, retained,
+                "{record} {removed}"
+            );
+            assert!(!source.join(&target.relative).exists());
+            assert!(parent.observe(&reserved).unwrap().is_none());
+        }
     }
 
     #[test]

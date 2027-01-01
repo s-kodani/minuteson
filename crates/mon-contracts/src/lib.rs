@@ -186,6 +186,13 @@ wire_enum!(MinutesRuntimePhase {
     Verifying => "verifying", Starting => "starting", Input => "input", Generating => "generating", Saving => "saving"
 });
 wire_enum!(MinutesRuntimeBackend { Cpu => "cpu", Metal => "metal", Vulkan => "vulkan" });
+// データ操作の状態のうち、受付と後処理の判断に使うもの。画面へ渡す状態には、
+// 保存側が知らせる進み具合の名前（`deleting_files` など）もそのまま入る。
+wire_enum!(DataOperationPhase {
+    Idle => "idle", Choosing => "choosing", Verifying => "verifying", Publishing => "publishing",
+    Ready => "ready", Completed => "completed", Failed => "failed", Cancelling => "cancelling",
+    Cancelled => "cancelled", Discarding => "discarding", Attention => "attention"
+});
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]

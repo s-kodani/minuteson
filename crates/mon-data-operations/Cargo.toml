@@ -16,6 +16,7 @@ test-support = ["mon-admission/test-support", "mon-storage/test-support"]
 
 [dependencies]
 mon-admission = { path = "../mon-admission" }
+mon-contracts = { path = "../mon-contracts" }
 mon-core = { path = "../mon-core" }
 mon-storage = { path = "../mon-storage" }
 chrono = "0.4"
