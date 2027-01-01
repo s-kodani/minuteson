@@ -120,12 +120,69 @@ pub(super) fn metadata(db: &Connection) -> Result<(String, String), String> {
 #[serde(deny_unknown_fields)]
 pub(super) struct Pending<I> {
     pub(super) schema_version: u8,
+    #[serde(with = "saved_request")]
     pub(super) request: Request,
     pub(super) directory: I,
     pub(super) lease: I,
     /// 読み込んだ行・追加した行のハッシュ。記録の本文には含めない。
     #[serde(skip)]
     pub(super) proof_hash: String,
+}
+/// 台帳に保存する開始条件の形式。録音は常に PC 全体なので取得範囲（`captureScope`）は使わないが、
+/// 保存形式を変えないために PC 全体の値を書き続ける。以前の版が残した未回収の記録は、値が何でも読む。
+mod saved_request {
+    use super::super::ImportExpectation;
+    use super::Request;
+    use serde::{de::IgnoredAny, Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize)]
+    struct SystemScope {
+        mode: &'static str,
+        application: Option<()>,
+    }
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Written<'a> {
+        run_id: &'a str,
+        microphone_uid: &'a str,
+        capture_scope: SystemScope,
+        expected_import: &'a ImportExpectation,
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields, rename_all = "camelCase")]
+    struct Read {
+        run_id: String,
+        microphone_uid: String,
+        #[serde(rename = "captureScope")]
+        _capture_scope: IgnoredAny,
+        expected_import: ImportExpectation,
+    }
+
+    pub(super) fn serialize<S: Serializer>(
+        request: &Request,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        Written {
+            run_id: &request.run_id,
+            microphone_uid: &request.microphone_uid,
+            capture_scope: SystemScope {
+                mode: "system",
+                application: None,
+            },
+            expected_import: &request.expected_import,
+        }
+        .serialize(serializer)
+    }
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Request, D::Error> {
+        let saved = Read::deserialize(deserializer)?;
+        Ok(Request {
+            run_id: saved.run_id,
+            microphone_uid: saved.microphone_uid,
+            expected_import: saved.expected_import,
+        })
+    }
 }
 pub(super) fn payload_name(id: &str) -> String {
     format!("audio-{id}")
@@ -275,15 +332,28 @@ CREATE TRIGGER runs_retained BEFORE DELETE ON runs BEGIN SELECT RAISE(ABORT,'cap
             proof_hash: "not saved".into(),
         };
         let (text, digest) = encode(&record).unwrap();
+        let request = &record.request;
         assert_eq!(
             text,
             format!(
-                r#"{{"schema_version":1,"request":{},"directory":1,"lease":2}}"#,
-                serde_json::to_string(&record.request).unwrap()
+                r#"{{"schema_version":1,"request":{{"runId":{},"microphoneUid":{},"captureScope":{{"mode":"system","application":null}},"expectedImport":{}}},"directory":1,"lease":2}}"#,
+                serde_json::to_string(&request.run_id).unwrap(),
+                serde_json::to_string(&request.microphone_uid).unwrap(),
+                serde_json::to_string(&request.expected_import).unwrap(),
             )
         );
         let read: Pending<u8> = decode(&text, &digest).unwrap();
         assert_eq!((read.lease, read.proof_hash.as_str()), (2, ""));
         assert!(decode::<Pending<u8>>(&text, "other").is_err());
+    }
+
+    // アプリ指定を削除する前の版がテスト中に終了して残した記録も、回収できるように読む。
+    #[test]
+    fn a_record_left_by_an_application_scope_test_is_still_read() {
+        let text = r#"{"schema_version":1,"request":{"runId":"735027d4-a03e-43d3-830a-21e767dfaf88","microphoneUid":"usb","captureScope":{"mode":"application","application":{"pid":123,"bundleIdentifier":"com.example.browser","launchTimeUs":1791100000000001}},"expectedImport":{"token":null,"revision":0,"busy":false}},"directory":1,"lease":2}"#;
+        let read: Pending<u8> = decode(text, &hash(text)).unwrap();
+        assert_eq!(read.request.run_id, "735027d4-a03e-43d3-830a-21e767dfaf88");
+        assert_eq!(read.request.microphone_uid, "usb");
+        validate_request(&read.request).unwrap();
     }
 }

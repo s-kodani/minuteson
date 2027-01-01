@@ -71,14 +71,14 @@ enum CaptureCore {
       UInt64(bytes), UInt64(nanoseconds), UInt32(jobs),
       UInt64(nextBytes), UInt64(nextNanoseconds))
   }
-  static func catalogOrder<T: Encodable>(_ rows: [T], applications: Bool) throws -> [Int] {
+  static func catalogOrder<T: Encodable>(_ rows: [T]) throws -> [Int] {
     let data = try JSONEncoder().encode(rows)
     var indices = [UInt32](repeating: 0, count: 128)
     let count = data.withUnsafeBytes { input in
       indices.withUnsafeMutableBufferPointer { output in
         mon_capture_catalog_order(
           input.bindMemory(to: UInt8.self).baseAddress, input.count,
-          applications, UInt32(getpid()), UInt32(getppid()), output.baseAddress, output.count)
+          output.baseAddress, output.count)
       }
     }
     guard count >= 0 else {

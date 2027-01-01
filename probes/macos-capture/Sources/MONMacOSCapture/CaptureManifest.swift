@@ -114,12 +114,10 @@ struct TrackStats: Encodable {
 struct Manifest: Encodable {
   var schemaVersion = 4
   let scenario: String
-  let captureMode: String
+  // 取得範囲は常に PC 全体。保存形式は変えないため、読み手が照合する項目は書き続ける。
+  let captureMode = "system"
   let backend: String
-  let targetPID: pid_t?
-  let targetPIDs: [pid_t]
-  var targetApplicationName: String?
-  var targetBundleIdentifier: String?
+  let targetPIDs: [pid_t] = []
   let startedAtUTC: String
   var endedAtUTC: String?
   let requestedDurationSeconds: Double?
@@ -132,7 +130,6 @@ struct Manifest: Encodable {
   var errors: [String]
   var captureClock: CaptureClockMetadata?
   var microphoneDeviceUID: String?
-  var targetApplicationIdentity: CaptureApplicationIdentity?
   var captureTest: CaptureTestMetadata? = nil
   var systemAudioUnreceived: Bool? = nil
   var microphoneAudioUnreceived: Bool? = nil
@@ -206,11 +203,11 @@ struct Manifest: Encodable {
     var object = try JSONSerialization.jsonObject(with: original) as! [String: Any]
     for key in [
       "captureClock", "captureEnd", "recordingOwnerId", "microphoneDeviceUID",
-      "targetApplicationIdentity", "inputEventJournalError", "inputEventJournalPersistence",
-      "microphoneSelectionError",
+      "inputEventJournalError", "inputEventJournalPersistence", "microphoneSelectionError",
     ] {
       if object[key] == nil { object[key] = NSNull() }
     }
+    object["targetApplicationIdentity"] = NSNull()
     object["systemAudioUnreceived"] = systemAudioUnreceived ?? false
     object["microphoneAudioUnreceived"] = microphoneAudioUnreceived ?? false
     if schemaVersion == 5 { object["audioFormat"] = "wav" }

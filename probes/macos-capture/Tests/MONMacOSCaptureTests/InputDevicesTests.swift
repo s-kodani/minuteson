@@ -1,4 +1,3 @@
-import CoreAudio
 import Foundation
 import XCTest
 
@@ -49,60 +48,5 @@ final class InputDevicesTests: XCTestCase {
     let rows = json["devices"] as! [[String: Any]]
     XCTAssertEqual(rows[1]["uid"] as? String, "usb-123")
     XCTAssertNil(rows[1]["objectID"])
-  }
-
-  func testAutomaticChoiceOnlyUsesOneKnownProcessInput() throws {
-    let direct = try InputDevices.automaticChoice(from: devices, application: nil)
-    XCTAssertEqual(direct.device.uid, "built-in")
-    XCTAssertEqual(direct.source, .systemDefault(reason: "mon_direct_recording"))
-    let app = try InputDevices.automaticChoice(from: devices, processInputObjects: [2])
-    XCTAssertEqual(app.device.uid, "usb-123")
-    XCTAssertEqual(app.source, .application)
-
-    let inconclusive: [[AudioObjectID]?] = [nil, [], [2, 1], [2, 2], [99]]
-    for objects in inconclusive {
-      let fallback = try InputDevices.automaticChoice(
-        from: devices, processInputObjects: objects)
-      XCTAssertEqual(fallback.device.uid, "built-in")
-      XCTAssertNotEqual(fallback.source, .application)
-    }
-    XCTAssertEqual(
-      try InputDevices.automaticChoice(from: devices, processInputObjects: nil).source,
-      .systemDefault(reason: "application_input_unavailable"))
-    XCTAssertThrowsError(
-      try InputDevices.automaticChoice(from: [devices[1]], processInputObjects: nil))
-  }
-
-  func testAutomaticInputAggregatesVerifiedFamilyAndDeduplicatesDevices() throws {
-    let childOnly = try InputDevices.applicationInputObjects(pids: [123, 456]) {
-      $0 == 456 ? [2] : nil
-    }
-    XCTAssertEqual(
-      try InputDevices.automaticChoice(from: devices, processInputObjects: childOnly).source,
-      .application)
-    let shared = try InputDevices.applicationInputObjects(pids: [123, 456]) { _ in [2] }
-    XCTAssertEqual(shared, [2])
-    let ambiguous = try InputDevices.applicationInputObjects(pids: [123, 456]) {
-      $0 == 123 ? [1] : [2]
-    }
-    XCTAssertEqual(
-      try InputDevices.automaticChoice(from: devices, processInputObjects: ambiguous).device.uid,
-      "built-in")
-    XCTAssertThrowsError(
-      try InputDevices.applicationInputObjects(pids: [123]) { _ in [kAudioObjectUnknown] })
-    XCTAssertThrowsError(
-      try InputDevices.applicationInputObjects(pids: [123]) { _ in
-        throw ProbeError.capture("metadata unavailable")
-      })
-  }
-
-  func testProcessLookupRejectsInvalidPIDWithoutOpeningAudio() {
-    XCTAssertThrowsError(try InputDevices.activeInputObjects(for: 0))
-    XCTAssertThrowsError(try InputDevices.activeInputObjects(for: -1))
-  }
-
-  func testProcessLookupOfThisProcessIsReadOnlyAndBounded() throws {
-    let objects = try InputDevices.activeInputObjects(for: getpid())
-    XCTAssertLessThanOrEqual(objects?.count ?? 0, 128)
   }
 }

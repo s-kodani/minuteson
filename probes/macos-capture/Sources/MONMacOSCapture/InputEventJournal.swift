@@ -60,7 +60,7 @@ final class InputEventJournal: @unchecked Sendable {
   // observer. Normal recording always uses the real anchored writer below.
   private let beforeWrite: (@Sendable () throws -> Void)?
   private var microphone = State.initial
-  private var system: State?
+  private var system = State.initial
   private var revision: Int64 = 1
   private var committed: Int64 = 1
   private var pending: Record?
@@ -70,22 +70,21 @@ final class InputEventJournal: @unchecked Sendable {
   private var failure: String?
 
   init(
-    output: URL, owner: String, supportsSystem: Bool,
+    output: URL, owner: String,
     beforeWrite: (@Sendable () throws -> Void)? = nil
   ) throws {
     guard InputLevelReport.validOwner(owner) else {
       throw ProbeError.capture("input event journal owner is invalid")
     }
     self.owner = owner
-    self.system = supportsSystem ? .initial : nil
     self.beforeWrite = beforeWrite
     let initial = Record(
       sealed: false,
       report: InputStatusReport(
         ownerId: owner, revision: 1, microphone: State.initial.status,
-        system: supportsSystem ? State.initial.status : nil,
+        system: State.initial.status,
         microphoneHistory: State.initial.history,
-        systemHistory: supportsSystem ? State.initial.history : nil))
+        systemHistory: State.initial.history))
     // Exclusive creation and initial sync happen before audio initialization.
     // Never adopt or overwrite an older recording's journal.
     self.file = try InputEventJournalFile(output: output, initial: initial.encodedData())
@@ -118,7 +117,7 @@ final class InputEventJournal: @unchecked Sendable {
     guard !closed, invalid == nil else { return }
     let next = State(status: status, history: history)
     let old = lane == .microphone ? microphone : system
-    guard let old, next.advances(old, input: lane == .microphone ? "microphone" : "system") else {
+    guard next.advances(old, input: lane == .microphone ? "microphone" : "system") else {
       invalid = "input event journal rejected an inconsistent transition"
       return
     }
@@ -136,7 +135,7 @@ final class InputEventJournal: @unchecked Sendable {
     if !closed {
       closed = true
       microphone = microphone.stopped
-      system = system?.stopped
+      system = system.stopped
       if invalid == nil { schedule(sealed: true) }
     }
     condition.unlock()
@@ -173,8 +172,8 @@ final class InputEventJournal: @unchecked Sendable {
       sealed: sealed,
       report: InputStatusReport(
         ownerId: owner, revision: revision, microphone: microphone.status,
-        system: system?.status, microphoneHistory: microphone.history,
-        systemHistory: system?.history))
+        system: system.status, microphoneHistory: microphone.history,
+        systemHistory: system.history))
     if !scheduled {
       scheduled = true
       drainGroup.enter()

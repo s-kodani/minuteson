@@ -33,7 +33,7 @@ final class InputStatusTests: XCTestCase {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: directory) }
     var recovery = try MicrophoneRecovery(uid: device.uid)
-    var system = try SystemAudioRecovery(targetPID: nil, applicationIdentity: nil, retries: true)
+    var system = SystemAudioRecovery()
     let systemFirst = try system.begin(at: 1)
     try system.activate(systemFirst)
     system.operationFinished(systemFirst)
@@ -163,11 +163,11 @@ final class InputStatusTests: XCTestCase {
     var microphone = try MicrophoneRecovery(uid: device.uid)
     let mic = try microphone.begin(device)
     try microphone.activate(mic)
-    var system = try SystemAudioRecovery(targetPID: nil, applicationIdentity: nil, retries: true)
+    var system = SystemAudioRecovery()
     let first = try system.begin(at: 1)
     try system.activate(first)
     system.operationFinished(first)
-    system.interrupt(.applicationUnavailable)
+    system.interrupt(.streamStopped)
     func encoded(_ revision: Int64) throws -> [String: Any] {
       try XCTUnwrap(
         JSONSerialization.jsonObject(
@@ -183,7 +183,7 @@ final class InputStatusTests: XCTestCase {
     let actualSystem = try XCTUnwrap(interrupted["system"] as? [String: Any])
     XCTAssertEqual(actualMic["state"] as? String, "connected")
     XCTAssertEqual(actualMic["interruptions"] as? Int, 0)
-    XCTAssertEqual(actualSystem["reason"] as? String, "application_unavailable")
+    XCTAssertEqual(actualSystem["reason"] as? String, "stream_stopped")
     XCTAssertEqual(actualSystem["interruptions"] as? Int, 1)
     system.stop()
     let stopped = try encoded(2)

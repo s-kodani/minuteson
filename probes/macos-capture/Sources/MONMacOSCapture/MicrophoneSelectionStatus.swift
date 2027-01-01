@@ -19,15 +19,8 @@ struct MicrophoneSelectionStatus: Encodable, Equatable {
       InputDevices.validUID(deviceUID),
       (mode == "fixed" && (source == "fixed" || source == "pending")
         && fallbackReason == nil)
-        || (mode == "automatic" && source == "application" && fallbackReason == nil)
         || (mode == "automatic" && source == "systemDefault"
-          && fallbackReason.map {
-            [
-              "application_input_unavailable", "application_input_ambiguous",
-              "mon_direct_recording",
-            ]
-            .contains($0)
-          } == true)
+          && fallbackReason == "mon_direct_recording")
         || (mode == "automatic" && source == "pending" && fallbackReason == nil)
     else { throw ProbeError.capture("microphone selection status is invalid") }
     let data = try JSONEncoder().encode(self)

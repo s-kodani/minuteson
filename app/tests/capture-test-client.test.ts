@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import {CaptureTestClient,waitForCaptureTestStop,type CaptureTestBridge} from "../src/capture-test-client.ts";
 import {checkedCaptureTestPlayback,type CaptureTestRequest,type CaptureTestSnapshot} from "../src/capture-test-state.ts";
 const id="8f0b3f3a-81cd-4e4c-89a1-0147d66396e9";
-const request=():CaptureTestRequest=>({runId:id,microphoneUid:"USB input",captureScope:{mode:"system",application:null},expectedImport:{token:null,revision:0,busy:false}});
+const request=():CaptureTestRequest=>({runId:id,microphoneUid:"USB input",expectedImport:{token:null,revision:0,busy:false}});
 const snapshot=(phase:CaptureTestSnapshot["phase"]="preparing",revision=1):CaptureTestSnapshot=>({schemaVersion:1,revision,runId:id,phase,busy:["preparing","recording","checking","cancelling"].includes(phase),
-  microphoneUid:"USB input",microphoneName:"USB input",captureScope:{mode:"system",application:null},applicationName:null,cleanupPending:false,errorMessage:null,
+  microphoneUid:"USB input",microphoneName:"USB input",cleanupPending:false,errorMessage:null,
   microphone:phase==="ready"?{frames:40000,sampleRate:8000,channels:2,durationMs:5000,hasGaps:false}:null,
   system:phase==="ready"?{frames:31200,sampleRate:8000,channels:2,durationMs:3900,hasGaps:true}:null});
 const deferred=<T>()=>{let resolve!:(value:T)=>void;const promise=new Promise<T>(r=>{resolve=r;});return {promise,resolve};};

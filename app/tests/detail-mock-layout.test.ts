@@ -203,7 +203,6 @@ test("nested model settings reserve space between headings, fields, records and 
 test("recording and capture settings reuse field metrics without doubling label margins", () => {
   const css=source("prototype-alignment.css");
   assert.match(css,/\.recording-workspace input:not\(\[type=checkbox\]\):not\(\[type=range\]\),\s*\.capture-input-selection select \{\s*min-height:40px; padding:9px 12px; font-size:13px; line-height:20px;/);
-  assert.match(css,/\.capture-scope-details \.options-dialog-content>label \{ display:grid; gap:8px; margin:0; min-width:0; \}/);
   assert.match(css,/\.recording-workspace-heading>button \{ flex:none; \}/);
   assert.match(css,/\.capture-input-selection select \{ padding-right:32px; \}/);
 });

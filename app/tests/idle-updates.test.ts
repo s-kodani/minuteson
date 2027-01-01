@@ -67,7 +67,7 @@ test("a capture test poll notifies only when the run or the connection changes",
   await client.poll(); await client.poll();
   assert.equal(notices, 1);
   const run = (phase: string, revision: number) => ({ schemaVersion: 1, revision, runId: "8f0b3f3a-81cd-4e4c-89a1-0147d66396e9", phase, busy: phase === "recording",
-    microphoneUid: "USB input", microphoneName: "USB input", captureScope: { mode: "system", application: null }, applicationName: null, cleanupPending: false, errorMessage: null, microphone: null, system: null });
+    microphoneUid: "USB input", microphoneName: "USB input", cleanupPending: false, errorMessage: null, microphone: null, system: null });
   native = run("recording", 1); await client.poll();
   assert.equal(notices, 2); assert.equal(client.getSnapshot().snapshot?.phase, "recording");
   await client.poll(); assert.equal(notices, 2);

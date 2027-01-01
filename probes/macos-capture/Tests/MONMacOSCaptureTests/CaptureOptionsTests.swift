@@ -26,19 +26,6 @@ final class CaptureOptionsTests: XCTestCase {
     XCTAssertFalse(
       try Options.parse(output + controlled + ["--duration", "5", "--input-level-owner", owner])
         .recoversCaptureClock)
-    XCTAssertFalse(
-      try Options.parse(base + ["--mode", "application", "--pid", "123"]).recoversCaptureClock)
-    let identity = CaptureApplicationIdentity(
-      pid: 123, bundleIdentifier: "com.example.confirmed", launchTimeUs: 1_791_100_000_000_001)
-    let json = String(decoding: try JSONEncoder().encode(identity), as: UTF8.self)
-    XCTAssertTrue(
-      try Options.parse(
-        base + ["--mode", "application", "--pid", "123", "--application-identity", json]
-      )
-      .recoversCaptureClock)
-    // 単独のタップ（本人確認のない Core Audio の PID 指定）は計測だけが使う。
-    XCTAssertThrowsError(
-      try Options.parse(base + ["--mode", "application", "--backend", "coreaudio", "--pid", "123"]))
     // Capture-test flags are checked elsewhere for their inherited lease. Here
     // inspect the same eligibility property without opening a file or device.
     var test = try Options.parse(base)
@@ -61,7 +48,6 @@ final class CaptureOptionsTests: XCTestCase {
       ["--duration", "1", "--duration", "2"],
       ["--backend", "coreaudio", "--backend", "screencapturekit"],
       ["--scenario", "first", "--scenario", "second"],
-      ["--mode", "system", "--mode", "system"],
       ["--stop-on-file", "--stop-on-file"],
       ["--stop-on-file", "--parent-pid", "123", "--parent-pid", "456"],
     ] {
@@ -143,18 +129,20 @@ final class CaptureOptionsTests: XCTestCase {
       XCTAssertThrowsError(try Options.parse(output + ["--duration", value]))
     }
     XCTAssertThrowsError(try Options.parse(output + ["--parent-pid", "1234"]))
-    for arguments in [
-      ["--mode", "application"], ["--pid", "1234"],
-      ["--mode", "application", "--pid", "1234", "--pid", "5678"],
-      ["--mode", "application", "--backend", "coreaudio", "--pid", "1234", "--pid", "1234"],
-    ] {
-      XCTAssertThrowsError(try Options.parse(output + controlled + recording + arguments))
+  }
+
+  func testRemovedApplicationSelectionArgumentsAreRejectedAsUnknown() {
+    for (arguments, unknown) in [
+      (["--mode", "system"], "--mode"), (["--mode", "application"], "--mode"),
+      (["--pid", "1234"], "--pid"), (["--application-identity", "{}"], "--application-identity"),
+      (["--list-capture-applications"], "--list-capture-applications"),
+      (["--list-apps"], "--list-apps"), (["--list-audio-processes"], "--list-audio-processes"),
+    ] as [([String], String)] {
+      let all: [String] = output + controlled + recording + arguments
+      XCTAssertThrowsError(try Options.parse(all)) { error in
+        XCTAssertEqual(String(describing: error), "unknown argument: \(unknown)")
+      }
     }
-    let selected = [
-      "--mode", "application", "--backend", "coreaudio", "--pid", "1234", "--pid", "5678",
-    ]
-    XCTAssertNoThrow(try Options.parse(output + selected))
-    XCTAssertThrowsError(try Options.parse(output + controlled + recording + selected))
   }
 
   func testMicrophoneUIDRemainsOneBoundedArgumentAndDoesNotChangeStopControls() throws {
@@ -174,60 +162,18 @@ final class CaptureOptionsTests: XCTestCase {
     }
   }
 
-  func testApplicationIdentityRequiresTheExactTargetAndDoesNotAlterLegacyProbeOptions() throws {
-    let identity = CaptureApplicationIdentity(
-      pid: 123, bundleIdentifier: "com.example.browser", launchTimeUs: 1_791_100_000_000_001)
-    let json = String(decoding: try JSONEncoder().encode(identity), as: UTF8.self)
-    let args =
-      output + controlled + recording + [
-        "--mode", "application", "--pid", "123", "--application-identity", json,
-      ]
-    let options = try Options.parse(args)
-    XCTAssertEqual(options.applicationIdentity, identity)
-    XCTAssertNil(options.duration)
-    XCTAssertNil(
-      try Options.parse(output + ["--mode", "application", "--pid", "123"]).applicationIdentity)
-    for extra in [
-      ["--application-identity", json],
-      ["--mode", "application", "--pid", "456", "--application-identity", json],
-      [
-        "--mode", "application", "--pid", "123", "--application-identity", json,
-        "--application-identity", json,
-      ],
-      ["--application-identity", "{}"],
-      ["--application-identity", String(repeating: "x", count: 4097)],
-    ] { XCTAssertThrowsError(try Options.parse(output + extra)) }
-  }
-
   func testAudioOnlyOwnedRecordingAndFiveSecondTestUseSharedRecoveryWithoutScreenFallback() throws {
     let owner = "735027d4-a03e-43d3-830a-21e767dfaf88"
-    let identity = CaptureApplicationIdentity(
-      pid: 123, bundleIdentifier: "com.example.confirmed",
-      launchTimeUs: 1_791_100_000_000_001)
-    let json = String(decoding: try JSONEncoder().encode(identity), as: UTF8.self)
     let base =
       output + controlled + ["--backend", "coreaudio", "--capture-format", "wav-v1"]
-    for selection in [
-      [], ["--mode", "application", "--pid", "123", "--application-identity", json],
-    ] {
-      let recording = try Options.parse(
-        base + selection + ["--until-stopped", "--input-level-owner", owner])
-      XCTAssertEqual(recording.backend, "coreaudio")
-      XCTAssertFalse(recording.usesStandaloneTapProbe)
-      XCTAssertTrue(recording.recoversInputs)
-      XCTAssertTrue(recording.recoversCaptureClock)
-      let test = try Options.parse(
-        base + selection + ["--microphone-uid", "fixed-mic", "--five-second-test", owner])
-      XCTAssertEqual(test.backend, "coreaudio")
-      XCTAssertFalse(test.usesStandaloneTapProbe)
-      XCTAssertFalse(test.recoversCaptureClock)
-      XCTAssertEqual(test.duration, 5)
-    }
-    XCTAssertThrowsError(
-      try Options.parse(
-        base + [
-          "--mode", "application", "--pid", "456",
-          "--application-identity", json,
-        ]))
+    let recording = try Options.parse(base + ["--until-stopped", "--input-level-owner", owner])
+    XCTAssertEqual(recording.backend, "coreaudio")
+    XCTAssertTrue(recording.recoversInputs)
+    XCTAssertTrue(recording.recoversCaptureClock)
+    let test = try Options.parse(
+      base + ["--microphone-uid", "fixed-mic", "--five-second-test", owner])
+    XCTAssertEqual(test.backend, "coreaudio")
+    XCTAssertFalse(test.recoversCaptureClock)
+    XCTAssertEqual(test.duration, 5)
   }
 }

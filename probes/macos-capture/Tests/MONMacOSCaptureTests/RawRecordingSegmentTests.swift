@@ -218,9 +218,8 @@ final class RawRecordingSegmentTests: XCTestCase, @unchecked Sendable {
     let micClosed = try clock.close(.microphone)
     let pcClosed = try clock.close(.system)
     var saved = Manifest(
-      schemaVersion: 4, scenario: "synthetic-rebased-stop", captureMode: "system",
-      backend: "coreaudio",
-      targetPID: nil, targetPIDs: [], startedAtUTC: "synthetic", requestedDurationSeconds: nil,
+      schemaVersion: 4, scenario: "synthetic-rebased-stop", backend: "coreaudio",
+      startedAtUTC: "synthetic", requestedDurationSeconds: nil,
       osVersion: "synthetic", architecture: "arm64", state: "saved",
       microphone: inputs[0].applyingSavedAudio(to: TrackStats(callbackCount: 4)),
       system: inputs[1].applyingSavedAudio(to: TrackStats(callbackCount: 8)), errors: [],
@@ -553,8 +552,8 @@ final class RawRecordingSegmentTests: XCTestCase, @unchecked Sendable {
     let micClosure = try clock.close(.microphone)
     let systemClosure = try clock.close(.system)
     var manifest = Manifest(
-      schemaVersion: 4, scenario: "synthetic-raw-prefix", captureMode: "system",
-      backend: "screencapturekit", targetPID: nil, targetPIDs: [], startedAtUTC: "synthetic",
+      schemaVersion: 4, scenario: "synthetic-raw-prefix", backend: "screencapturekit",
+      startedAtUTC: "synthetic",
       requestedDurationSeconds: nil, osVersion: "synthetic", architecture: "arm64", state: "saved",
       microphone: tracks[0], system: tracks[1], errors: [], recordingOwnerId: recordingOwner)
     try manifest.finalizeStoppedClock(

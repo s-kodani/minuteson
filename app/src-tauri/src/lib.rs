@@ -10,7 +10,6 @@ mod audio_import;
 #[cfg(any(target_os = "macos", windows))]
 mod bootstrap;
 mod capture_inputs;
-mod capture_scope;
 mod capture_test;
 mod change_events;
 mod command;
@@ -131,7 +130,7 @@ use analysis_worker::commands::{
 };
 use analysis_worker::AnalysisController;
 use application_close::commands::{finish_main_close, get_application_close_activity};
-use capture_inputs::commands::{get_capture_applications, get_capture_inputs};
+use capture_inputs::commands::get_capture_inputs;
 use capture_test::commands::{
     cancel_capture_test, discard_capture_test, get_capture_test_levels, get_capture_test_snapshot,
     prepare_capture_test_playback, reconcile_capture_test_start, start_capture_test,

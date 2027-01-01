@@ -14,7 +14,7 @@ enum CaptureFailureGuide {
       )
     }
     return .capture(
-      "PC音声の音声専用取得に失敗しました。機器・選択アプリ・PC音声の許可を確認してください。権限拒否とは断定できません。画面取得への切替は行いません。詳細: \(detail)")
+      "PC音声の音声専用取得に失敗しました。機器・PC音声の許可を確認してください。権限拒否とは断定できません。画面取得への切替は行いません。詳細: \(detail)")
   }
   static func systemCaptureFailure(_ error: Error) -> ProbeError {
     let detail = error as NSError
@@ -27,7 +27,7 @@ enum CaptureFailureGuide {
         "PC音声の取得がOSで許可されていません。この録音方式（ScreenCaptureKit）は、システム設定 → プライバシーとセキュリティ → 画面収録とシステムオーディオ録音の許可を確認します。「システムオーディオ録音のみ」とは別の許可です。MinutesOn、MinutesOn QA または MinutesOn Capture Helper（録音ヘルパー）の設定を確認し、許可する場合はご自身で変更してアプリを再起動してください。映像は保存しませんが、OS上の許可は画面へのアクセスも含むため、許可範囲を確認してください。自動で許可変更・再試行はしません。詳細: \(error)"
       )
     }
-    return .capture("PC音声の取得対象を準備できませんでした。対象アプリ・ディスプレイの状態を確認してください。権限拒否とは断定できません。詳細: \(error)")
+    return .capture("PC音声の取得対象を準備できませんでした。ディスプレイの状態を確認してください。権限拒否とは断定できません。詳細: \(error)")
   }
 
   static func microphonePermission(_ status: AVAuthorizationStatus) -> String {

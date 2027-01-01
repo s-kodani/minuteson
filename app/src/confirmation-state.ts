@@ -5,6 +5,8 @@ export type ConfirmationOutcome = "cancelled" | "completed" | "unconfirmed";
 export type ConfirmationOptions = {
   /** Omit `target` when the subject is obvious; `lead` is the question the choice answers. */
   title: string; target?: string; lead?: string; message: string; confirmLabel: string;
+  /** What the operation replaces and keeps, one short line each; `notes` follow them. */
+  details?: readonly { label: string; text: string }[]; notes?: readonly string[];
   action: (numSpeakers?: number | null) => Promise<void>;
   speakerCount?: number | null;
   /** `speakerCount` を指定するときの、選べる人数の上限。 */
@@ -17,7 +19,7 @@ export type ConfirmationOptions = {
   progressAction?: { label: string; action: () => Promise<void> };
   alternativeAction?: { label: string; action: () => Promise<void> };
 };
-export type Confirmation<Parent, Opener> = Pick<ConfirmationOptions, "title" | "target" | "lead" | "message" | "confirmLabel" | "inlineErrors" | "speakerCount" | "speakerCountMax"> & {
+export type Confirmation<Parent, Opener> = Pick<ConfirmationOptions, "title" | "target" | "lead" | "message" | "details" | "notes" | "confirmLabel" | "inlineErrors" | "speakerCount" | "speakerCountMax"> & {
   id: string; owner: object; parent: Parent | null; opener: Opener | null;
   scrollTop: number;
   phase: ConfirmationPhase; error: string; errorReported?: boolean;
@@ -39,7 +41,7 @@ export class ConfirmationController<Parent, Opener> {
     if (this.snapshot) return Promise.resolve<ConfirmationOutcome>("cancelled");
     return new Promise<ConfirmationOutcome>(resolve => {
       this.pending = { options, resolve };
-      this.publish({ id: `action-confirm-${++this.sequence}`, owner, parent, opener, scrollTop, title: options.title, target: options.target, lead: options.lead, message: options.message, confirmLabel: options.confirmLabel, inlineErrors: options.inlineErrors, speakerCount: options.speakerCount, speakerCountMax: options.speakerCountMax, phase: "choosing", error: "", progressLabel: options.progressAction?.label, alternativeLabel: options.alternativeAction?.label });
+      this.publish({ id: `action-confirm-${++this.sequence}`, owner, parent, opener, scrollTop, title: options.title, target: options.target, lead: options.lead, message: options.message, details: options.details, notes: options.notes, confirmLabel: options.confirmLabel, inlineErrors: options.inlineErrors, speakerCount: options.speakerCount, speakerCountMax: options.speakerCountMax, phase: "choosing", error: "", progressLabel: options.progressAction?.label, alternativeLabel: options.alternativeAction?.label });
     });
   }
   setSpeakerCount(id: string, value: number | null) {

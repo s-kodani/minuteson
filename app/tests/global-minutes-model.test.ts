@@ -14,5 +14,5 @@ test("new generation reads the global minutes engine at confirmed admission", ()
   assert.match(enqueue, /minutesConfigured\(engine\)/);
   assert.match(enqueue, /\.\.\.engine, profile: "standard"/);
   assert.match(panel, /action: prepare/);
-  assert.match(panel, /旧版は保存しません。失敗した場合は現在の本文を保持します/);
+  assert.match(panel, /"前の議事録には戻せません。", "失敗した場合は、今の議事録を残します。"/);
 });

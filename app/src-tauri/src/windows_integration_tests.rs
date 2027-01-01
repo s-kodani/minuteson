@@ -57,8 +57,6 @@ impl DriftFixture {
             .args([
                 "--backend",
                 "wasapi",
-                "--mode",
-                "system",
                 "--input-level-owner",
                 &session.id,
                 "--parent-pid",
@@ -333,8 +331,6 @@ fn windows_resampled_packets_cross_wav_checkpoint_without_reversing_or_losing_pc
             "wav-v1",
             "--backend",
             "wasapi",
-            "--mode",
-            "system",
             "--input-level-owner",
             &owner,
             "--parent-pid",
@@ -745,7 +741,7 @@ fn synthetic_recording_result(
         .arg("wasapi")
         .arg("--output")
         .arg(&output)
-        .args(["--mode", "system", "--parent-pid"])
+        .arg("--parent-pid")
         .arg(std::process::id().to_string())
         .arg("--input-level-owner")
         .arg(&session.id)
@@ -946,7 +942,7 @@ fn windows_helper_announces_checkpoints_and_the_verifier_follows_them() {
         .args(["--capture-format", "wav-v1", "--backend", "wasapi"])
         .arg("--output")
         .arg(&output)
-        .args(["--mode", "system", "--parent-pid"])
+        .arg("--parent-pid")
         .arg(std::process::id().to_string())
         .arg("--input-level-owner")
         .arg(&session)
@@ -1058,7 +1054,7 @@ fn windows_capture_stop_restores_current_audio_without_capture_history() {
         .arg("wasapi")
         .arg("--output")
         .arg(&output)
-        .args(["--mode", "system", "--parent-pid"])
+        .arg("--parent-pid")
         .arg(std::process::id().to_string())
         .arg("--input-level-owner")
         .arg(&session.id)

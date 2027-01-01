@@ -5,53 +5,6 @@ import Darwin
 import Foundation
 import Synchronization
 
-/// Explicit inclusive/exclusive scope. An empty application selection must
-/// never be interpreted as permission to acquire global output.
-enum CoreAudioTapScope: Equatable, Sendable {
-  case system
-  case application(CaptureApplicationIdentity)
-
-  func description(
-    objects: [(pid: pid_t, objectID: AudioObjectID)], ownPID: pid_t,
-    family: CaptureProcessFamily.Members? = nil
-  )
-    throws -> CATapDescription
-  {
-    guard objects.count <= TapAudioProcesses.maximumObjects,
-      objects.allSatisfy({ $0.pid > 0 && $0.objectID != kAudioObjectUnknown }),
-      Set(objects.map(\.objectID)).count == objects.count
-    else { throw ProbeError.capture("tap process catalog is invalid or ambiguous") }
-    let description: CATapDescription
-    switch self {
-    case .system:
-      guard ownPID > 0 else { throw ProbeError.capture("tap owner PID is invalid") }
-      description = CATapDescription(
-        stereoGlobalTapButExcludeProcesses: objects.filter { $0.pid == ownPID }.map(\.objectID))
-    case .application(let identity):
-      guard identity.valid, identity.pid != ownPID else {
-        throw ProbeError.capture("selected tap application identity is invalid")
-      }
-      if let family, family[identity.pid] != identity.launchTimeUs {
-        throw ProbeError.capture("tap application family has another root")
-      }
-      let selected = objects.filter { object in
-        if let family { return family[object.pid] != nil }
-        return object.pid == identity.pid
-      }.map(\.objectID)
-      // No name/bundle-only selection or global fallback. Production supplies
-      // the verified root and descendants, including child-only audio objects.
-      guard !selected.isEmpty else {
-        throw ProbeError.capture("selected application has no audio process object; no fallback")
-      }
-      description = CATapDescription(stereoMixdownOfProcesses: selected)
-    }
-    description.name = "MON audio-only capture"
-    description.isPrivate = true
-    description.muteBehavior = .unmuted
-    return description
-  }
-}
-
 /// Allows native ownership/cleanup failures to be tested without creating any
 /// OS tap, aggregate device, permission request or audio input.
 protocol CoreAudioTapHAL: Sendable {
@@ -60,7 +13,6 @@ protocol CoreAudioTapHAL: Sendable {
   func tapUID(_ tap: AudioObjectID) throws -> String
   func createAggregate(tapUID: String) throws -> AudioObjectID
   func format(_ tap: AudioObjectID) throws -> AudioStreamBasicDescription
-  func processPID(_ object: AudioObjectID) throws -> pid_t
   func alive(_ device: AudioObjectID) throws -> UInt32
   func createIO(
     _ device: AudioObjectID, queue: DispatchQueue,
@@ -132,7 +84,6 @@ extension CoreAudioTapHAL {
 /// All lifecycle methods are serialized by CoreAudioCaptureStream. HAL blocks
 /// copy borrowed bytes on a separate synchronous callback queue before return.
 final class NativeCoreAudioCaptureDriver: CoreAudioCaptureDriver, @unchecked Sendable {
-  private let scope: CoreAudioTapScope
   private let hal: any CoreAudioTapHAL
   private let ioQueue = CaptureQueue.make(
     label: "app.mon.capture.tap-io", qos: CaptureQueue.delivery)
@@ -151,9 +102,7 @@ final class NativeCoreAudioCaptureDriver: CoreAudioCaptureDriver, @unchecked Sen
   private var running = false
   private var acquired = false
   private var detached = false
-  private let requireIdentity: @Sendable (CaptureApplicationIdentity) throws -> Void
   private let mayContinue: @Sendable () -> Bool
-  private let processFamily: CaptureProcessFamily?
   private let playbackLock = NSLock()
   private var playback: Bool?
   // IO スレッドからの通知は数を数えるだけにする（記録・出力は監視側で行う）。
@@ -171,17 +120,28 @@ final class NativeCoreAudioCaptureDriver: CoreAudioCaptureDriver, @unchecked Sen
   var playingOutput: Bool? { playbackLock.withLock { playback } }
 
   init(
-    scope: CoreAudioTapScope, hal: any CoreAudioTapHAL = NativeCoreAudioTapHAL(),
-    processFamily: CaptureProcessFamily? = nil,
-    mayContinue: @escaping @Sendable () -> Bool = { true },
-    requireIdentity: @escaping @Sendable (CaptureApplicationIdentity) throws -> Void =
-      CaptureApplications.current
+    hal: any CoreAudioTapHAL = NativeCoreAudioTapHAL(),
+    mayContinue: @escaping @Sendable () -> Bool = { true }
   ) {
-    self.scope = scope
-    self.processFamily = processFamily
     self.hal = hal
     self.mayContinue = mayContinue
-    self.requireIdentity = requireIdentity
+  }
+
+  /// PC の再生音全体を取る。取り除くのは自プロセスの音声だけ。
+  static func tapDescription(
+    objects: [(pid: pid_t, objectID: AudioObjectID)], ownPID: pid_t
+  ) throws -> CATapDescription {
+    guard objects.count <= TapAudioProcesses.maximumObjects,
+      objects.allSatisfy({ $0.pid > 0 && $0.objectID != kAudioObjectUnknown }),
+      Set(objects.map(\.objectID)).count == objects.count
+    else { throw ProbeError.capture("tap process catalog is invalid or ambiguous") }
+    guard ownPID > 0 else { throw ProbeError.capture("tap owner PID is invalid") }
+    let description = CATapDescription(
+      stereoGlobalTapButExcludeProcesses: objects.filter { $0.pid == ownPID }.map(\.objectID))
+    description.name = "MON audio-only capture"
+    description.isPrivate = true
+    description.muteBehavior = .unmuted
+    return description
   }
 
   func afterAcceptedPCM(_ observation: @escaping @Sendable () -> Void) {
@@ -197,14 +157,7 @@ final class NativeCoreAudioCaptureDriver: CoreAudioCaptureDriver, @unchecked Sen
     guard mayContinue() else {
       throw ProbeError.capture("tap acquisition cancelled before preparation")
     }
-    if case .application(let identity) = scope { try requireIdentity(identity) }
-    let objects = try hal.processes()
-    let family = try processFamily?.snapshot()
-    let description = try scope.description(objects: objects, ownPID: getpid(), family: family)
-    let selectedProcesses = Dictionary(
-      uniqueKeysWithValues: objects.filter {
-        description.processes.contains($0.objectID)
-      }.map { ($0.objectID, $0.pid) })
+    let description = try Self.tapDescription(objects: hal.processes(), ownPID: getpid())
     tap = try hal.createTap(description)
     let uid = try hal.tapUID(tap)
     aggregate = try hal.createAggregate(tapUID: uid)
@@ -227,10 +180,6 @@ final class NativeCoreAudioCaptureDriver: CoreAudioCaptureDriver, @unchecked Sen
             format: formatBox.value))
       } catch { failure(error) }
     }
-    if case .application(let identity) = scope {
-      try requireIdentity(identity)
-      try requireObjects(description.processes, pid: identity.pid, family: family)
-    }
     // 過負荷の通知は診断だけに使う。登録に失敗しても録音は妨げない。
     overloadObservation = try? hal.observeProcessorOverload(
       aggregate, queue: overloadQueue,
@@ -244,35 +193,18 @@ final class NativeCoreAudioCaptureDriver: CoreAudioCaptureDriver, @unchecked Sen
     guard let io else { throw ProbeError.capture("tap IO callback is missing") }
     try checked(hal.start(aggregate, io: io), "start tap IO")
     running = true
-    let selected = description.processes
     let tapID = tap
     let aggregateID = aggregate
     let tick: @Sendable () -> Void = { [weak self] in
       guard let self, self.playbackLock.withLock({ self.monitorActive }) else { return }
       do {
-        if case .application(let identity) = self.scope {
-          try self.requireIdentity(identity)
-          let currentFamily = try self.processFamily?.snapshot()
-          let currentObjects = try self.hal.processes()
-          let current = try self.scope.description(
-            objects: currentObjects, ownPID: getpid(), family: currentFamily)
-          let currentProcesses = Dictionary(
-            uniqueKeysWithValues: currentObjects.filter {
-              current.processes.contains($0.objectID)
-            }.map { ($0.objectID, $0.pid) })
-          guard Set(current.processes) == Set(selected), currentProcesses == selectedProcesses,
-            family == nil
-              || selectedProcesses.values.allSatisfy({ currentFamily?[$0] == family?[$0] })
-          else { throw ProbeError.capture("selected application audio processes changed") }
-          try self.requireObjects(selected, pid: identity.pid, family: currentFamily)
-        }
         let alive = try self.hal.alive(aggregateID)
         let current = try self.hal.format(tapID)
         guard alive == 1, Self.sameFormat(asbd, current) else {
           throw ProbeError.capture("tap device disconnected or audio format changed")
         }
       } catch { failure(error) }
-      self.refreshPlayback(selected: selected)
+      self.refreshPlayback()
       self.reportOverloads()
     }
     playbackLock.withLock { monitorActive = true }
@@ -305,20 +237,15 @@ final class NativeCoreAudioCaptureDriver: CoreAudioCaptureDriver, @unchecked Sen
   /// kAudioProcessPropertyIsRunningOutput は、そのプロセスが出力ストリームの IO を動かしている
   /// （0=動かしていない、1=動かしている）ことだけを示す。実際に無音かは示さないため、
   /// 録音側は「再生している」を無音の確証にせず、待つ根拠にだけ使う。
-  /// アプリ指定では選んだ対象、PC 全体では自プロセス以外の全プロセスを見る。
+  /// 自プロセス以外の全プロセスを見る。
   /// どれも読めない場合は既定の出力機器の kAudioDevicePropertyDeviceIsRunningSomewhere で代える。
-  private func refreshPlayback(selected: [AudioObjectID]) {
+  private func refreshPlayback() {
     var value: Bool?
-    switch scope {
-    case .application:
-      value = hal.processesRunningOutput(selected)
-    case .system:
-      if let objects = try? hal.processes() {
-        let others = objects.filter { $0.pid != getpid() }.map(\.objectID)
-        value = hal.processesRunningOutput(others)
-      }
-      if value == nil { value = hal.defaultOutputRunningSomewhere() }
+    if let objects = try? hal.processes() {
+      let others = objects.filter { $0.pid != getpid() }.map(\.objectID)
+      value = hal.processesRunningOutput(others)
     }
+    if value == nil { value = hal.defaultOutputRunningSomewhere() }
     playbackLock.withLock { playback = value }
   }
 
@@ -387,19 +314,6 @@ final class NativeCoreAudioCaptureDriver: CoreAudioCaptureDriver, @unchecked Sen
       && a.mChannelsPerFrame == b.mChannelsPerFrame && a.mBitsPerChannel == b.mBitsPerChannel
   }
 
-  private func requireObjects(
-    _ selected: [AudioObjectID], pid: pid_t, family: CaptureProcessFamily.Members?
-  ) throws {
-    guard !selected.isEmpty else { throw ProbeError.capture("selected tap objects are empty") }
-    if let family { try processFamily?.verify(family) }
-    for object in selected {
-      let current = try hal.processPID(object)
-      guard family.map({ $0[current] != nil }) ?? (current == pid) else {
-        throw ProbeError.capture("tap process object identity changed")
-      }
-    }
-  }
-
   private func checked(_ status: OSStatus, _ operation: String) throws {
     guard status == noErr else {
       throw CaptureFailureGuide.coreAudioFailure(status, operation: operation)
@@ -439,9 +353,6 @@ struct NativeCoreAudioTapHAL: CoreAudioTapHAL {
   }
   func format(_ tap: AudioObjectID) throws -> AudioStreamBasicDescription {
     try value(tap, kAudioTapPropertyFormat)
-  }
-  func processPID(_ object: AudioObjectID) throws -> pid_t {
-    try value(object, kAudioProcessPropertyPID)
   }
   func alive(_ device: AudioObjectID) throws -> UInt32 {
     try value(device, kAudioDevicePropertyDeviceIsAlive)

@@ -13,7 +13,6 @@ pub mod recovery;
 #[cfg(test)]
 mod tests;
 use crate::capture_process::capture_backend;
-use crate::capture_scope::CaptureScope;
 use crate::import_state;
 pub use files::Ready;
 use mon_media::input_levels;
@@ -57,7 +56,6 @@ impl ImportExpectation {
 pub struct Request {
     pub run_id: String,
     pub microphone_uid: String,
-    pub capture_scope: CaptureScope,
     pub expected_import: ImportExpectation,
 }
 impl Request {
@@ -67,7 +65,7 @@ impl Request {
         {
             return Err("録音前テストのIDまたはマイクが不正です".into());
         }
-        self.capture_scope.validate()
+        Ok(())
     }
 }
 #[derive(Clone, Debug, Serialize)]
@@ -80,8 +78,6 @@ pub struct Snapshot {
     busy: bool,
     microphone_uid: String,
     microphone_name: Option<String>,
-    capture_scope: CaptureScope,
-    application_name: Option<String>,
     microphone: Option<files::TrackInfo>,
     system: Option<files::TrackInfo>,
     cleanup_pending: bool,
@@ -208,8 +204,6 @@ fn command_for(
         .arg("wav-v1")
         .arg("--output")
         .arg(directory)
-        .arg("--mode")
-        .arg(&request.capture_scope.mode)
         .arg("--backend")
         .arg(capture_backend())
         .arg("--scenario")
@@ -226,13 +220,6 @@ fn command_for(
         .stderr(Stdio::null());
     #[cfg(windows)]
     command.stderr(Stdio::piped());
-    if let Some(identity) = &request.capture_scope.application {
-        command
-            .arg("--pid")
-            .arg(identity.pid.to_string())
-            .arg("--application-identity")
-            .arg(serde_json::to_string(identity).map_err(|e| e.to_string())?);
-    }
     Ok(command)
 }
 #[cfg(any(target_os = "macos", windows))]
@@ -351,8 +338,6 @@ impl CaptureTests {
             busy: true,
             microphone_uid: request.microphone_uid.clone(),
             microphone_name: None,
-            capture_scope: request.capture_scope.clone(),
-            application_name: None,
             microphone: None,
             system: None,
             cleanup_pending: false,
@@ -452,7 +437,6 @@ impl CaptureTests {
         request: &Request,
         binary: &Path,
         microphone_name: Option<String>,
-        application_name: Option<String>,
         cancel: &AtomicBool,
         changed: &impl Fn(Snapshot),
     ) -> Result<Session, String> {
@@ -465,7 +449,6 @@ impl CaptureTests {
         changed(self.update(id, |run| {
             run.directory = Some(directory.clone());
             run.snapshot.microphone_name = microphone_name;
-            run.snapshot.application_name = application_name;
         })?);
         if cancelled() {
             return Err("録音前テストを取り消しました".into());

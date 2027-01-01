@@ -1,9 +1,7 @@
 #include <windows.h>
 #include <audioclient.h>
-#include <audioclientactivationparams.h>
 #include <mmdeviceapi.h>
 #include <wrl/client.h>
-#include <wrl/implements.h>
 
 #include "segmented_wave_writer.h"
 
@@ -63,60 +61,6 @@ struct CoTaskMemFreeDeleter {
 };
 using WaveFormat = std::unique_ptr<WAVEFORMATEX, CoTaskMemFreeDeleter>;
 
-class ActivationHandler final : public Microsoft::WRL::RuntimeClass<
-    Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
-    IActivateAudioInterfaceCompletionHandler,Microsoft::WRL::FtmBase> {
- public:
-  ActivationHandler() : completed_(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {
-    if (!completed_) throw std::runtime_error("could not create activation event");
-  }
-  ~ActivationHandler() { CloseHandle(completed_); }
-
-  HRESULT STDMETHODCALLTYPE ActivateCompleted(
-      IActivateAudioInterfaceAsyncOperation* operation) override {
-    HRESULT activation = E_FAIL;
-    ComPtr<IUnknown> unknown;
-    result_ = operation->GetActivateResult(&activation, unknown.GetAddressOf());
-    if (SUCCEEDED(result_)) result_ = activation;
-    if (SUCCEEDED(result_)) result_ = unknown.As(&client_);
-    SetEvent(completed_);
-    return S_OK;
-  }
-
-  HANDLE event() const { return completed_; }
-  HRESULT result() const { return result_; }
-  ComPtr<IAudioClient> client() const { return client_; }
-
- private:
-  HANDLE completed_ = nullptr;
-  HRESULT result_ = E_PENDING;
-  ComPtr<IAudioClient> client_;
-};
-
-ComPtr<IAudioClient> activate_process_loopback(DWORD process_id,bool exclude_tree=false,DWORD wait_ms=15000) {
-  AUDIOCLIENT_ACTIVATION_PARAMS activation = {};
-  activation.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
-  activation.ProcessLoopbackParams.TargetProcessId = process_id;
-  activation.ProcessLoopbackParams.ProcessLoopbackMode =
-      exclude_tree?PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE:
-        PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
-  PROPVARIANT parameters = {};
-  parameters.vt = VT_BLOB;
-  parameters.blob.cbSize = sizeof(activation);
-  parameters.blob.pBlobData = reinterpret_cast<BYTE*>(&activation);
-  auto handler = Microsoft::WRL::Make<ActivationHandler>();
-  if (!handler) throw std::runtime_error("could not create activation handler");
-  ComPtr<IActivateAudioInterfaceAsyncOperation> operation;
-  check(ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
-                                    __uuidof(IAudioClient), &parameters,
-                                    handler.Get(), operation.GetAddressOf()),
-        "ActivateAudioInterfaceAsync");
-  if (WaitForSingleObject(handler->event(), wait_ms) != WAIT_OBJECT_0)
-    throw std::runtime_error("process loopback activation timed out");
-  check(handler->result(), "process loopback activation");
-  return handler->client();
-}
-
 struct CaptureStats {
   std::uint64_t packets = 0;
   std::uint64_t frames = 0;
@@ -162,22 +106,6 @@ class CaptureStream {
     check(client_->GetMixFormat(&raw_format), "get endpoint mix format");
     format_.reset(raw_format);
     initialize(loopback ? AUDCLNT_STREAMFLAGS_LOOPBACK : 0);
-  }
-
-  void open_process(DWORD process_id) {
-    client_ = activate_process_loopback(process_id);
-    auto* raw = static_cast<WAVEFORMATEX*>(CoTaskMemAlloc(sizeof(WAVEFORMATEX)));
-    if (!raw) throw std::bad_alloc();
-    *raw = {};
-    raw->wFormatTag = WAVE_FORMAT_PCM;
-    raw->nChannels = 2;
-    raw->nSamplesPerSec = 48000;
-    raw->wBitsPerSample = 16;
-    raw->nBlockAlign = 4;
-    raw->nAvgBytesPerSec = 192000;
-    format_.reset(raw);
-    initialize(AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
-               AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY);
   }
 
   void start() {
@@ -279,11 +207,9 @@ class CaptureStream {
 
 struct Options {
   fs::path output;
-  std::wstring mode = L"system";
   std::wstring scenario = L"manual";
   std::wstring render_device;
   std::wstring microphone_device;
-  DWORD process_id = 0;
   int duration = 30;
 };
 
@@ -307,16 +233,10 @@ Options parse(int argc, wchar_t** argv) {
     if (index + 1 >= argc) throw std::runtime_error("missing value for an option");
     std::wstring value = argv[++index];
     if (option == L"--output") options.output = value;
-    else if (option == L"--mode") options.mode = value;
     else if (option == L"--scenario") options.scenario = value;
     else if (option == L"--render-device-id") options.render_device = value;
     else if (option == L"--microphone-device-id") options.microphone_device = value;
-    else if (option == L"--pid") {
-      std::uint64_t process_id = parse_decimal(value, "PID");
-      if (process_id == 0 || process_id > MAXDWORD)
-        throw std::runtime_error("PID is out of range");
-      options.process_id = static_cast<DWORD>(process_id);
-    } else if (option == L"--duration") {
+    else if (option == L"--duration") {
       std::uint64_t duration = parse_decimal(value, "duration");
       if (duration < 1 || duration > 14400)
         throw std::runtime_error("duration must be between 1 and 14400 seconds");
@@ -325,12 +245,8 @@ Options parse(int argc, wchar_t** argv) {
       throw std::runtime_error("unknown option: " + utf8(option));
     }
   }
-  if (options.output.empty() || options.duration < 1 || options.duration > 14400 ||
-      (options.mode != L"system" && options.mode != L"application") ||
-      (options.mode == L"application" && options.process_id == 0) ||
-      (options.mode == L"system" && options.process_id != 0) ||
-      (options.mode == L"application" && !options.render_device.empty())) {
-    throw std::runtime_error("invalid output, duration, mode, or PID");
+  if (options.output.empty() || options.duration < 1 || options.duration > 14400) {
+    throw std::runtime_error("invalid output or duration");
   }
   return options;
 }
@@ -378,7 +294,6 @@ int diagnostic_main(int argc, wchar_t** argv) {
       std::ofstream starting(options.output / "manifest.json", std::ios::binary);
       starting << "{\"schema_version\":1,\"state\":\"starting\","
                << "\"scenario\":\"" << json_escape(utf8(options.scenario)) << "\","
-               << "\"mode\":\"" << json_escape(utf8(options.mode)) << "\","
                << "\"duration_requested_seconds\":" << options.duration << "}\n";
       if (!starting) throw std::runtime_error("initial manifest write failed");
     }
@@ -386,11 +301,7 @@ int diagnostic_main(int argc, wchar_t** argv) {
     CaptureStream system(options.output, "system");
     microphone.open_endpoint(eCapture, eCommunications, false,
                              options.microphone_device);
-    if (options.mode == L"system") {
-      system.open_endpoint(eRender, eConsole, true, options.render_device);
-    } else {
-      system.open_process(options.process_id);
-    }
+    system.open_endpoint(eRender, eConsole, true, options.render_device);
     microphone.start();
     system.start();
     for (int elapsed = 0; elapsed < options.duration * 10; ++elapsed) {
@@ -416,10 +327,8 @@ int diagnostic_main(int argc, wchar_t** argv) {
     }
     std::ofstream manifest(options.output / "manifest.json", std::ios::binary);
     manifest << "{\"schema_version\":1,\"state\":\"saved\","
-             << "\"mode\":\"" << json_escape(utf8(options.mode)) << "\","
              << "\"scenario\":\"" << json_escape(utf8(options.scenario)) << "\","
              << "\"duration_requested_seconds\":" << options.duration << ','
-             << "\"process_id\":" << options.process_id << ','
              << "\"microphone\":";
     write_stats(manifest, microphone);
     manifest << ",\"system\":";
@@ -435,16 +344,14 @@ int diagnostic_main(int argc, wchar_t** argv) {
         std::ofstream failed(options.output / "manifest.json", std::ios::binary);
         failed << "{\"schema_version\":1,\"state\":\"failed\","
                << "\"scenario\":\"" << json_escape(utf8(options.scenario)) << "\","
-               << "\"mode\":\"" << json_escape(utf8(options.mode)) << "\","
                << "\"duration_requested_seconds\":" << options.duration << ','
-               << "\"process_id\":" << options.process_id << ','
                << "\"error\":\""
                << json_escape(error.what()) << "\"}\n";
       } catch (...) {}
     }
     if (std::string(error.what()) != "usage") std::cerr << "error: " << error.what() << '\n';
     std::cerr << "Usage: mon-windows-capture --output DIR --duration SECONDS "
-                 "--mode system|application [--pid PID] [--scenario ID] "
+                 "[--scenario ID] "
                  "[--render-device-id ID] [--microphone-device-id ID]\n";
     return 2;
   }
@@ -455,7 +362,7 @@ int wmain(int argc, wchar_t** argv) {
     if(argc>1&&std::wstring(argv[1])==L"--import-audio")return audio_import::run(argc,argv);
     for (int i=1;i<argc;++i) {
       std::wstring flag=argv[i];
-      if(flag==L"--backend"||flag==L"--list-input-devices"||flag==L"--list-capture-applications"||flag==L"--inspect-audio-state")return product::run(argc,argv);
+      if(flag==L"--backend"||flag==L"--list-input-devices"||flag==L"--inspect-audio-state")return product::run(argc,argv);
     }
     return diagnostic_main(argc,argv);
   } catch(const std::exception& error) { std::cerr<<error.what()<<std::endl;return 1; }

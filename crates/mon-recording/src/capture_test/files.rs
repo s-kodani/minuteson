@@ -1,7 +1,7 @@
-use crate::capture_scope::ApplicationIdentity;
 use mon_media::audio::{PcmFormat, VerifiedAudio};
 use mon_media::clock::{ClockChunk, ClockLayout, ClockSegment};
 use mon_media::playback::{AudioSpan, PreparedAudio};
+use mon_storage::capture_scope::ApplicationIdentity;
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::Read;
@@ -112,10 +112,6 @@ fn windows_synthetic_capture_case(scenario: &str) {
     let request = super::Request {
         run_id: uuid::Uuid::new_v4().to_string(),
         microphone_uid: "synthetic-microphone".into(),
-        capture_scope: crate::capture_scope::CaptureScope {
-            mode: "system".into(),
-            application: None,
-        },
         expected_import: super::ImportExpectation {
             token: None,
             revision: 0,
@@ -730,8 +726,7 @@ pub(super) struct Manifest {
 }
 impl Manifest {
     // This path presents a failed initialization, never accepts recorded audio.
-    // The requested owner/scope stay mandatory; an identity not yet obtained by
-    // the helper must not conceal its primary initialization error.
+    // The requested owner and the PC-wide scope stay mandatory.
     pub(super) fn failure(&self, request: &super::Request) -> Result<Option<String>, String> {
         if self.state != "failed" {
             return Ok(None);
@@ -743,21 +738,10 @@ impl Manifest {
         .contains(&u32::from(self.schema_version))
             || self.capture_test.owner_id != request.run_id
             || self.capture_test.duration_seconds != 5
-            || self.capture_mode != request.capture_scope.mode
+            || self.capture_mode != "system"
             || self.backend != crate::capture_process::capture_backend()
-            || self.target_pids
-                != request
-                    .capture_scope
-                    .application
-                    .as_ref()
-                    .map(|a| vec![a.pid])
-                    .unwrap_or_default()
-            || self
-                .target_application_identity
-                .as_ref()
-                .is_some_and(|identity| {
-                    Some(identity) != request.capture_scope.application.as_ref()
-                })
+            || !self.target_pids.is_empty()
+            || self.target_application_identity.is_some()
         {
             return Err("テストの所有または取得範囲が開始条件と一致しません".into());
         }
@@ -792,17 +776,10 @@ impl Manifest {
         .contains(&u32::from(self.schema_version))
             || self.capture_test.owner_id != request.run_id
             || self.capture_test.duration_seconds != 5
-            || self.capture_mode != request.capture_scope.mode
+            || self.capture_mode != "system"
             || self.backend != crate::capture_process::capture_backend()
-            || self.state != "starting"
-                && self.target_application_identity != request.capture_scope.application
-            || self.target_pids
-                != request
-                    .capture_scope
-                    .application
-                    .as_ref()
-                    .map(|a| vec![a.pid])
-                    .unwrap_or_default()
+            || self.target_application_identity.is_some()
+            || !self.target_pids.is_empty()
         {
             return Err("テストの所有または取得範囲が開始条件と一致しません".into());
         }

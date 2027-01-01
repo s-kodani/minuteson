@@ -143,7 +143,7 @@ final class CoreAudioCaptureTests: XCTestCase, @unchecked Sendable {
             delivered.signal()
           }, ended: { source, error in recorder.sourceEnded(source, error: error) })
       })
-    try await recorder.start(targetPID: nil)
+    try await recorder.start()
     for first in stride(from: 0, to: 16000, by: 4000) {
       try writer.append(
         lane: "microphone", epoch: 0, pcm: [Int16](repeating: 3200, count: 4000),
@@ -189,7 +189,7 @@ final class CoreAudioCaptureTests: XCTestCase, @unchecked Sendable {
             deliver: { source, sample in recorder.receive(from: source, sampleBuffer: sample) },
             ended: { source, error in recorder.sourceEnded(source, error: error) })
         })
-      try await recorder.start(targetPID: nil)
+      try await recorder.start()
       XCTAssertEqual(recorder.snapshot().systemRecovery?.state, "connected")
       driver.setStopFailure(failedStop)
       do {
@@ -208,8 +208,6 @@ final class CoreAudioCaptureTests: XCTestCase, @unchecked Sendable {
         FileManager.default.fileExists(atPath: root.appendingPathComponent("system.caf").path))
     }
   }
-  private let identity = CaptureApplicationIdentity(
-    pid: 123, bundleIdentifier: "com.example.confirmed", launchTimeUs: 1_791_100_000_000_001)
 
   private func pcm(frames: Int = 480, interleaved: Bool = true) throws -> AVAudioPCMBuffer {
     let format = try XCTUnwrap(
@@ -256,26 +254,19 @@ final class CoreAudioCaptureTests: XCTestCase, @unchecked Sendable {
       ended: ended ?? { _, _ in state.append("ended") })
   }
 
-  func testGlobalAndApplicationScopesCannotBeConfused() throws {
+  func testGlobalTapExcludesOnlyThisProcess() throws {
     let rows: [(pid: pid_t, objectID: AudioObjectID)] = [
       (123, 21), (123, 22), (456, 23), (999, 24),
     ]
-    let global = try CoreAudioTapScope.system.description(objects: rows, ownPID: 999)
+    let global = try NativeCoreAudioCaptureDriver.tapDescription(objects: rows, ownPID: 999)
     XCTAssertTrue(global.isExclusive)
     XCTAssertEqual(global.processes, [24])
     XCTAssertTrue(global.isPrivate)
     XCTAssertEqual(global.muteBehavior, .unmuted)
-    let selected = try CoreAudioTapScope.application(identity).description(
-      objects: rows, ownPID: 999)
-    XCTAssertFalse(selected.isExclusive)
-    XCTAssertEqual(selected.processes, [21, 22])
+    XCTAssertTrue(
+      try NativeCoreAudioCaptureDriver.tapDescription(objects: [], ownPID: 999).isExclusive)
     XCTAssertThrowsError(
-      try CoreAudioTapScope.application(identity).description(objects: [], ownPID: 999))
-    XCTAssertThrowsError(
-      try CoreAudioTapScope.application(identity).description(objects: [(456, 21)], ownPID: 999))
-    XCTAssertThrowsError(
-      try CoreAudioTapScope.application(identity).description(objects: rows, ownPID: 123))
-    XCTAssertTrue(try CoreAudioTapScope.system.description(objects: [], ownPID: 999).isExclusive)
+      try NativeCoreAudioCaptureDriver.tapDescription(objects: rows, ownPID: 0))
   }
 
   func testTapScopeCatalogIsBoundedAndRejectsAmbiguousObjects() {
@@ -283,7 +274,8 @@ final class CoreAudioCaptureTests: XCTestCase, @unchecked Sendable {
       [(0, 21)], [(123, 0)], [(123, 21), (456, 21)],
       (1...4097).map { (pid_t($0), AudioObjectID($0)) },
     ] {
-      XCTAssertThrowsError(try CoreAudioTapScope.system.description(objects: rows, ownPID: 9999))
+      XCTAssertThrowsError(
+        try NativeCoreAudioCaptureDriver.tapDescription(objects: rows, ownPID: 9999))
     }
   }
 
@@ -468,7 +460,7 @@ final class CoreAudioCaptureTests: XCTestCase, @unchecked Sendable {
             recorder.receive(from: source, sampleBuffer: sample)
           }, ended: { source, _ in recorder.sourceEnded(source) })
       })
-    try await recorder.start(targetPID: nil)
+    try await recorder.start()
     // Startup audio cannot be saved before the user's common test window.
     driver.emit(try sample())
     try await Task.sleep(for: .milliseconds(20))
@@ -511,7 +503,7 @@ final class CoreAudioCaptureTests: XCTestCase, @unchecked Sendable {
             recorder.receive(from: source, sampleBuffer: sample)
           }, ended: { source, error in recorder.sourceEnded(source, error: error) })
       })
-    try await recorder.start(targetPID: nil)
+    try await recorder.start()
     let reason = "tap PCM format or hardware timestamp is invalid; timeFlags=1, sampleTime=-512"
     driver.fail(ProbeError.capture(reason))
     let deadline = ContinuousClock.now.advanced(by: .seconds(2))

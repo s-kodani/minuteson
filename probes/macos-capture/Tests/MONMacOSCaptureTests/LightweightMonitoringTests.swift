@@ -269,7 +269,7 @@ final class TapChangeNotificationTests: XCTestCase {
     let hal = SilentTapHAL()
     hal.supportNotifications()
     hal.setOutputRunning(false)
-    let driver = NativeCoreAudioCaptureDriver(scope: .system, hal: hal)
+    let driver = NativeCoreAudioCaptureDriver(hal: hal)
     try driver.start(sample: { _ in }, failure: { _ in XCTFail("no failure expected") })
     let first = try await wait({ driver.playingOutput == false }, timeout: 2)
     XCTAssertTrue(first, "the first monitor read still happens at 250 ms")
@@ -300,7 +300,7 @@ final class TapChangeNotificationTests: XCTestCase {
   func testAFormatChangeNotificationReportsTheFailureWithoutWaitingForTheHeartbeat() async throws {
     let hal = SilentTapHAL()
     hal.supportNotifications()
-    let driver = NativeCoreAudioCaptureDriver(scope: .system, hal: hal)
+    let driver = NativeCoreAudioCaptureDriver(hal: hal)
     let failed = expectation(description: "format change")
     try driver.start(
       sample: { _ in },
@@ -318,7 +318,7 @@ final class TapChangeNotificationTests: XCTestCase {
   func testWithoutNotificationsTheMonitorKeepsPollingEvery250ms() async throws {
     let hal = SilentTapHAL()
     hal.setOutputRunning(false)
-    let driver = NativeCoreAudioCaptureDriver(scope: .system, hal: hal)
+    let driver = NativeCoreAudioCaptureDriver(hal: hal)
     try driver.start(sample: { _ in }, failure: { _ in })
     let reads = hal.processListReads
     try await Task.sleep(for: .milliseconds(1_300))

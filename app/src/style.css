@@ -129,6 +129,12 @@
 .action-confirmation .confirmation-impact { white-space:pre-wrap; overflow-wrap:anywhere; }
 .confirmation-target { overflow-wrap:anywhere; }
 .confirmation-lead { font-weight:600; overflow-wrap:anywhere; }
+.confirmation-details { display:grid; gap:10px; margin:16px 0; padding:14px 16px; border:1px solid var(--border); border-radius:8px; }
+.confirmation-details > div { display:grid; grid-template-columns:112px minmax(0,1fr); gap:4px 16px; }
+.confirmation-details dt { color:var(--muted); }
+.confirmation-details dd { margin:0; overflow-wrap:anywhere; }
+.confirmation-notes { margin:0 0 16px; padding-inline-start:1.25em; color:var(--muted); overflow-wrap:anywhere; }
+@media (max-width:600px) { .confirmation-details > div { grid-template-columns:minmax(0,1fr); } }
 /* With a lead, match the space above the actions to the title-to-lead space. */
 .action-confirmation:has(> .confirmation-lead) > .confirmation-actions { margin-top:24px; }
 .split-dialog .common-modal-body > label, .speaker-add-dialog .common-modal-body > label { display:grid; gap:8px; margin:12px 0; font-size:12px; }
@@ -335,10 +341,6 @@ select:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 .capture-input-selection select { max-width:100%; min-width:0; }
 .capture-input-selection p { overflow-wrap:anywhere; }
 .capture-input-selection select { font:inherit; padding:8px 10px; border:1px solid var(--input-border); border-radius:8px; }
-.capture-scope-details { margin:12px 0; padding:12px; border:1px solid var(--border); border-radius:8px; background:var(--background); }
-.capture-scope-details summary { cursor:pointer; font-size:13px; font-weight:700; }
-.capture-scope-details label { display:grid; gap:6px; margin:12px 0; font-size:12px; color:var(--secondary-text); }
-.capture-scope-details select { width:100%; }
 .estimated-speakers { display:inline-flex; flex-wrap:wrap; align-items:center; gap:6px; margin:0; vertical-align:middle; }
 .speaker-label { display:inline-flex; align-items:center; flex-wrap:wrap; gap:4px; max-width:100%; padding:3px 6px; border:1px solid currentColor; border-radius:6px; color:var(--speaker-light-fg); background:var(--speaker-light-bg); overflow-wrap:anywhere; font-size:12px; }
 .speaker-label .speaker-unset { display:inline; margin:0; color:inherit; font-size:10px; font-weight:400; }

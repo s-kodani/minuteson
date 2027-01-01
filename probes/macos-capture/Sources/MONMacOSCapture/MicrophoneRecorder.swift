@@ -36,15 +36,8 @@ final class MicrophoneRecorder: @unchecked Sendable {
   }
   private var pcmFlow: PCMFlow?
   static let pcmTimeout: Duration = .nanoseconds(CaptureCore.pcmTimeoutNanoseconds)
-  /// 通知されない変化（会議アプリが使うマイクの切り替え・通知の取りこぼし）を確かめる間隔。
-  /// Windows のマイクの再判定と同じ共通の値。
+  /// 通知を取りこぼした変化を確かめる間隔。Windows のマイクの再判定と同じ共通の値。
   static let recheckInterval: Duration = .nanoseconds(CaptureCore.retryNanoseconds)
-  private struct AutomaticCheck {
-    let devices: [CaptureInputDevice]
-    let at: ContinuousClock.Instant
-    let result: Result<InputDevices.AutomaticChoice, any Error>
-  }
-  private var automaticCheck: AutomaticCheck?
   /// 使用中の入力を最後に HAL で確かめた時点の、構成の通知の版。
   private var provenInput: (revision: UInt64, at: ContinuousClock.Instant)?
   private let lock = NSLock()
@@ -58,12 +51,8 @@ final class MicrophoneRecorder: @unchecked Sendable {
   private let retries: Bool
 
   private var requestedUID: String?
-  private let applicationIdentity: CaptureApplicationIdentity?
-  private let processFamily: CaptureProcessFamily?
   private let inputEventObserver: InputEventJournal.Observer?
   private let makeEngine: @Sendable () throws -> any MicrophoneCaptureEngine
-  private let chooseAutomatically:
-    @Sendable ([CaptureInputDevice]) throws -> InputDevices.AutomaticChoice
   private let devices: @Sendable () throws -> CaptureInputDevices
   private let permission: @Sendable () -> AVAuthorizationStatus
   /// 制御ループの heartbeat（`maintain`）が読む権限。開始時の確認とは別に、保持した値を使える。
@@ -80,14 +69,13 @@ final class MicrophoneRecorder: @unchecked Sendable {
   private var stopped = false
   private var unreceivedObservationQueued = false
   private var selectedDeviceID: AudioObjectID?
-  private var automaticSource: InputDevices.AutomaticSource?
+  /// 自動（OS の既定の入力）で機器を決めたか。固定の指定中と、決める前は false。
+  private var usesDefaultDevice = false
   private(set) var deviceUID: String?
 
   init(
     writer: any MicrophoneTrackWriter, clock: CaptureClockDomain? = nil,
     microphoneUID: String? = nil,
-    applicationIdentity: CaptureApplicationIdentity? = nil,
-    processFamily: CaptureProcessFamily? = nil,
     levelsEnabled: Bool = false, testWindow: CaptureTestWindow? = nil, retries: Bool = true,
     inputEventObserver: InputEventJournal.Observer? = nil,
     mayContinue: @escaping @Sendable () -> Bool = { true },
@@ -102,15 +90,11 @@ final class MicrophoneRecorder: @unchecked Sendable {
     requestPermission: @escaping @Sendable () async -> Bool = {
       await AVCaptureDevice.requestAccess(for: .audio)
     },
-    heartbeatPermission: (@Sendable () -> AVAuthorizationStatus)? = nil,
-    automaticChoice: (@Sendable ([CaptureInputDevice]) throws -> InputDevices.AutomaticChoice)? =
-      nil
+    heartbeatPermission: (@Sendable () -> AVAuthorizationStatus)? = nil
   ) {
     self.writer = writer
     self.clock = clock
     self.requestedUID = microphoneUID
-    self.applicationIdentity = applicationIdentity
-    self.processFamily = processFamily
     self.levelsEnabled = levelsEnabled
     self.testWindow = testWindow
     self.retries = retries && clock != nil && testWindow == nil
@@ -123,11 +107,6 @@ final class MicrophoneRecorder: @unchecked Sendable {
     self.permission = permission
     self.requestPermission = requestPermission
     self.heartbeatPermission = heartbeatPermission ?? permission
-    self.chooseAutomatically =
-      automaticChoice ?? {
-        try InputDevices.automaticChoice(
-          from: $0, application: applicationIdentity, processFamily: processFamily)
-      }
     stats.clockCapacity = writer.clockCapacity
   }
 
@@ -150,16 +129,14 @@ final class MicrophoneRecorder: @unchecked Sendable {
     }
     let selected: CaptureInputDevice
     do {
-      let available = try devices().devices
-      let automatic = try requestedUID == nil ? automaticDevice(from: available) : nil
-      selected = try automatic?.device ?? InputDevices.choose(requestedUID, from: available)
+      selected = try InputDevices.choose(requestedUID, from: devices().devices)
       try lock.withLock {
         guard !stopped, !initialPreparationCancelled, mayContinue() else {
           throw ProbeError.capture("microphone device discovery is obsolete")
         }
         try recovery?.retarget(selected.uid)
         deviceUID = selected.uid
-        automaticSource = automatic?.source
+        usesDefaultDevice = requestedUID == nil
       }
     } catch {
       suspend(.metadataUnavailable, unavailable: true)
@@ -250,8 +227,7 @@ final class MicrophoneRecorder: @unchecked Sendable {
       mayContinue()
     else { throw ProbeError.capture("microphone selection is not active") }
     requestedUID = uid
-    automaticCheck = nil
-    if uid != nil { lock.withLock { automaticSource = nil } }
+    if uid != nil { lock.withLock { usesDefaultDevice = false } }
   }
 
   func selectionStatus(owner: String, revision: Int64, requestRevision: Int64) throws
@@ -266,40 +242,18 @@ final class MicrophoneRecorder: @unchecked Sendable {
       if requestedUID != nil {
         source = requestedUID == deviceUID ? "fixed" : "pending"
         fallbackReason = nil
+      } else if usesDefaultDevice {
+        source = "systemDefault"
+        fallbackReason = "mon_direct_recording"
       } else {
-        switch automaticSource {
-        case .application:
-          source = "application"
-          fallbackReason = nil
-        case .systemDefault(let reason):
-          source = "systemDefault"
-          fallbackReason = reason
-        case nil:
-          source = "pending"
-          fallbackReason = nil
-        }
+        source = "pending"
+        fallbackReason = nil
       }
       return MicrophoneSelectionStatus(
         ownerId: owner, revision: revision, requestRevision: requestRevision,
         mode: requestedUID == nil ? "automatic" : "fixed", deviceUID: deviceUID,
         source: source, fallbackReason: fallbackReason)
     }
-  }
-
-  /// 全プロセスの列挙を伴うため、機器一覧（HAL の通知で作り直される）が変わらない間は
-  /// `recheckInterval` まで前の判定を使う。呼ぶのは開始処理と制御ループだけ。
-  private func automaticDevice(from devices: [CaptureInputDevice]) throws
-    -> InputDevices.AutomaticChoice
-  {
-    let now = controlNow()
-    if let last = automaticCheck, last.devices == devices,
-      now < last.at.advanced(by: Self.recheckInterval)
-    {
-      return try last.result.get()
-    }
-    let result = Result { try chooseAutomatically(devices) }
-    automaticCheck = AutomaticCheck(devices: devices, at: now, result: result)
-    return try result.get()
   }
 
   private func configure(_ selected: CaptureInputDevice) throws {
@@ -797,16 +751,14 @@ final class MicrophoneRecorder: @unchecked Sendable {
       // No device metadata was available at explicit start. Discovery may
       // recover, but this heartbeat must never request OS permission.
       do {
-        let available = try devices().devices
-        let automatic = try requestedUID == nil ? automaticDevice(from: available) : nil
-        let selected = try automatic?.device ?? InputDevices.choose(requestedUID, from: available)
+        let selected = try InputDevices.choose(requestedUID, from: devices().devices)
         try lock.withLock {
           guard !stopped, !initialPreparationCancelled, recovery != nil else {
             throw ProbeError.capture("microphone preparation is obsolete")
           }
           try recovery?.retarget(selected.uid)
           deviceUID = selected.uid
-          automaticSource = automatic?.source
+          usesDefaultDevice = requestedUID == nil
         }
       } catch { return }
     }
@@ -828,9 +780,8 @@ final class MicrophoneRecorder: @unchecked Sendable {
     }
     let desired: CaptureInputDevice
     do {
-      let automatic = try requestedUID == nil ? automaticDevice(from: report.devices) : nil
-      desired = try automatic?.device ?? InputDevices.choose(requestedUID, from: report.devices)
-      lock.withLock { automaticSource = automatic?.source }
+      desired = try InputDevices.choose(requestedUID, from: report.devices)
+      lock.withLock { usesDefaultDevice = requestedUID == nil }
     } catch {
       let known = report.devices.filter { $0.uid == uid }
       suspend(

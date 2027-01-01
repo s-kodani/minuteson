@@ -3,10 +3,6 @@ pub(super) fn request() -> Request {
     Request {
         run_id: uuid::Uuid::new_v4().to_string(),
         microphone_uid: "USB input/名前 with spaces".into(),
-        capture_scope: CaptureScope {
-            mode: "system".into(),
-            application: None,
-        },
         expected_import: ImportExpectation {
             token: None,
             revision: 0,
@@ -316,16 +312,8 @@ fn test_exit_seal_rechecks_pending_tests_and_blocks_late_capture_until_abort() {
     assert!(controller.seal_exit().is_err());
 }
 #[test]
-fn test_start_command_fixes_uid_owner_stop_parent_and_application_instance() {
-    let mut r = request();
-    r.capture_scope = CaptureScope {
-        mode: "application".into(),
-        application: Some(crate::capture_scope::ApplicationIdentity {
-            pid: 123,
-            bundle_identifier: "com.example.browser".into(),
-            launch_time_us: 1791100000000001,
-        }),
-    };
+fn test_start_command_fixes_uid_owner_and_stop_parent() {
+    let r = request();
     let cmd = command(
         std::path::Path::new("/fake/helper"),
         std::path::Path::new("/fake/private"),
@@ -340,7 +328,6 @@ fn test_start_command_fixes_uid_owner_stop_parent_and_application_instance() {
         ("--capture-format", "wav-v1"),
         ("--microphone-uid", r.microphone_uid.as_str()),
         ("--five-second-test", r.run_id.as_str()),
-        ("--pid", "123"),
     ] {
         let i = args.iter().position(|a| a == key).unwrap();
         assert_eq!(args[i + 1], value);
@@ -348,14 +335,10 @@ fn test_start_command_fixes_uid_owner_stop_parent_and_application_instance() {
     assert!(!args
         .iter()
         .any(|a| a == "--until-stopped" || a == "--duration"));
-    let i = args
-        .iter()
-        .position(|a| a == "--application-identity")
-        .unwrap();
-    assert_eq!(
-        serde_json::from_str::<crate::capture_scope::ApplicationIdentity>(&args[i + 1]).unwrap(),
-        r.capture_scope.application.unwrap()
-    );
+    // 録音の範囲は常に PC 全体で、対象を選ぶ引数は渡さない。
+    for flag in ["--mode", "--pid", "--application-identity"] {
+        assert!(!args.iter().any(|a| a == flag), "{flag}");
+    }
 }
 #[test]
 fn test_import_confirmation_rejects_new_targets_and_unconfirmed_work() {

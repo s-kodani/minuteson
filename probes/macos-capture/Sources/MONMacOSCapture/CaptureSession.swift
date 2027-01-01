@@ -89,7 +89,6 @@ enum CaptureSession {
       try CaptureTestLease.requireInherited(
         descriptor: descriptor, output: options.output, owner: owner)
     }
-    if let identity = options.applicationIdentity { try CaptureApplications.current(identity) }
     if FileManager.default.fileExists(atPath: options.output.path) {
       let contents = try FileManager.default.contentsOfDirectory(atPath: options.output.path)
       guard contents.isEmpty else {
@@ -118,9 +117,7 @@ enum CaptureSession {
     let testWindow = try options.captureTestOwner.map { try CaptureTestWindow(ownerId: $0) }
     let inputEvents =
       options.publishesInputStatus
-      ? try InputEventJournal(
-        output: options.output, owner: options.inputLevelOwner!,
-        supportsSystem: !options.usesStandaloneTapProbe) : nil
+      ? try InputEventJournal(output: options.output, owner: options.inputLevelOwner!) : nil
     let journalStatus = try inputEvents.map {
       try InputJournalStatusPublisher(
         output: options.output, owner: options.inputLevelOwner!, initial: $0.persistence())
@@ -168,7 +165,6 @@ enum CaptureSession {
     let systemStopRequest = options.output.appendingPathComponent("stop.request")
     let systemParentPID = options.parentPID
     let systemControlled = options.stopOnFile
-    let processFamily = options.applicationIdentity.map { CaptureProcessFamily(root: $0) }
     // 音声パケットごとに stat と kill を呼ばない。制御ループが確認した結果を読む。
     let stopMonitor = StopMonitor {
       !systemControlled
@@ -180,8 +176,6 @@ enum CaptureSession {
         ?? ContinuousMicrophoneFile(options.output.appendingPathComponent("microphone.caf")),
       clock: clock,
       microphoneUID: options.microphoneUID,
-      applicationIdentity: options.applicationIdentity,
-      processFamily: processFamily,
       levelsEnabled: options.inputLevelOwner != nil,
       testWindow: testWindow, retries: options.recoversInputs,
       inputEventObserver: inputEvents?.observer(.microphone),
@@ -197,23 +191,14 @@ enum CaptureSession {
       levelsEnabled: options.inputLevelOwner != nil, testWindow: testWindow,
       retries: options.recoversInputs, backend: options.backend,
       mayContinue: { stopMonitor.mayContinue() },
-      inputEventObserver: inputEvents?.observer(.system), processFamily: processFamily)
-    // 単独のタップの計測（`--duration` と `--pid`）だけが使う。
-    let tap = CoreAudioTapRecorder(
-      outputURL: options.output.appendingPathComponent("system.caf"),
-      levelsEnabled: options.inputLevelOwner != nil)
+      inputEventObserver: inputEvents?.observer(.system))
     var telemetry: CaptureTelemetryPublisher?
     let journalPublisher = GatedPublisher<InputJournalPersistence>()
     defer { telemetry?.stop() }
     var manifest = Manifest(
       schemaVersion: options.writesWav ? 5 : 4,
       scenario: options.scenario,
-      captureMode: options.mode,
       backend: options.backend,
-      targetPID: options.targetPIDs.first,
-      targetPIDs: options.targetPIDs,
-      targetApplicationName: nil,
-      targetBundleIdentifier: nil,
       startedAtUTC: ISO8601DateFormatter().string(from: Date()),
       requestedDurationSeconds: options.duration,
       osVersion: ProcessInfo.processInfo.operatingSystemVersionString,
@@ -243,14 +228,10 @@ enum CaptureSession {
       func prepareSystem() async throws {
         if keepsAvailableInput {
           _ = await InitialCapturePreparation.run(
-            operation: {
-              try await system.start(
-                targetPID: options.targetPIDs.first,
-                applicationIdentity: options.applicationIdentity)
-            }, cancel: { system.cancelInitialPreparation() })
+            operation: { try await system.start() },
+            cancel: { system.cancelInitialPreparation() })
         } else {
-          try await system.start(
-            targetPID: options.targetPIDs.first, applicationIdentity: options.applicationIdentity)
+          try await system.start()
         }
       }
       if options.startsSystemBeforeMicrophone { try await prepareSystem() }
@@ -262,14 +243,7 @@ enum CaptureSession {
       }
       manifest.microphoneDeviceUID = mic.deviceUID
       manifest.microphone = mic.snapshot()
-      if options.usesStandaloneTapProbe {
-        try tap.start(targetPIDs: options.targetPIDs)
-      } else {
-        if !options.startsSystemBeforeMicrophone { try await prepareSystem() }
-        manifest.targetApplicationIdentity = options.applicationIdentity
-        manifest.targetApplicationName = system.targetApplicationName
-        manifest.targetBundleIdentifier = system.targetBundleIdentifier
-      }
+      if !options.startsSystemBeforeMicrophone { try await prepareSystem() }
       manifest.state = "recording"
       if testWindow != nil,
         FileManager.default.fileExists(
@@ -290,11 +264,10 @@ enum CaptureSession {
       manifest.captureTest = testWindow?.metadata()
       try write(manifest, using: manifestFile)
       if let owner = options.inputLevelOwner {
-        let standalone = options.usesStandaloneTapProbe
         telemetry = CaptureTelemetryPublisher(
           output: options.output, levels: .standardOutput(), owner: owner,
           publishesStatus: options.publishesInputStatus,
-          snapshots: { (mic.snapshot(), standalone ? tap.snapshot() : system.snapshot()) },
+          snapshots: { (mic.snapshot(), system.snapshot()) },
           journal: {
             // 履歴の状態は、変化したときと heartbeat（500 ms）だけ書く。
             if let inputEvents, let journalStatus {
@@ -377,14 +350,14 @@ enum CaptureSession {
               }
             }
           }
-          if !options.usesStandaloneTapProbe { system.maintain() }
+          system.maintain()
           if liveWav != nil, let now = PCMInputLevel.nowNanoseconds() {
             mic.observeUnreceived(at: now)
             system.observeUnreceived(at: now)
             manifest.singleWav = liveWav?.snapshot()
           }
           let microphone = mic.snapshot()
-          let systemStats = options.usesStandaloneTapProbe ? tap.snapshot() : system.snapshot()
+          let systemStats = system.snapshot()
           try microphone.requireWritable()
           try systemStats.requireWritable()
           if microphone.microphoneRecovery != manifest.microphone.microphoneRecovery
@@ -406,23 +379,21 @@ enum CaptureSession {
         }
         let deadline = ContinuousClock.now.advanced(by: .seconds(duration))
         while ContinuousClock.now < deadline {
-          if !options.usesStandaloneTapProbe { system.maintain() }
+          system.maintain()
           try mic.snapshot().requireWritable()
-          try (options.usesStandaloneTapProbe ? tap.snapshot() : system.snapshot())
-            .requireWritable()
+          try system.snapshot().requireWritable()
           try await Task.sleep(for: .milliseconds(100))
         }
       }
       telemetry?.stop()
       testWindow?.finish(at: PCMInputLevel.nowNanoseconds())
       let systemClosure = try await stopInputs(microphone: mic) {
-        // 製品の録音は単独のタップを使わない（`--capture-format` が拒否する）。
         if options.publishesInputStatus { return try await system.stopRecording() }
-        if options.usesStandaloneTapProbe { try tap.stop() } else { try await system.stop() }
+        try await system.stop()
         return nil
       }
       let micStats = mic.snapshot()
-      let systemStats = options.usesStandaloneTapProbe ? tap.snapshot() : system.snapshot()
+      let systemStats = system.snapshot()
       manifest.microphone = micStats
       manifest.system = systemStats
       if let liveWav {
@@ -491,7 +462,7 @@ enum CaptureSession {
       testWindow?.finish(at: PCMInputLevel.nowNanoseconds())
       do {
         _ = try await stopInputs(microphone: mic) {
-          if options.usesStandaloneTapProbe { try tap.stop() } else { try await system.stop() }
+          try await system.stop()
           return nil
         }
       } catch { manifest.errors.append(String(describing: error)) }
@@ -516,7 +487,7 @@ enum CaptureSession {
     manifest.captureTest = testWindow?.metadata()
     if manifest.state != "saved" {
       manifest.microphone = mic.snapshot()
-      manifest.system = options.usesStandaloneTapProbe ? tap.snapshot() : system.snapshot()
+      manifest.system = system.snapshot()
     } else if let testWindow {
       manifest.captureTest = testWindow.metadata(
         firstSavedCaptureNanoseconds: [
