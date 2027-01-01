@@ -168,7 +168,7 @@ struct CaptureSession {
     EndpointCursor synthetic_primary,synthetic_delayed;
     const bool synthetic_endpoints=s.synthetic&&(s.scenario=="endpoint-switch-late"||s.scenario=="endpoint-continuity");
     auto emit_synthetic=[&](CapturePacket packet){system.append(packet.samples.data(),packet.frames,packet.time,packet.position,packet.flags,packet.arrival);};
-    std::uint64_t revision=0,selection_revision=0,last_diagnostics=0,reported_estimates=0;std::uint64_t start=s.test&&!s.synthetic?0:qpc();
+    std::uint64_t revision=0,selection_revision=0,last_diagnostics=0,last_space_check=0,reported_estimates=0;std::uint64_t start=s.test&&!s.synthetic?0:qpc();
     if(s.test&&start){mic.holding_for_window=system.holding_for_window=false;mic.window_start=system.window_start=start;mic.window_end=system.window_end=start+50000000ULL;}
     manifest["state"]=s.test&&!start?"starting":"recording";manifest["microphoneDeviceUID"]=selected.empty()?Json(nullptr):Json(selected);
     if(s.test&&start)manifest["captureTest"]=Json{{"ownerId",s.owner},{"durationSeconds",5},{"windowStartNs",start*100},{"windowEndNs",start*100+5000000000ULL},{"firstSavedCaptureNs",nullptr},{"completed",false}};
@@ -264,9 +264,15 @@ struct CaptureSession {
         for(unsigned index=0;index<2;++index)advance_frontier(*live_wav,index?system:mic,index,quiet_now,idle_through,system_quiet);
         live_wav->drain(static_cast<std::int64_t>(now*100));
       }
+      // The five-second test checks the free space every second.
+      if(s.test&&(!last_space_check||qpc()-last_space_check>=10000000)){
+        ULARGE_INTEGER available{};if(!GetDiskFreeSpaceExW(s.output.c_str(),&available,nullptr,nullptr))throw std::runtime_error("保存先の空き容量を確認できません。確定済みの音声は保持しています");if(available.QuadPart<16ULL*1024*1024)throw std::runtime_error("保存先の空き容量が不足しています。確定済みの原音声は保持しています");
+        last_space_check=qpc();
+      }
+      // Nothing reads the clock diagnostics during a recording: write them every 10 s, and
+      // at once when the first packet time is estimated. Stop and failure write them again.
       const auto estimates=mic.clock.estimated_packets+system.clock.estimated_packets;
-      if(!last_diagnostics||qpc()-last_diagnostics>=10000000||(estimates&&!reported_estimates)){
-        if(s.test){ULARGE_INTEGER available{};if(!GetDiskFreeSpaceExW(s.output.c_str(),&available,nullptr,nullptr))throw std::runtime_error("保存先の空き容量を確認できません。確定済みの音声は保持しています");if(available.QuadPart<16ULL*1024*1024)throw std::runtime_error("保存先の空き容量が不足しています。確定済みの原音声は保持しています");}
+      if(!last_diagnostics||qpc()-last_diagnostics>=100000000||(estimates&&!reported_estimates)){
         diagnostics("recording",nullptr);last_diagnostics=qpc();reported_estimates=estimates;
       }
       if(GetTickCount64()>=next_status){
