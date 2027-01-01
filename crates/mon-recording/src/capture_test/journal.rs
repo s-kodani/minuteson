@@ -257,7 +257,7 @@ fn payload_identity(path: &Path) -> Result<Option<Identity>, String> {
 impl Registry {
     pub(super) fn open(app_data: &Path) -> Result<Arc<Self>, String> {
         let parent = app_data.canonicalize().map_err(|e| e.to_string())?;
-        let root = parent.join(".mon-capture-tests");
+        let root = parent.join(mon_native::layout::CAPTURE_TESTS);
         let new = match std::fs::DirBuilder::new().mode(0o700).create(&root) {
             Ok(()) => true,
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => false,

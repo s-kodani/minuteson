@@ -71,7 +71,7 @@ pub(super) struct Quiet {
 }
 impl Registry {
     pub(super) fn open(app_data: &Path) -> Result<Arc<Self>, String> {
-        let root = app_data.join(".mon-capture-tests-windows-v1");
+        let root = app_data.join(mon_native::layout::CAPTURE_TESTS_WINDOWS);
         let fresh = match std::fs::create_dir(&root) {
             Ok(()) => true,
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,

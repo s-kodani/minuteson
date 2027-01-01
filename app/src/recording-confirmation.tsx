@@ -28,7 +28,6 @@ export function useRecordingConfirmation(origin: "main" | "recorder" | null) {
   const refresh=async()=>{if(observationRef.current)await observationRef.current.refresh();else accept(await readRef.current());};
   useEffect(()=>{
     mounted.current=true;if(!isTauri())return;
-    let disposed=false; const stops:(()=>void)[]=[];
     const observation = observeSnapshots<RecordingDecision>({
       read: () => readRef.current(),
       subscribe: read => listen<RecordingDecision>("recording-confirmation-changed", event => read(event.payload)),
@@ -36,8 +35,7 @@ export function useRecordingConfirmation(origin: "main" | "recorder" | null) {
       intervalMs: 500, recoveryOnly: true, schedule: browserSchedule, focus: browserFocus,
     });
     observationRef.current=observation;
-    if(origin)void listen<string>("recording-confirmation-request-error",event=>{if(!disposed&&typeof event.payload==="string")setError(event.payload);}).then(stop=>{if(disposed)stop();else stops.push(stop);}).catch(cause=>{if(!disposed)setReadError(String(cause));});
-    return()=>{disposed=true;mounted.current=false;observationRef.current=null;observation.stop();stops.forEach(stop=>stop());};
+    return()=>{mounted.current=false;observationRef.current=null;observation.stop();};
   },[]);
   useEffect(()=>{
     if(snapshot?.phase!=="cancelled"||snapshot.origin!==origin||!opener.current)return;

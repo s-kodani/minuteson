@@ -56,6 +56,7 @@ impl Fixture {
             )
             .unwrap();
     }
+    #[cfg(test)]
     pub(super) fn control(&self) -> PathBuf {
         self.bootstrap
             .config

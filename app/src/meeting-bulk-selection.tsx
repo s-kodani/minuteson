@@ -24,14 +24,15 @@ type Stage =
 
 const noRows = new Map<string, MeetingDeletionAvailability>();
 
-export function useMeetingBulkSelection({ actions, visibleIds }: { actions: MeetingBulkActions; visibleIds: readonly string[] }) {
+export function useMeetingBulkSelection({ actions, visibleIds, hidden }: { actions: MeetingBulkActions; visibleIds: readonly string[]; hidden: boolean }) {
   const { rows } = actions;
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [stage, setStage] = useState<Stage | null>(null);
   const [done, setDone] = useState<{ id: number; message: string } | null>(null);
-  const [availability, setAvailability] = useState<{ rows: Map<string, MeetingDeletionAvailability>; error: string; key: string }>({ rows: noRows, error: "", key: "" });
-  const [reads, setReads] = useState(0);
+  const [availability, setAvailability] = useState<{ rows: Map<string, MeetingDeletionAvailability>; error: string; generation: string }>({ rows: noRows, error: "", generation: "" });
+  const [rechecks, setRechecks] = useState(0);
+  const recheck = () => setRechecks(count => count + 1);
   const latest = useRef(actions); latest.current = actions;
   const abort = useRef<AbortController | null>(null);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -42,20 +43,28 @@ export function useMeetingBulkSelection({ actions, visibleIds }: { actions: Meet
   // 削除できるかは、見えている会議と、選んだ会議だけを確かめる。
   const ids = useMemo(() => rows.filter(row => visible.has(row.id) || selected.has(row.id)).map(row => row.id), [rows, visible, selected]);
   const key = JSON.stringify(ids);
+  // 確かめた結果は、会議の一覧が変わるか recheck するまで使い回し、まだ結果のない会議だけを問い合わせる。
+  // recheck は、選択の開始、画面に戻ったとき、会議の画面を開いたとき、一括の処理の後、再確認で行う。
+  const generation = JSON.stringify([rechecks, rows.map(row => [row.id, row.hasAudio])]);
+  const checked = availability.generation === generation && !availability.error ? availability.rows : noRows;
 
   useEffect(() => {
-    if (!selecting || running || !isTauri() || ids.length === 0) return;
+    if (!selecting) return;
+    window.addEventListener("focus", recheck);
+    return () => window.removeEventListener("focus", recheck);
+  }, [selecting]);
+  useEffect(() => { if (hidden) recheck(); }, [hidden]);
+  useEffect(() => {
+    if (!selecting || running || hidden || !isTauri()) return;
+    const missing = ids.filter(id => !checked.has(id));
+    if (missing.length === 0) return;
     let disposed = false;
-    const read = () => {
-      void invoke("get_meeting_deletion_availability", { meetingIds: ids }).then(value => {
-        const parsed = parseMeetingDeletionAvailability(value, ids);
-        if (!disposed) setAvailability({ rows: new Map(parsed.map(row => [row.meetingId, row])), error: "", key });
-      }).catch(cause => { if (!disposed) setAvailability({ rows: noRows, error: `削除できる状態を確認できません：${String(cause)}`, key }); });
-    };
-    read();
-    window.addEventListener("focus", read);
-    return () => { disposed = true; window.removeEventListener("focus", read); };
-  }, [selecting, running, key, reads]);
+    void invoke("get_meeting_deletion_availability", { meetingIds: missing }).then(value => {
+      const parsed = parseMeetingDeletionAvailability(value, missing);
+      if (!disposed) setAvailability({ rows: new Map([...checked, ...parsed.map(row => [row.meetingId, row] as const)]), error: "", generation });
+    }).catch(cause => { if (!disposed) setAvailability({ rows: noRows, error: `削除できる状態を確認できません：${String(cause)}`, generation }); });
+    return () => { disposed = true; };
+  }, [selecting, running, hidden, key, generation]);
 
   // 一覧が変わった直後は、読み直しが終わるまで前回の結果を使う（選択が一瞬外れて見えないように）。
   const reasonOf = (id: string): string | null => {
@@ -77,7 +86,7 @@ export function useMeetingBulkSelection({ actions, visibleIds }: { actions: Meet
   const gateOf = (kind: BulkKind) => actions.gate(kind);
 
   const exit = () => { setSelecting(false); setSelected(new Set()); setStage(null); queueMicrotask(() => toggle.current?.focus()); };
-  const begin = () => { setSelecting(true); setSelected(new Set()); setDone(null); };
+  const begin = () => { setSelecting(true); setSelected(new Set()); setDone(null); recheck(); };
   const setOne = (id: string, on: boolean) => setSelected(previous => { const next = new Set(previous); if (on) next.add(id); else next.delete(id); return next; });
   const setAll = (on: boolean) => setSelected(previous => selectAllVisible(previous, rows, visible, reasonOf, on));
   const targets = (kind: BulkKind) => kind === "delete" ? summary.chosen : summary.audioTargets;
@@ -94,7 +103,7 @@ export function useMeetingBulkSelection({ actions, visibleIds }: { actions: Meet
     } catch (cause) {
       result = { succeeded: [], failures: [], notStarted: items, stoppedReason: String(cause) };
     }
-    setReads(count => count + 1);
+    recheck();
     if (result.failures.length === 0 && result.notStarted.length === 0) {
       setDone({ id: Date.now(), message: kind === "delete" ? `${items.length}件の会議を削除しました。この操作は取り消せません。` : `${items.length}件の会議の音声だけを削除しました。文字起こし・議事録・下書きは保持しています。` });
       exit();
@@ -120,7 +129,7 @@ export function useMeetingBulkSelection({ actions, visibleIds }: { actions: Meet
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [selecting, !!stage]);
-  const retry = () => { setAvailability(now => ({ ...now, error: "" })); setReads(count => count + 1); };
+  const retry = () => { setAvailability(now => ({ ...now, error: "" })); recheck(); };
 
   return { selecting, selected, stage, done, toggle, noteId, error: availability.error, retry, begin, exit, reasonOf, audioNote, setOne, setAll,
     allOn, someOn, selectableCount: selectable.length, summary, gateOf, targets, open, start, stop, close };

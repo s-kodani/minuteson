@@ -116,6 +116,7 @@ impl Review {
 
     /// Stable input evidence for a qualified native move, not IPC authority.
     /// Fresh Summary comparison and explicit consent remain mandatory.
+    #[cfg(any(test, feature = "test-support", target_os = "macos"))]
     pub fn content_hash(&self) -> Result<String, String> {
         let generations = self
             .prefixes
@@ -129,6 +130,7 @@ impl Review {
         .map_err(|e| e.to_string())?;
         Ok(mon_core::hash::sha256_hex(&proof))
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn input_hash(&self) -> Result<String, String> {
         input_hash(&self.summary.review_hash, self.origin, &self.prefixes)
     }
@@ -297,6 +299,7 @@ impl Storage {
     /// Read-only recapture across source retirement, only behind the held
     /// native snapshot. Public review/recovery still requires writable data.
     #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn inspect_partial_for_relocation(
         &self,
         snapshot: &super::super::backup::relocation::NativeSnapshot<'_>,

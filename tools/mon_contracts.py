@@ -382,6 +382,125 @@ def products(root=ROOT):
             root / "app/src/generated/commands.ts": typescript_commands(commands)}
 
 
+# Event names are written on both sides, so every name sent by the native side must
+# be listened for by a screen, and the other way round.
+_EMIT_METHODS = {"emit": 0, "emit_str": 0, "emit_filter": 0, "emit_str_filter": 0, "emit_to": 1, "emit_str_to": 1}
+# Calls that pass a name on in a variable: (file, call, argument) -> why it is safe.
+# Any other call of this kind fails the check.
+NATIVE_FORWARDERS = {
+    ("analysis_worker/job_context.rs", "emit", "event"): "JobContext::emit: its context.emit(\"...\") callers are read",
+    ("analysis_worker.rs", "emit", "event"): "body of emit_as: its emit_as(...) callers are read",
+    ("analysis_worker.rs", "emit_as", "event"): "job_event picks one of this file's &str constants: all of them are read",
+}
+SCREEN_FORWARDERS = {
+    ("native-snapshots.ts", "event"): "subscribeInvalidations: the arrays its callers pass are read",
+    ("main.tsx", "event"): "the on() helper: its on(\"...\") callers are read",
+    ("residency-notifications.tsx", "name"): "the subscribe() helper: its subscribe(\"...\") callers are read",
+    ("transcript.tsx", "event"): "mapped over the array written just before .map, which is read",
+    ("window-titlebar.tsx", "TauriEvent.WINDOW_FOCUS"): "Tauri's own window event, not sent by this app",
+}
+_SCRIPT_COMMENTS = re.compile(r'''("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|//[^\n]*|/\*.*?\*/''', re.S)
+_LISTEN = re.compile(r'(?<![\w$])(listen|once|on|subscribe)\s*(?:<[^()]*>)?\s*\(\s*(?:"([^"]*)"|([A-Za-z_$][\w$.]*))')
+_LISTEN_ARRAYS = (re.compile(r'(?<!function )subscribeInvalidations\s*\(\s*\[([^\]]*)\]'),
+                  re.compile(r'\[([^\]]*)\]\s*\.map\(\s*\w+\s*=>\s*listen\b'))
+_INVALIDATIONS_VARIABLE = re.compile(r'(?<!function )subscribeInvalidations\s*\(\s*(?!\[)')
+
+
+def _arguments(tokens):
+    """Top-level arguments; `<` and `>` are left alone so closures and comparisons parse."""
+    depth, result, current = 0, [], []
+    for token in tokens:
+        depth += (token in ("(", "[", "{")) - (token in (")", "]", "}"))
+        if token == "," and not depth:
+            result.append(current)
+            current = []
+        else:
+            current.append(token)
+    return result + [current] if current else result
+
+
+def native_events(sources, forwarders):
+    """Names the Rust code sends, as {name: file}, and the problems found."""
+    files = {path.relative_to(sources).as_posix(): rust_tokens(path.read_text(encoding="utf8"))
+             for path in sorted(sources.rglob("*.rs"))}
+    constants = {}
+    for name, tokens in files.items():
+        constants[name] = {}
+        for index, token in enumerate(tokens):
+            if token == "const" and tokens[index + 2:index + 4] == [":", "&"]:
+                value = next((t for t in tokens[index + 4:index + 7] if t.startswith('"')), None)
+                if value:
+                    constants[name][tokens[index + 1]] = value[1:-1]
+    every_constant = {key: value for found in constants.values() for key, value in found.items()}
+    sent, used, errors = {}, set(), []
+    for file, tokens in files.items():
+        for index, call in enumerate(tokens[:-1]):
+            if tokens[index + 1] != "(":
+                continue
+            if call in _EMIT_METHODS and tokens[index - 1] == ".":
+                position = _EMIT_METHODS[call]
+            elif call == "emit_as" and tokens[index - 1] != "fn":
+                position = 1
+            else:
+                continue
+            arguments = _arguments(tokens[index + 2:group_end(tokens, index + 1)])
+            argument = "".join(arguments[position]).lstrip("&") if position < len(arguments) else ""
+            if argument.startswith('"'):
+                sent.setdefault(argument[1:-1], file)
+            elif argument in every_constant:
+                sent.setdefault(constants[file].get(argument, every_constant[argument]), file)
+            elif (file, call, argument) in forwarders:
+                used.add((file, call, argument))
+                if call == "emit_as":
+                    for value in constants[file].values():
+                        sent.setdefault(value, file)
+            else:
+                errors.append(f"event name in a variable: app/src-tauri/src/{file}: {call}({argument}); "
+                              "write the name there or list the forwarder with its reason")
+    errors += [f"unused forwarder entry: {key}" for key in forwarders if key not in used]
+    return sent, errors
+
+
+def screen_events(sources, forwarders):
+    """Names the screens listen for, as {name: file}, and the problems found."""
+    heard, used, errors = {}, set(), []
+    for path in sorted([*sources.rglob("*.ts"), *sources.rglob("*.tsx")]):
+        file = path.relative_to(sources).as_posix()
+        if file.startswith("generated/"):
+            continue
+        text = _SCRIPT_COMMENTS.sub(lambda match: match[1] or " ", path.read_text(encoding="utf8"))
+        for call, literal, variable in _LISTEN.findall(text):
+            if literal:
+                heard.setdefault(literal, file)
+            elif call in ("listen", "once"):
+                if (file, variable) in forwarders:
+                    used.add((file, variable))
+                else:
+                    errors.append(f"event name in a variable: app/src/{file}: {call}({variable}); "
+                                  "write the name there or list the forwarder with its reason")
+        for pattern in _LISTEN_ARRAYS:
+            for group in pattern.findall(text):
+                for literal in re.findall(r'"([^"]*)"', group):
+                    heard.setdefault(literal, file)
+        if _INVALIDATIONS_VARIABLE.search(text):
+            errors.append(f"app/src/{file}: pass subscribeInvalidations an array of literal names")
+    errors += [f"unused forwarder entry: {key}" for key in forwarders if key not in used]
+    return heard, errors
+
+
+def check_events(root=ROOT, native_forwarders=NATIVE_FORWARDERS, screen_forwarders=SCREEN_FORWARDERS):
+    sent, errors = native_events(root / "app/src-tauri/src", native_forwarders)
+    heard, more = screen_events(root / "app/src", screen_forwarders)
+    # Names with "://" are Tauri's own events.
+    errors += more
+    errors += [f"event is sent but no screen listens: {name} (app/src-tauri/src/{sent[name]})"
+               for name in sorted(sent.keys() - heard.keys())]
+    errors += [f"event is listened for but never sent: {name} (app/src/{heard[name]})"
+               for name in sorted(heard.keys() - sent.keys()) if "://" not in name]
+    if errors:
+        raise ValueError("\n".join(errors))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -390,6 +509,7 @@ def main():
     args = parser.parse_args()
     if args.sync_signatures:
         registry_commands(synchronize=True)
+    check_events()
     for path, content in products().items():
         if args.check:
             if not path.exists() or path.read_text(encoding="utf8") != content:

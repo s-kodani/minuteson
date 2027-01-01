@@ -1,9 +1,10 @@
 //! Storage checks backed by an already selected, live startup placement.
-use super::{
-    backup::relocation::{control::ControlHandoff, NativeSnapshot},
-    read_cache::Snapshot,
-};
-use mon_native::{fs::Metadata, root_lease::placement::ContentGuard};
+#[cfg(any(test, feature = "test-support"))]
+use super::backup::relocation::{control::ControlHandoff, NativeSnapshot};
+use super::read_cache::Snapshot;
+#[cfg(any(test, feature = "test-support"))]
+use mon_native::fs::Metadata;
+use mon_native::root_lease::placement::ContentGuard;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -19,6 +20,7 @@ pub struct Progress {
 }
 
 /// Verify the target while the startup owner still holds the placement lock.
+#[cfg(any(test, feature = "test-support"))]
 pub trait PlacementEvidence {
     fn verify(
         &self,

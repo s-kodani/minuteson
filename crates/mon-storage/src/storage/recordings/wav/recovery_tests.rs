@@ -638,6 +638,296 @@ fn recovery_interrupted_at_any_step_keeps_all_audio() {
     assert!(completed);
 }
 
+/// 補助プロセスが起動し直した録音の停止は、録音の長さで同期の回数が変わらない。
+#[test]
+fn joining_generations_syncs_a_fixed_number_of_times() {
+    use super::receipts::test_support::record_generations_of;
+    let synced = |blocks: u32| {
+        let root = tempfile::tempdir().unwrap();
+        let storage = Storage::open(root.path().join("store")).unwrap();
+        // 16,000 フレームの区間 4 つで、結合後の確定記録が 1 件になる。
+        let capture = record_generations_of(&storage, &[0, 0], blocks, 16000);
+        crate::native_fs::take_synced();
+        storage
+            .finalize_available_recording(&capture.session_id, &|| false)
+            .unwrap();
+        let count = crate::native_fs::take_synced().len();
+        let plan = storage
+            .verify_canonical_audio(&capture.meeting_id, &|| false)
+            .unwrap();
+        assert_eq!(plan.tracks[0].chunks[0].frames, i64::from(blocks) * 32000);
+        count
+    };
+    // 結合後の確定記録は 2 件と 16 件。
+    let (short, long) = (synced(4), synced(32));
+    assert!(short > 0);
+    assert_eq!(short, long);
+}
+
+/// 結合済みの音声のフォルダー。
+#[cfg(test)]
+fn assembled_folder(base: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(base)
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .find(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("capture-assembled-")
+        })
+        .map(|entry| entry.path())
+}
+
+/// 結合して公開文書を書いた後、登録の直前で止めた録音。
+#[cfg(test)]
+fn interrupted_before_registration(
+    storage: &Storage,
+    capture: &super::receipts::test_support::Capture,
+) -> PathBuf {
+    let stopped = storage.finalize_available_recording(&capture.session_id, &|| {
+        assembled_folder(&capture.base)
+            .is_some_and(|folder| folder.join("canonical-wav.json").exists())
+    });
+    assert_eq!(stopped.unwrap_err(), "録音WAVの登録を停止しました");
+    assembled_folder(&capture.base).unwrap()
+}
+
+/// 電源断の後の状態。同期していない確定記録は、空になるか残らない。
+#[cfg(test)]
+fn damage(folder: &Path, case: &str) {
+    match case {
+        "all receipts empty" => {
+            for number in 1..=2 {
+                let path = folder.join(format!("wav-{number:08}.json"));
+                std::fs::write(path, b"").unwrap();
+            }
+        }
+        "last receipt empty" => std::fs::write(folder.join("wav-00000002.json"), b"").unwrap(),
+        "last receipt missing" => std::fs::remove_file(folder.join("wav-00000002.json")).unwrap(),
+        "audio" => {
+            let path = folder.join("recording.wav");
+            let mut bytes = std::fs::read(&path).unwrap();
+            bytes[80] ^= 0xff;
+            std::fs::write(path, bytes).unwrap();
+        }
+        _ => unreachable!(),
+    }
+}
+
+/// 名前と内容。
+#[cfg(test)]
+fn contents(folder: &Path) -> std::collections::BTreeMap<std::ffi::OsString, Vec<u8>> {
+    std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .map(|entry| (entry.file_name(), std::fs::read(entry.path()).unwrap()))
+        .collect()
+}
+
+/// 合成録音の2世代を、確定記録が2件になる長さで作る。
+#[cfg(test)]
+fn two_long_generations(storage: &Storage) -> (super::receipts::test_support::Capture, Vec<u8>) {
+    let capture = super::receipts::test_support::record_generations_of(storage, &[0, 0], 4, 16000);
+    let mut expected = Vec::new();
+    for _ in 0..2 {
+        let path = capture.generation(1).join("recording.wav");
+        expected.extend_from_slice(&std::fs::read(path).unwrap()[80..]);
+    }
+    (capture, expected)
+}
+
+/// 登録前に結合済みの音声が壊れていたら、元の世代の録音から結合し直す。
+#[test]
+fn a_damaged_unregistered_assembly_is_joined_again() {
+    for case in [
+        "all receipts empty",
+        "last receipt empty",
+        "last receipt missing",
+        "audio",
+        "stopped while discarding",
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let storage = Storage::open(root.path().join("store")).unwrap();
+        let (capture, expected) = two_long_generations(&storage);
+        let folder = interrupted_before_registration(&storage, &capture);
+        if case == "stopped while discarding" {
+            // 名前を戻して中身の一部を消したところで止まった状態。
+            let key = value(&folder.join("assembly-intent.json"))["key"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let pending = capture.base.join(format!(".capture-assembly-{key}.part"));
+            std::fs::rename(&folder, &pending).unwrap();
+            std::fs::remove_file(pending.join("generation-evidence.json")).unwrap();
+        } else {
+            damage(&folder, case);
+        }
+        assert_eq!(
+            recover(&storage, &capture.session_id),
+            std::slice::from_ref(&capture.session_id),
+            "{case}"
+        );
+        assert_eq!(
+            &canonical_bytes(&storage, &capture.meeting_id)[80..],
+            expected,
+            "{case}"
+        );
+    }
+}
+
+/// 元の世代の録音がそろわないときは、壊れた結合済みの音声を消さない。
+#[test]
+fn a_damaged_assembly_is_kept_without_every_source() {
+    for case in [
+        "silent generation",
+        "changed source",
+        "unknown file",
+        "registered",
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let storage = Storage::open(root.path().join("store")).unwrap();
+        let (capture, _) = two_long_generations(&storage);
+        if case == "silent generation" {
+            // 起動した直後に終わった補助プロセスの世代。音声も確定位置もない。
+            crate::storage::recording_generations::allocate(&capture.base, &capture.session_id)
+                .unwrap();
+        }
+        let folder = interrupted_before_registration(&storage, &capture);
+        damage(&folder, "last receipt empty");
+        match case {
+            "changed source" => {
+                let path = capture.generation(2).join("recording.wav");
+                let mut bytes = std::fs::read(&path).unwrap();
+                bytes[80] ^= 0xff;
+                std::fs::write(path, bytes).unwrap();
+            }
+            "unknown file" => std::fs::write(folder.join("note.txt"), b"mine").unwrap(),
+            "registered" => {
+                storage
+                    .connection
+                    .lock()
+                    .unwrap()
+                    .execute(
+                        "UPDATE recording_sessions SET audio_manifest_hash=printf('%064d',0)",
+                        [],
+                    )
+                    .unwrap();
+            }
+            _ => {}
+        }
+        let before = contents(&folder);
+        let base = Directory::open(&capture.base).unwrap();
+        let result = super::generations::assemble(
+            &storage,
+            &capture.session_id,
+            &capture.meeting_id,
+            &base,
+            true,
+            &|| false,
+        );
+        match case {
+            // 変わった元の音声は、残った分で別の結合を作る。前の結合は残る。
+            "changed source" => {
+                let relative = result.unwrap().unwrap().relative;
+                assert_ne!(capture.base.join(relative), folder);
+            }
+            "unknown file" => assert_eq!(
+                result.err().unwrap(),
+                "所有を確認できない録音結合ファイルがあります"
+            ),
+            _ => assert_eq!(
+                result.err().unwrap(),
+                "録音世代の結合済み PCM が一致しません",
+                "{case}"
+            ),
+        }
+        assert_eq!(contents(&folder), before, "{case}");
+        for generation in [1, 2] {
+            assert!(
+                capture
+                    .generation(generation)
+                    .join("recording.wav")
+                    .is_file(),
+                "{case}"
+            );
+        }
+    }
+}
+
+/// 登録の時点で、確定記録を除く結合の結果は同期済み。
+#[test]
+fn the_assembled_audio_is_synced_before_registration() {
+    let root = tempfile::tempdir().unwrap();
+    let storage = Storage::open(root.path().join("store")).unwrap();
+    let (capture, _) = two_long_generations(&storage);
+    crate::native_fs::take_synced();
+    let folder = interrupted_before_registration(&storage, &capture);
+    let synced = crate::native_fs::take_synced();
+    let id = |path: &Path| {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        let metadata = crate::native_fs::symlink_metadata(path).unwrap();
+        (metadata.dev(), metadata.ino())
+    };
+    let position = |wanted: (u64, u64)| synced.iter().rposition(|id| *id == wanted);
+    let folder_synced = position(id(&folder)).unwrap();
+    for name in [
+        "recording.wav",
+        "single-wav.json",
+        "single-wav-owner.json",
+        "generation-evidence.json",
+        "manifest.json",
+        "canonical-wav.json",
+    ] {
+        let file = position(id(&folder.join(name))).unwrap_or_else(|| panic!("{name}"));
+        assert!(file < folder_synced, "{name}");
+    }
+    // 結合済みの名前は、録音のフォルダーを同期して残す。
+    assert!(
+        position(id(&capture.base)).unwrap() > position(id(&folder.join("manifest.json"))).unwrap()
+    );
+}
+
+/// どこで中断しても、元の世代の録音が消えるのは登録の後だけ。
+#[test]
+fn sources_are_removed_only_after_registration() {
+    use super::receipts::test_support::record_generations;
+    let mut completed = false;
+    for limit in 0..200 {
+        let root = tempfile::tempdir().unwrap();
+        let storage = Storage::open(root.path().join("store")).unwrap();
+        let capture = record_generations(&storage, &SPLIT[..2]);
+        let calls = std::cell::Cell::new(0);
+        completed = storage
+            .finalize_available_recording(&capture.session_id, &|| {
+                calls.set(calls.get() + 1);
+                calls.get() > limit
+            })
+            .is_ok();
+        let registered: bool = storage
+            .connection
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT audio_manifest_hash IS NOT NULL FROM recording_sessions",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let sources = [1, 2]
+            .iter()
+            .filter(|number| capture.generation(**number).join("recording.wav").is_file())
+            .count();
+        assert!(registered || sources == 2, "interrupted at {limit}");
+        if completed {
+            assert_eq!(sources, 0);
+            break;
+        }
+    }
+    assert!(completed);
+}
+
 /// 異常終了でヘッダーの修復が必要な録音は、照合と修復後の読み直しの2回だけ読む。
 #[test]
 fn repairing_an_interrupted_wav_reads_it_twice() {

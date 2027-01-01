@@ -610,7 +610,7 @@ impl Storage {
         // An I/O failure here does not prove displacement. Normal admission
         // independently opens each ancillary resource with its original proof.
         let scratch = backup::scratch::Registry::binding_changed(root, journal);
-        let cache = cache.join(".mon-read-cache");
+        let cache = cache.join(mon_native::layout::READ_CACHE);
         let cache = match crate::native_fs::symlink_metadata(&cache) {
             Ok(_) => backup::scratch::Registry::binding_changed(&cache, &cache),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
@@ -737,7 +737,7 @@ impl Storage {
         }
         // An existing rollback journal may require writing the database just to read
         // it. Preserve those files and diagnose before opening the connection.
-        match crate::native_fs::symlink_metadata(root.join("meetings.sqlite3-journal")) {
+        match crate::native_fs::symlink_metadata(root.join(mon_native::layout::DATABASE_JOURNAL)) {
             // Explicit reset has already moved the old files and owns the
             // empty sidecar it reserved for the new database.
             Ok(metadata) if resetting && metadata.is_file() && metadata.len() == 0 => {}
@@ -800,7 +800,8 @@ impl Storage {
             managed_anchor = managed_anchor.with_inspection_history(history)?;
         }
         #[cfg(any(unix, windows))]
-        let native_models_root = models_root.unwrap_or_else(|| root.join("models"));
+        let native_models_root =
+            models_root.unwrap_or_else(|| root.join(mon_native::layout::MODELS));
         // Placed weights are not read again while they stay the same files.
         mon_models::verified_weights::register();
         initialize_database_with_guidance(&mut connection, true)
@@ -1308,7 +1309,7 @@ fn check_database_without_wal(root: &Path, database: &Path) -> Result<(), Box<dy
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     };
-    let wal = root.join("meetings.sqlite3-wal");
+    let wal = root.join(mon_native::layout::DATABASE_WAL);
     let Some(metadata) = exists(database)? else {
         return Ok(());
     };
@@ -1324,7 +1325,9 @@ fn check_database_without_wal(root: &Path, database: &Path) -> Result<(), Box<dy
         anchor.seal_controls()?;
         anchor
     };
-    if exists(&wal)?.is_some() || exists(&root.join("meetings.sqlite3-journal"))?.is_some() {
+    if exists(&wal)?.is_some()
+        || exists(&root.join(mon_native::layout::DATABASE_JOURNAL))?.is_some()
+    {
         return Err("会議DBの確認中に制御ファイルが変更されました".into());
     }
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY

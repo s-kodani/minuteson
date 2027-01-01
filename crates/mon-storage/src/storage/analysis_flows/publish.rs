@@ -6,24 +6,25 @@ use super::super::minutes_input::{
 use super::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+pub(in crate::storage) const SPEAKERS_SEPARATED_SQL: &str = "SELECT EXISTS(SELECT 1 FROM analysis_revisions v
+         WHERE v.meeting_id=?1 AND v.publication_state='committed' AND (
+           COALESCE(json_extract(v.config_json,'$.diarization'),'pending')!='pending'
+           OR EXISTS(SELECT 1 FROM analysis_content_removals r WHERE r.analysis_id=v.id AND r.speakers_separated=1)
+           OR EXISTS(SELECT 1 FROM speaker_segments s WHERE s.analysis_revision_id=v.id)
+           OR EXISTS(SELECT 1 FROM utterances u CROSS JOIN utterance_speakers a
+                     ON a.utterance_id=u.id AND a.analysis_revision_id=u.analysis_revision_id
+                     WHERE u.analysis_revision_id=v.id AND a.assignment_source='inferred')))";
+
+pub(in crate::storage) const UNUSED_SPEAKERS_SQL: &str = "SELECT id,lineage_id,identification_state FROM speakers s WHERE analysis_revision_id=?1 AND NOT EXISTS(SELECT 1 FROM utterances u CROSS JOIN utterance_speakers a ON a.utterance_id=u.id AND a.analysis_revision_id=u.analysis_revision_id WHERE u.analysis_revision_id=s.analysis_revision_id AND a.speaker_id=s.id)";
+
 /// 会議の文字起こしに話者分離を反映したことがあるか。以前の版で作った会議は反映済みになる。
 /// 手で設定した話者（manual）だけでは反映済みにしない。
 pub(in crate::storage) fn speakers_separated(
     db: &Connection,
     meeting: &str,
 ) -> Result<bool, String> {
-    db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM analysis_revisions a
-         WHERE a.meeting_id=?1 AND a.publication_state='committed' AND (
-           COALESCE(json_extract(a.config_json,'$.diarization'),'pending')!='pending'
-           OR EXISTS(SELECT 1 FROM analysis_content_removals r WHERE r.analysis_id=a.id AND r.speakers_separated=1)
-           OR EXISTS(SELECT 1 FROM speaker_segments s WHERE s.analysis_revision_id=a.id)
-           OR EXISTS(SELECT 1 FROM utterance_speakers u
-                     WHERE u.analysis_revision_id=a.id AND u.assignment_source='inferred')))",
-        params![meeting],
-        |row| row.get(0),
-    )
-    .map_err(|e| e.to_string())
+    db.query_row(SPEAKERS_SEPARATED_SQL, params![meeting], |row| row.get(0))
+        .map_err(|e| e.to_string())
 }
 
 #[derive(Clone)]
@@ -393,7 +394,7 @@ pub(super) fn merge_separated_speakers(
                     .clone()
             })
             .collect();
-        let mut query = tx.prepare("SELECT id,lineage_id,identification_state FROM speakers s WHERE analysis_revision_id=?1 AND NOT EXISTS(SELECT 1 FROM utterance_speakers u WHERE u.analysis_revision_id=s.analysis_revision_id AND u.speaker_id=s.id)").map_err(|e| e.to_string())?;
+        let mut query = tx.prepare(UNUSED_SPEAKERS_SQL).map_err(|e| e.to_string())?;
         let unused = query
             .query_map([id], |r| {
                 Ok((

@@ -39,7 +39,6 @@ mod model_official_catalog;
 mod model_placement;
 use mon_core::observation as operation_observation;
 use mon_native::fs as native_fs;
-#[cfg(target_os = "windows")]
 mod platform_dialog;
 mod playback;
 mod recorder;
@@ -321,7 +320,7 @@ pub fn run() {
                     return Ok(());
                 }
             };
-            job_history::initialize(app.handle(), root.join("job-history"));
+            job_history::initialize(app.handle(), root.join(mon_native::layout::JOB_HISTORY));
             change_events::watch_runtime(app.handle());
             #[cfg(any(target_os = "macos", windows))]
             {

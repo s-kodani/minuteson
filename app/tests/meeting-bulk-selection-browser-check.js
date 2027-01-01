@@ -36,6 +36,25 @@ async (page, capturePath) => {
   const press = name => dialog().getByRole("button", { name, exact: false }).click();
   const listed = async () => (await page.locator(".meeting-name").allTextContents());
 
+  // React の開発用フックで、描き直した部品を数える（子が前回と同じ部分は描き直していない）。
+  await page.addInitScript(() => {
+    const counts = window.monRenders = {};
+    const walk = fiber => {
+      const name = fiber.type?.name;
+      if (name && (!fiber.alternate || fiber.flags & 1)) counts[name] = (counts[name] ?? 0) + 1;
+      if (!fiber.alternate || fiber.child !== fiber.alternate.child) for (let child = fiber.child; child; child = child.sibling) walk(child);
+    };
+    window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = { supportsFiber: true, renderers: new Map(), inject: () => 1,
+      onCommitFiberRoot: (_id, root) => walk(root.current), onScheduleFiberRoot() {}, onCommitFiberUnmount() {}, onPostCommitFiberRoot() {} };
+  });
+  const renders = () => page.evaluate(() => {
+    const counts = { ...window.monRenders };
+    for (const name of Object.keys(window.monRenders)) delete window.monRenders[name];
+    return counts;
+  });
+  const search = () => page.getByRole("searchbox", { name: "会議名を検索" });
+  const nav = name => page.getByRole("button", { name, exact: true }).click();
+
   // 1. The normal list only gains the button; selection mode toggles in and out.
   await open();
   check(await page.getByRole("checkbox").count() === 0, "normal list shows checkboxes");
@@ -225,6 +244,57 @@ async (page, capturePath) => {
   check(await box("a").isDisabled(), "meeting selectable while the check failed");
   await shot("after-availability-error-wide");
   results.push("availability failure blocks selection");
+
+  // 13. Typing redraws the list, not the main window, and the text survives another screen.
+  await open();
+  await renders();
+  await search().pressSequentially("週次");
+  await until(async () => (await listed()).length === 1, "search filtered");
+  const typing = await renders();
+  check(!typing.MainWindow && typing.LibraryMeetingList >= 2, `typing redrew MainWindow ${typing.MainWindow ?? 0} times, the list ${typing.LibraryMeetingList ?? 0} times`);
+  await nav("ボイス一覧");
+  await until(async () => await search().count() === 0, "left the meeting list");
+  check((await renders()).MainWindow > 0, "the render counter does not see the main window");
+  await nav("会議一覧");
+  await until(async () => await search().count() === 1, "returned to the meeting list");
+  check(await search().inputValue() === "週次" && (await listed()).length === 1, "search text was lost on another screen");
+  results.push("typing in the search box does not redraw the main window; the text survives another screen");
+
+  // 14. Selection mode asks only about meetings without a result; returning asks about all of them again.
+  const asked = () => page.evaluate(() => window.bulkFixture.checked.splice(0));
+  const expectAsked = async (expected, message) => {
+    await page.clock.runFor(300);
+    const actual = await asked();
+    check(JSON.stringify(actual) === JSON.stringify(expected), `${message}: asked ${JSON.stringify(actual)}`);
+  };
+  const all = Object.values(T), others = all.filter(title => title !== T.a);
+  await open();
+  await search().fill("週次");
+  await asked();
+  await page.getByRole("button", { name: "選択", exact: true }).click();
+  await until(async () => await box("a").isEnabled(), "first meeting checked");
+  await expectAsked([[T.a]], "starting selection");
+  await search().fill("");
+  await until(async () => await box("g").isEnabled(), "other meetings checked");
+  await expectAsked([others], "widening the search");
+  await search().pressSequentially("週次");
+  await search().fill("");
+  await expectAsked([], "searching among checked meetings");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expectAsked([all], "returning to the window");
+  await page.locator(".meeting-name", { hasText: T.b }).click();
+  await until(async () => !await page.locator(".meeting-table-frame").isVisible(), "meeting opened");
+  // 会議の画面は、開いた会議だけを自分で確かめる。選択の一覧は、隠れている間は問い合わせない。
+  await page.clock.runFor(300);
+  const whileOpen = await asked();
+  check(whileOpen.every(titles => JSON.stringify(titles) === JSON.stringify([T.b])), `while a meeting is open: asked ${JSON.stringify(whileOpen)}`);
+  await nav("会議一覧");
+  await until(async () => await box("a").isVisible(), "returned from the meeting");
+  await expectAsked([all], "returning from a meeting");
+  await page.evaluate(() => window.bulkFixture.addMeeting("追加の会議"));
+  await until(async () => (await listed()).includes("追加の会議"), "list re-read");
+  await expectAsked([[...all, "追加の会議"]], "after the meeting list changed");
+  results.push("only unchecked meetings are asked about; focus, return and list changes check all again");
 
   // 狭い幅の選択モードでも列の並びは通常と同じで、収まらない分は表の枠の中で横にスクロールする。
   await open("", { width: 400, height: 844 }); await select(); await pick("a");

@@ -100,8 +100,8 @@ fn remaining(
                 "meetings"
                     | "temp"
                     | "meetings.sqlite3"
-                    | "meetings.sqlite3-wal"
-                    | "meetings.sqlite3-shm"
+                    | mon_native::layout::DATABASE_WAL
+                    | mon_native::layout::DATABASE_SHM
             )
         {
             continue;

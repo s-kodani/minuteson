@@ -112,6 +112,43 @@ pub(super) fn run(
     // Windows may pin files during hashing. Release those handles before
     // moving the parent directory, then validate the same objects by identity.
     super::super::super::verification::release_pins();
+    if journal.source.directory_scope {
+        let pending = journal
+            .pending
+            .as_ref()
+            .map(|value| (value.before.clone(), value.staged.clone()));
+        let record = journal.source.record.clone();
+        let only_registered = || super::super::only_registered(&models, &reserved, &record, check);
+        // A resumed removal that already saved the move passes no boundary.
+        if pending.as_ref().is_some_and(|(_, staged)| staged.is_some()) {
+            only_registered()?;
+        }
+        directory_scope::remove(
+            &models,
+            &original,
+            &reserved,
+            &expected_root.directory_scope(),
+            pending,
+            check,
+            |boundary| match boundary {
+                // Saving also confirms the keeper, and then the names in the
+                // moved folder, just before the removal.
+                directory_scope::Boundary::Staged(staged) => {
+                    transition(storage, journal, lease, check, |next| {
+                        next.pending.as_mut().unwrap().staged = Some(staged);
+                    })?;
+                    only_registered()
+                }
+                directory_scope::Boundary::Armed(_) => {
+                    Err("モデル整理のフォルダー記録が不正です".into())
+                }
+            },
+        )?;
+        return transition(storage, journal, lease, check, |next| {
+            next.next = 1;
+            next.pending = None;
+        });
+    }
     let before = expected_root.directory_scope();
     let staged = journal
         .pending

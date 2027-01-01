@@ -15,7 +15,7 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::Arc;
 
-const NAME: &str = ".mon-read-cache";
+const NAME: &str = mon_native::layout::READ_CACHE;
 
 fn open(config: &Path, create: bool) -> Result<Option<Arc<Registry>>, String> {
     if !config.is_absolute() || config.canonicalize().map_err(|e| e.to_string())? != config {
@@ -90,7 +90,9 @@ impl Snapshot {
     pub(crate) fn create_file(&self, name: &str) -> Result<File, String> {
         if !matches!(
             name,
-            "meetings.sqlite3" | "meetings.sqlite3-wal" | "meetings.sqlite3-shm"
+            "meetings.sqlite3"
+                | mon_native::layout::DATABASE_WAL
+                | mon_native::layout::DATABASE_SHM
         ) {
             return Err("読取用コピーへ未知の制御ファイルを採用しません".into());
         }

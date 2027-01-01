@@ -6,7 +6,7 @@ use crate::storage::{self, Storage};
 use crate::transcription;
 use mon_history::Stopped;
 use std::cell::Cell;
-use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 #[tauri::command]
 pub(crate) async fn get_model_profiles(
@@ -124,6 +124,9 @@ pub(crate) async fn apply_model_profile_application(
                                 &|| guard.cancelled() || lease.cancelled(),
                             );
                             if applied.is_ok() {
+                                // The selection is committed: screens that show the
+                                // selected model read it again.
+                                let _ = app.emit_to("main", "model-profile-changed", ());
                                 AnalysisController::finish_model_application(
                                     &app,
                                     lease,

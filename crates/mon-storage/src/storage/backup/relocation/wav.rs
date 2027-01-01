@@ -1,8 +1,12 @@
 //! Physical correspondence for an unfinished single-WAV reservation. Only a
 //! verified native snapshot and its owned placement can mint these facts.
+#[cfg(any(test, feature = "test-support"))]
 use super::NativeSnapshot;
-use crate::storage::placement::{HistoryAdmission, PlacementEvidence};
+use crate::storage::placement::HistoryAdmission;
+#[cfg(any(test, feature = "test-support"))]
+use crate::storage::placement::PlacementEvidence;
 use crate::storage::publication_files::{Directory, Identity, Stamp};
+#[cfg(any(test, feature = "test-support"))]
 use crate::storage::Storage;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -62,6 +66,7 @@ struct SourceFacts {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
+#[cfg(any(test, feature = "test-support"))]
 pub(in crate::storage) struct Source(SourceFacts);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -82,6 +87,7 @@ struct DestinationFacts {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
+#[cfg(any(test, feature = "test-support"))]
 pub(in crate::storage) struct Destination(DestinationFacts);
 
 // No Deserialize: serialized content cannot construct an admitted alias.
@@ -138,6 +144,7 @@ fn validate(source: &SourceFacts) -> Result<(), String> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[cfg(any(test, feature = "test-support"))]
 struct Reservation {
     schema_version: u32,
     owner_id: String,
@@ -146,6 +153,7 @@ struct Reservation {
     inode: u64,
     birth_nanoseconds: i64,
 }
+#[cfg(any(test, feature = "test-support"))]
 impl Source {
     pub(super) fn capture_verified(
         storage: &Storage,

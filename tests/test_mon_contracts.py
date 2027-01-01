@@ -226,5 +226,53 @@ class CommandContractTests(unittest.TestCase):
             self.assertEqual(path.read_text(encoding='utf8'), generated, str(path.relative_to(ROOT)))
 
 
+class EventNameTests(unittest.TestCase):
+    NATIVE = '''
+const CHANGED: &str = "records-changed";
+fn send(app: &AppHandle) {
+    let _ = app.emit_to("main", CHANGED, ());
+    let _ = app.emit_to(
+        "main",
+        "job-finished",
+        Progress { done: 1 },
+    );
+}
+'''
+    SCREEN = '''
+// listen("only-in-a-comment", changed)
+listen<Progress>("job-finished", changed);
+subscribeInvalidations(["records-changed"], changed);
+getCurrentWebviewWindow().listen("tauri://focus", changed);
+'''
+
+    def check(self, native=NATIVE, screen=SCREEN):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for relative, text in (('app/src-tauri/src/lib.rs', native), ('app/src/main.ts', screen)):
+                (root / relative).parent.mkdir(parents=True, exist_ok=True)
+                (root / relative).write_text(text, encoding='utf8')
+            contracts.check_events(root, native_forwarders={}, screen_forwarders={})
+
+    def test_names_written_on_both_sides_pass(self):
+        self.check()
+
+    def test_renaming_either_side_fails(self):
+        for side, before, after in (('native', '"job-finished"', '"job-done"'), ('native', '"records-changed"', '"rows-changed"'),
+                                    ('screen', '"job-finished"', '"job-done"'), ('screen', '"records-changed"', '"rows-changed"')):
+            with self.subTest(side=side, before=before):
+                source = {'native': self.NATIVE, 'screen': self.SCREEN}
+                source[side] = source[side].replace(before, after)
+                with self.assertRaisesRegex(ValueError, '(?s)sent but no screen listens.*listened for but never sent'):
+                    self.check(**source)
+
+    def test_name_in_an_unlisted_variable_fails(self):
+        with self.assertRaisesRegex(ValueError, 'event name in a variable'):
+            self.check(native=self.NATIVE + 'fn forward(app: &AppHandle, event: &str) { let _ = app.emit(event, ()); }')
+        with self.assertRaisesRegex(ValueError, 'event name in a variable'):
+            self.check(screen=self.SCREEN + 'listen(event, changed);')
+        with self.assertRaisesRegex(ValueError, 'array of literal names'):
+            self.check(screen=self.SCREEN + 'subscribeInvalidations(events, changed);')
+
+
 if __name__ == '__main__':
     unittest.main()

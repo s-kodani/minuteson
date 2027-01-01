@@ -51,9 +51,9 @@ impl ContentGuard {
     pub fn capture(root: &Path) -> Result<Self, String> {
         let mut files = Vec::new();
         for name in [
-            "meetings.sqlite3",
-            "meetings.sqlite3-wal",
-            "meetings.sqlite3-journal",
+            crate::layout::DATABASE,
+            crate::layout::DATABASE_WAL,
+            crate::layout::DATABASE_JOURNAL,
         ] {
             let path = root.join(name);
             let proof = content_proof(&path)?.map(|(proof, _)| proof);
@@ -72,7 +72,7 @@ impl ContentGuard {
                 // existing WAL-mode DB. It has not changed any committed data.
                 (None, Some((_, 0))) => path
                     .file_name()
-                    .is_some_and(|n| n == "meetings.sqlite3-wal"),
+                    .is_some_and(|n| n == crate::layout::DATABASE_WAL),
                 _ => false,
             };
             if !unchanged {
@@ -104,10 +104,10 @@ fn content_proof(path: &Path) -> Result<Option<(String, u64)>, String> {
 pub fn observation(root: &Path) -> Result<String, String> {
     let mut files = Vec::new();
     for name in [
-        "meetings.sqlite3",
-        "meetings.sqlite3-wal",
-        "meetings.sqlite3-shm",
-        "meetings.sqlite3-journal",
+        crate::layout::DATABASE,
+        crate::layout::DATABASE_WAL,
+        crate::layout::DATABASE_SHM,
+        crate::layout::DATABASE_JOURNAL,
     ] {
         let metadata = match crate::fs::symlink_metadata(root.join(name)) {
             Ok(metadata) => Some(metadata),
@@ -149,7 +149,7 @@ mod tests {
     fn change_time_only_update_of_the_database_files_is_not_a_change() {
         let t = tempfile::tempdir().unwrap();
         let root = t.path().canonicalize().unwrap();
-        let database = root.join("meetings.sqlite3");
+        let database = root.join(crate::layout::DATABASE);
         std::fs::write(&database, b"database").unwrap();
         let guard = ContentGuard::capture(&root).unwrap();
         let observed = observation(&root).unwrap();

@@ -12,6 +12,12 @@ pub fn content_hashes() -> usize {
     super::revisions::content_hashes()
 }
 
+/// このスレッドで音声履歴の引継ぎの記録を読み出した問い合わせの回数。
+#[cfg(any(unix, windows))]
+pub fn supersession_marker_reads() -> usize {
+    super::deletion::audio_supersession::marker_reads()
+}
+
 /// `action` の間にこの保存先が準備した SQL の数（SELECT・INSERT・UPDATE の認可の回数）。
 /// 行の数だけ準備し直す処理を、件数を変えて比べるために使う。
 pub fn prepared_statements<T>(storage: &Storage, action: impl FnOnce() -> T) -> (T, usize) {

@@ -343,7 +343,8 @@ async (page, capturePath, detailUI) => {
         // method, so instrument the returned instance instead of its prototype.
         const format = formatter.format.bind(formatter), options = formatter.resolvedOptions();
         Object.defineProperty(formatter, "format", { configurable: true, value: value => {
-          if (options.locale === "ja-JP" && options.year && options.second) metrics.dates++;
+          // Only log timestamps: the meeting list shown at startup formats its own dates.
+          if (options.locale === "ja-JP" && options.year && options.second && window.internalLogsFixture?.entries.some(entry => entry.timestamp === Number(value))) metrics.dates++;
           return format(value);
         } });
         return formatter;

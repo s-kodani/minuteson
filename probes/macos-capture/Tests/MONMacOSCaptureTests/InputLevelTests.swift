@@ -304,10 +304,12 @@ final class InputLevelTests: XCTestCase {
       microphone: bins, system: bins, firstBin: 9_007_199_254_740, origin: 0)
     var level = PCMInputLevel()
     level.receive(try buffer([[Float(1.0 / 3), Float(-2.0 / 3)]]), at: 0)
+    let report = WaveformReport.make(full, nowNanoseconds: Int64.max)
+    XCTAssertEqual(report?.microphone.bins.count, 120)
+    XCTAssertEqual(report?.system.bins.count, 120)
     let line = try InputLevelReport(
       ownerId: owner, revision: 9_007_199_254_740_991, microphone: level.snapshot(at: 1),
-      system: level.snapshot(at: 1),
-      waveform: WaveformReport.make(full, nowNanoseconds: Int64.max)
+      system: level.snapshot(at: 1), waveform: report
     ).line()
     XCTAssertLessThan(line.count, LevelLineWriter.lineLimit)
   }

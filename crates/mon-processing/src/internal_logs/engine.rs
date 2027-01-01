@@ -12,6 +12,8 @@ impl Drop for EngineLogs {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
         if let Some(worker) = self.worker.take() {
+            // An unpark before the worker parks is kept, so the stop is never missed.
+            worker.thread().unpark();
             let _ = worker.join();
         }
     }
@@ -117,7 +119,7 @@ fn watch(
             if finished {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(100));
+            std::thread::park_timeout(Duration::from_millis(100));
         }) {
         Ok(worker) => Some(EngineLogs {
             stop,
@@ -205,5 +207,39 @@ mod tests {
             &["result.json", "prompt.txt"]
         )
         .is_none());
+    }
+    #[test]
+    fn internal_logs_engine_stop_does_not_wait_for_the_poll_interval() {
+        let root = tempfile::tempdir().unwrap();
+        let logs = LogService::start(Ok(root.path().join("logs")));
+        let mut output = File::create(root.path().join("stderr.log")).unwrap();
+        let mut fastest = Duration::MAX;
+        for index in 0..5 {
+            let guard = watch(
+                logs.clone(),
+                Context::default(),
+                root.path(),
+                &["stderr.log"],
+            );
+            // Let the worker finish its first read and park.
+            std::thread::sleep(Duration::from_millis(20));
+            writeln!(output, "{index}").unwrap();
+            let stopping = std::time::Instant::now();
+            drop(guard);
+            fastest = fastest.min(stopping.elapsed());
+        }
+        // A poll sleeping out its interval would take about 80ms in every round.
+        assert!(fastest < Duration::from_millis(50), "{fastest:?}");
+        // Each watcher reads the file from the start, including the line just written.
+        let page = logs.query(Query::default()).unwrap();
+        assert_eq!(
+            page.entries
+                .iter()
+                .map(|e| e.message.as_str())
+                .collect::<String>()
+                .matches("4\n")
+                .count(),
+            1
+        );
     }
 }

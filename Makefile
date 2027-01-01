@@ -37,13 +37,13 @@ check: lint test build-macos-probe check-app check-browser check-caf-playback ch
 
 .PHONY: check-single-wav
 check-single-wav: build-macos-probe
-	cargo test --locked -p mon-storage --lib swift_generated_single_wav_fixture_can_be_published_and_reopened -- --ignored
+	$(RUST_IGNORED_TEST) -p mon-storage swift_generated_single_wav_fixture_can_be_published_and_reopened
 
 prepare-capture-core:
 	sh probes/macos-capture/build-core.sh
 
 check-pc-only-capture: prepare-capture-core
-	cargo test --locked -p mon-storage --lib swift_generated_pc_only_capture -- --ignored
+	$(RUST_IGNORED_TEST) -p mon-storage swift_generated_pc_only_capture
 
 check-recording-raw-prefix: prepare-capture-core
 	$(RUST_IGNORED_TEST) -p mon-storage swift_dense_capture_clock_roundtrip_finalizes_replays_and_restores_over_legacy_capacity
@@ -68,7 +68,7 @@ check-diarization-helper:
 	sh probes/diarization-helper/check.sh
 
 check-capture-ending: prepare-capture-core
-	cargo test --locked -p mon-storage --lib swift_generated_capture_ending -- --ignored
+	$(RUST_IGNORED_TEST) -p mon-storage swift_generated_capture_ending
 
 check-system-recovery: prepare-capture-core
 	@mon_system_dir=$$(mktemp -d /tmp/mon-system-recovery.XXXXXX) || exit 1; \
@@ -98,19 +98,19 @@ check-caf-playback: prepare-capture-core
 	@mon_preview_dir=$$(mktemp -d /tmp/mon-caf-preview.XXXXXX) || exit 1; \
 	trap 'rm -f "$$mon_preview_dir/source.caf" "$$mon_preview_dir/result.caf"; rmdir "$$mon_preview_dir"' EXIT; \
 	env SWIFTPM_MODULECACHE_OVERRIDE=/tmp/mon-swift-module-cache CLANG_MODULE_CACHE_PATH=/tmp/mon-clang-module-cache swift probes/macos-capture/Tests/CafWriterSmoke.swift --preview-fixtures "$$mon_preview_dir" && \
-	env MON_PREVIEW_FIXTURE_DIR="$$mon_preview_dir" cargo test --locked -p mon-media --lib avfoundation_generated_caf -- --ignored
+	env MON_PREVIEW_FIXTURE_DIR="$$mon_preview_dir" $(RUST_IGNORED_TEST) -p mon-media avfoundation_generated_caf
 
 check-capture-clock: prepare-capture-core
 	@mon_clock_dir=$$(mktemp -d /tmp/mon-capture-clock.XXXXXX) || exit 1; \
 	trap 'rm -f "$$mon_clock_dir/manifest.json" "$$mon_clock_dir/microphone.caf" "$$mon_clock_dir/system.caf"; rmdir "$$mon_clock_dir"' EXIT; \
 	env MON_CAPTURE_CLOCK_FIXTURE_DIR="$$mon_clock_dir" SWIFTPM_MODULECACHE_OVERRIDE=/tmp/mon-swift-module-cache CLANG_MODULE_CACHE_PATH=/tmp/mon-clang-module-cache swift test --package-path probes/macos-capture --disable-sandbox --filter CaptureClockFixtureTests/testSwiftCaptureClockFixtureRoundTripsRealPCMAndExportsActualManifest && \
-	env MON_CAPTURE_CLOCK_FIXTURE_DIR="$$mon_clock_dir" cargo test --locked -p mon-storage --lib swift_generated_capture_clock_manifest -- --ignored
+	env MON_CAPTURE_CLOCK_FIXTURE_DIR="$$mon_clock_dir" $(RUST_IGNORED_TEST) -p mon-storage swift_generated_capture_clock_manifest
 
 check-input-levels: prepare-capture-core
 	@mon_level_dir=$$(mktemp -d /tmp/mon-input-level.XXXXXX) || exit 1; \
 	trap 'rm -f "$$mon_level_dir/input-levels.line"; rmdir "$$mon_level_dir"' EXIT; \
 	env MON_INPUT_LEVEL_FIXTURE_DIR="$$mon_level_dir" SWIFTPM_MODULECACHE_OVERRIDE=/tmp/mon-swift-module-cache CLANG_MODULE_CACHE_PATH=/tmp/mon-clang-module-cache swift test --package-path probes/macos-capture --disable-sandbox --filter InputLevelTests/testSwiftLevelPublicationAndManifestExclusion && \
-	env MON_INPUT_LEVEL_FIXTURE_DIR="$$mon_level_dir" cargo test --locked -p mon-media --lib swift_generated_input_levels -- --ignored
+	env MON_INPUT_LEVEL_FIXTURE_DIR="$$mon_level_dir" $(RUST_IGNORED_TEST) -p mon-media swift_generated_input_levels
 
 check-capture-test: prepare-capture-core
 	@mon_test_dir=$$(mktemp -d /tmp/mon-capture-test.XXXXXX) || exit 1; \

@@ -5,6 +5,8 @@ use std::collections::{BTreeMap, VecDeque};
 
 /// 1区間のフレーム数（16 kHz で 250ms）。区間番号 `n` は `[n * 4000, (n + 1) * 4000)`。
 pub const WAVEFORM_BIN_FRAMES: u64 = 4000;
+/// 1区間の長さ（ミリ秒）。
+pub const WAVEFORM_BIN_MILLISECONDS: u64 = WAVEFORM_BIN_FRAMES / 16;
 /// 保持する確定済み区間の数。
 pub const WAVEFORM_BINS: usize = 120;
 /// その入力の音声も無音もない区間。

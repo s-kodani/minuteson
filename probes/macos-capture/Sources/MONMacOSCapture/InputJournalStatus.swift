@@ -67,5 +67,5 @@ final class InputJournalStatusPublisher: @unchecked Sendable {
       ).encodedData())
   }
 
-  func removeIfOwned() { lock.withLock { file.removeEphemeralIfOwned() } }
+  func removeIfOwned() { _ = lock.withLock { file.removeEphemeralIfOwned() } }
 }

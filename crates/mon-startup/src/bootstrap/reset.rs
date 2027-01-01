@@ -4,6 +4,7 @@
 //! the commit point. Plain-reset archives exclude model payloads; recovery
 //! verifies and collects registered model files before moving any old data.
 use super::*;
+use mon_native::layout;
 pub(super) use mon_native::root_lease::files::rename;
 pub(super) use mon_native::root_lease::{
     files::{create_directory, open_file, read_private, write_new},
@@ -121,40 +122,6 @@ pub fn open(config: &Path, data: &Path) -> Result<Bootstrap, String> {
 
 // Enumerate only native-owned data. Active logs/WebViews, external audio,
 // exports and backup files are deliberately outside this namespace.
-fn meeting_name(n: &str) -> bool {
-    [
-        DB,
-        "meetings.sqlite3-wal",
-        "meetings.sqlite3-shm",
-        "meetings.sqlite3-journal",
-        "meetings",
-        "voices",
-        "temp",
-        "journal",
-        ".mon-scratch.sqlite3",
-        ".mon-scratch.sqlite3-wal",
-        ".mon-scratch.sqlite3-shm",
-        ".mon-scratch.sqlite3-journal",
-        ".mon-handoff.sqlite3",
-        ".mon-handoff.sqlite3-wal",
-        ".mon-handoff.sqlite3-shm",
-    ]
-    .contains(&n)
-        || n.starts_with(".mon-stage-")
-        || n.starts_with(".mon-delete-") && !n.starts_with(".mon-delete-reset-")
-}
-fn data_name(n: &str) -> bool {
-    [
-        "models",
-        "model-downloads",
-        ".mon-capture-tests",
-        ".mon-capture-tests-windows-v1",
-    ]
-    .contains(&n)
-}
-fn config_name(n: &str) -> bool {
-    n == ".mon-read-cache" || n.starts_with(".bootstrap-recovery-") || n.starts_with(".relocation-")
-}
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct Entry {
@@ -276,7 +243,7 @@ impl Journal {
     fn workspace(&self, root: usize) -> PathBuf {
         self.roots[root]
             .path
-            .join(format!(".mon-delete-reset-{}", self.id))
+            .join(format!("{}{}", layout::RESET_WORKSPACE_PREFIX, self.id))
     }
     fn source(&self, e: &Entry) -> PathBuf {
         self.roots[e.root].path.join(&e.name)
@@ -380,12 +347,14 @@ impl Journal {
         for e in &self.entries {
             let root = self.roots.get(e.root).ok_or("初期化記録の親が不正です")?;
             if e.name.contains(['/', '\\'])
-                || !(root.path == self.meeting.path && meeting_name(&e.name)
-                    || root.path == self.model_parent() && e.name == "models"
-                    || root.path == self.data.path && e.name != "models" && data_name(&e.name)
+                || !(root.path == self.meeting.path && layout::reset_removes_meeting(&e.name)
+                    || root.path == self.model_parent() && e.name == layout::MODELS
+                    || root.path == self.data.path
+                        && e.name != layout::MODELS
+                        && layout::reset_removes_data(&e.name)
                     || root.path == self.config.path
                         && self.model_parent.is_none()
-                        && config_name(&e.name))
+                        && layout::reset_removes_config(&e.name))
                 || !names.insert((e.root, e.name.clone()))
             {
                 return Err("初期化記録の対象名が不正です".into());
@@ -408,10 +377,10 @@ impl Journal {
         }
         for f in &self.fresh {
             if if f.app_data {
-                f.name != "models"
+                f.name != layout::MODELS
             } else {
-                !fresh_names().contains(&f.name.as_str())
-                    && !["meetings", "voices"].contains(&f.name.as_str())
+                !fresh_names().contains(&f.name)
+                    && ![layout::MEETINGS, layout::VOICES].contains(&f.name.as_str())
             } {
                 return Err("新DBの作業対象が不正です".into());
             }
@@ -425,7 +394,7 @@ impl Journal {
                     != self
                         .model_parent
                         .as_ref()
-                        .map(|p| p.path.join("models"))
+                        .map(|p| p.path.join(layout::MODELS))
                         .as_deref()
                 || hash(&serde_json::to_vec(&doc.record).map_err(err)?) != doc.sha256
             {
@@ -443,17 +412,13 @@ impl Journal {
         Ok(())
     }
 }
-fn fresh_names() -> [&'static str; 8] {
-    [
-        DB,
-        "meetings.sqlite3-wal",
-        "meetings.sqlite3-shm",
-        "meetings.sqlite3-journal",
-        ".mon-scratch.sqlite3",
-        ".mon-scratch.sqlite3-wal",
-        ".mon-scratch.sqlite3-shm",
-        ".mon-scratch.sqlite3-journal",
-    ]
+fn fresh_names() -> Vec<String> {
+    layout::DATABASE_FILES
+        .into_iter()
+        .chain([layout::SCRATCH_DATABASE])
+        .map(String::from)
+        .chain(layout::sqlite_sidecars(layout::SCRATCH_DATABASE))
+        .collect()
 }
 fn entries(s: &Selection) -> Result<(Vec<Location>, Vec<Entry>), String> {
     let mut roots = vec![s.meeting.clone(), s.data.clone(), s.config.clone()];
@@ -467,10 +432,14 @@ fn entries(s: &Selection) -> Result<(Vec<Location>, Vec<Entry>), String> {
             let Ok(name) = item.file_name().into_string() else {
                 continue;
             };
-            if !(r.path == s.meeting.path && meeting_name(&name)
-                || r.path == s.model_parent() && name == "models"
-                || r.path == s.data.path && name != "models" && data_name(&name)
-                || r.path == s.config.path && s.model_parent.is_none() && config_name(&name))
+            if !(r.path == s.meeting.path && layout::reset_removes_meeting(&name)
+                || r.path == s.model_parent() && name == layout::MODELS
+                || r.path == s.data.path
+                    && name != layout::MODELS
+                    && layout::reset_removes_data(&name)
+                || r.path == s.config.path
+                    && s.model_parent.is_none()
+                    && layout::reset_removes_config(&name))
             {
                 continue;
             }
@@ -494,8 +463,9 @@ fn entries(s: &Selection) -> Result<(Vec<Location>, Vec<Entry>), String> {
                 name,
                 identity: Identity::read(&m)?,
                 directory: m.is_dir(),
-                archive: !p.starts_with(s.model_parent().join("models"))
-                    && !p.starts_with(s.data.path.join("model-downloads")),
+                archive: !p.starts_with(s.model_parent().join(layout::MODELS))
+                    && !p.starts_with(s.data.path.join(layout::MODEL_DOWNLOADS))
+                    && !p.starts_with(s.meeting.path.join(layout::INFERENCE_RUNTIMES)),
             });
         }
     }
@@ -555,7 +525,7 @@ pub fn destination(selection: &Selection, parent: &Path, id: &str) -> Result<Pat
         }
     }
     for ancestor in parent.ancestors() {
-        for name in [DB, ROOT_LOCK, PENDING, ".mon-scratch.sqlite3"] {
+        for name in [DB, ROOT_LOCK, PENDING, layout::SCRATCH_DATABASE] {
             if exists(&ancestor.join(name))? {
                 return Err("使用中または既存のアプリ保存先には退避できません".into());
             }
@@ -713,7 +683,7 @@ fn create_journal(b: &Bootstrap, s: &Selection, id: &str) -> Result<Journal, Str
 // than a legacy ownership DB schema, prove no capture writer is still active.
 fn capture_writer_leases(data: &Path) -> Result<Vec<File>, String> {
     let mut leases = Vec::new();
-    for name in [".mon-capture-tests", ".mon-capture-tests-windows-v1"] {
+    for name in [layout::CAPTURE_TESTS, layout::CAPTURE_TESTS_WINDOWS] {
         let root = data.join(name);
         if !exists(&root)? {
             continue;
@@ -783,8 +753,8 @@ pub fn execute(
                     .map_err(err)?,
             )?;
             let excluded = [
-                s.model_parent().join("models"),
-                s.data.path.join("model-downloads"),
+                s.model_parent().join(layout::MODELS),
+                s.data.path.join(layout::MODEL_DOWNLOADS),
             ];
             let mut inventory = vec![];
             for (i, e) in j.entries.iter().enumerate().filter(|(_, e)| e.archive) {
@@ -861,7 +831,7 @@ pub fn execute(
         progress("新しいDBと初期設定を作成しています");
         // Reserve every SQLite-created file BEFORE opening it. Recovery owns
         // only these identities; it never erases a subsequently replaced file.
-        for name in &fresh_names()[..4] {
+        for name in layout::DATABASE_FILES {
             let root = j
                 .roots
                 .iter()
@@ -871,7 +841,7 @@ pub fn execute(
             write_new(&reserved, b"")?;
             let identity = Identity::read(&meta(&reserved)?)?;
             j.fresh.push(Fresh {
-                name: (*name).into(),
+                name: name.into(),
                 identity: identity.clone(),
                 app_data: false,
             });
@@ -883,7 +853,7 @@ pub fn execute(
         }
         let storage = Storage::open_for_reset(
             s.root().into(),
-            s.model_parent().join("models"),
+            s.model_parent().join(layout::MODELS),
             lease.clone(),
         )
         .map_err(err)?;
@@ -912,7 +882,7 @@ pub fn execute(
             let models = binding.models_root();
             if !exists(models)? {
                 let fresh = Fresh {
-                    name: "models".into(),
+                    name: layout::MODELS.into(),
                     identity: {
                         let parent = j
                             .roots
@@ -1259,9 +1229,9 @@ impl RollbackFiles {
             .into_iter()
             .map(|name| j.meeting.path.join(name))
             .chain([
-                j.meeting.path.join("meetings"),
-                j.meeting.path.join("voices"),
-                j.model_parent().join("models"),
+                j.meeting.path.join(layout::MEETINGS),
+                j.meeting.path.join(layout::VOICES),
+                j.model_parent().join(layout::MODELS),
             ]);
         for path in candidates {
             if exists(&path)?

@@ -66,7 +66,31 @@ pub fn private_directories(path: &Path, recursive: bool) -> Result<(), String> {
     crate::windows_files::set_private(path)?;
     Ok(())
 }
+/// 試験用：ファイルとフォルダーの実体。名前を変えても変わらない。
+#[cfg(any(test, feature = "test-support"))]
+pub fn file_id(file: &File) -> io::Result<(u64, u64)> {
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    let state = state(file)?;
+    Ok((state.dev(), state.ino()))
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static SYNCED: std::cell::RefCell<Vec<(u64, u64)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// 試験用：このスレッドが前回の呼び出し以降に `sync_handle` で同期した実体。同期した順。
+#[cfg(any(test, feature = "test-support"))]
+pub fn take_synced() -> Vec<(u64, u64)> {
+    SYNCED.with(|synced| synced.take())
+}
+
 pub fn sync_handle(file: &File) -> io::Result<()> {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Ok(id) = file_id(file) {
+        SYNCED.with(|synced| synced.borrow_mut().push(id));
+    }
     #[cfg(unix)]
     {
         file.sync_all()

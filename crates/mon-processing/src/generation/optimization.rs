@@ -674,7 +674,9 @@ fn real_token_counter_builds_and_replays_complete_plans() {
         bytes: worker.size,
         sha256: worker.sha256.clone(),
     };
-    let directory = root_path.join("inference-runtimes").join(&snapshot.sha256);
+    let directory = root_path
+        .join(mon_native::layout::INFERENCE_RUNTIMES)
+        .join(&snapshot.sha256);
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::copy(&worker.path, directory.join(&snapshot.name)).unwrap();
     let engine = LlamaConfig {

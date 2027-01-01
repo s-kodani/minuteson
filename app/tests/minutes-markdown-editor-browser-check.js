@@ -2,19 +2,32 @@
 async page=>{
   const check=(ok,message)=>{if(!ok)throw Error(message);};
   await page.setViewportSize({width:1280,height:820});
+  // Count the real preview's Markdown parses: its memoized body parses once per render.
+  await page.route(url=>url.pathname==="/src/minutes-markdown-preview.tsx",async route=>{
+    const response=await route.fetch(),source=await response.text();
+    const body=source.replace(/function DocumentBody\(\{ text \}\) \{/u,"$&window.previewParses=(window.previewParses??0)+1;");
+    check(body!==source,"preview parse counter was not installed");
+    await route.fulfill({response,body});
+  });
+  const parses=()=>page.evaluate(()=>window.previewParses);
   await page.goto("http://127.0.0.1:1420/tests/minutes-markdown-editor-browser.html");
   const edit=page.getByRole("button",{name:"議事録を編集",exact:true});
   await edit.waitFor();
   await page.getByRole("heading",{name:"点検会議",exact:true}).waitFor();
   check(await page.evaluate(()=>window.plainMinutesFixture.calls.length===0&&window.plainMinutesFixture.plays.length===0),"render saved or played implicitly");
+  check(await parses()===1,"first preview did not parse exactly once");
   await edit.click();
   const input=page.getByRole("textbox",{name:"議事録のMarkdown本文",exact:true});
   await input.fill("# 人間の編集\n\n- **点検日**\n\n[区間](audio:00:00:01.000001-00:00:02.999999)\n");
   await page.getByRole("status").filter({hasText:"未保存"}).waitFor();
   check(await page.evaluate(()=>window.plainMinutesFixture.calls.length===0),"editing autosaved");
+  await input.press("Control+End");
+  await input.pressSequentially("追記の入力");
+  check(await parses()===1,"typing parsed the hidden preview");
   const textareaIdentity=await input.evaluate(e=>{e.dataset.identity="same-native-textarea";return e.dataset.identity;});
   await page.getByRole("button",{name:"議事録のプレビューを表示",exact:true}).click();
   await page.getByRole("heading",{name:"人間の編集",exact:true}).waitFor();
+  check(await parses()===2&&(await page.getByRole("article",{name:"議事録プレビュー"}).textContent()).includes("追記の入力"),"preview did not parse the latest body once");
   await page.getByRole("button",{name:"この区間の開始時刻から再生: 00:00:01.000001–00:00:02.999999",exact:true}).click();
   check(await page.evaluate(()=>JSON.stringify(window.plainMinutesFixture.plays)===JSON.stringify([{startUs:1000001,endUs:2999999}])),"interval precision or callback lost");
   await edit.click();
@@ -99,5 +112,5 @@ async page=>{
   await page.getByRole("complementary",{name:"通知",exact:true}).getByRole("alert").filter({hasText:"合成クリップボード権限エラー"}).waitFor();
   check(await input.inputValue()===copiedSource,"clipboard failure discarded edits");
   await input.fill("");check(await copy.isDisabled(),"empty minutes remain copyable");
-  return {passed:16,explicitSaving:true,nativeTextareaPreserved:true,lostSuccessInputRetained:true,emptyHumanDocumentSaved:true,markdownCopy:true,realCapture:false,realAI:false};
+  return {passed:19,explicitSaving:true,nativeTextareaPreserved:true,lostSuccessInputRetained:true,emptyHumanDocumentSaved:true,markdownCopy:true,realCapture:false,realAI:false};
 }

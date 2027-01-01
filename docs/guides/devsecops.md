@@ -25,7 +25,7 @@ sources:
 
 ## 検査と判定
 
-セキュリティ検査はPR、mainのコード変更、毎日03:20（日本時間）の全件検証、Release candidateで実行します。文書・秘密情報・ワークフロー方針は常時、PRの依存関係は対象の変更時に検査します。`Security gate`は予定した省略だけを許可し、選択した検査の失敗・取消・予期しない省略で停止します。ネイティブ・配布物検証の条件は[開発フロー](development-workflow.md#pr日次リリース前の検証)を参照してください。
+セキュリティ検査はPR、mainのコード変更、毎日の全件検証（指定は03:20（日本時間）で、実際の開始は数時間遅れます）、Release candidateで実行します。文書・秘密情報・ワークフロー方針は常時、PRの依存関係は対象の変更時に検査します。`Security gate`は予定した省略だけを許可し、選択した検査の失敗・取消・予期しない省略で停止します。ネイティブ・配布物検証の条件は[開発フロー](development-workflow.md#pr日次リリース前の検証)を参照してください。
 
 PRではRustとSwiftのCodeQLを実行せず、mainのpushと夜間で検査します。このため、RustとSwiftの指摘が分かるのはマージ後です。Actions、JS/TS、Python、C/C++は、PRでも変更の境界に応じて選びます。IPC・権限・生成契約はJavaScript/TypeScript、録音ヘルパーのFFIの共有コードとWindowsの録音ヘルパーはC/C++を検査し、依存やCIの変更、影響を絞れない変更には該当言語を適用します。確認済みの表示用CSSだけを編集し、外部資材を参照する構文を含まない場合はCodeQLを省略します。差分を取得できない場合は、この4言語をすべて検査します。PRのActionsサマリーで、選択した言語と、PRで省いたRust・Swiftを確認できます。依存の監査・秘密情報・ワークフロー方針の検査は、この省略の対象ではありません。
 
@@ -148,6 +148,8 @@ cargo tree --frozen --target x86_64-unknown-linux-gnu --edges normal,build --inv
 
 日次の全件検証とRelease candidateは、Windowsの未署名の推論ランタイムを来歴付きで保存します。`attestations: write`と`id-token: write`を付けるのは、[保存ワークフロー](../../.github/workflows/windows-runtime-cache.yml)の専用ジョブと、それを呼び出すジョブだけです。この専用ジョブはリポジトリのコードを実行せず、公開リポジトリ本体のmainの定期実行・手動実行でだけ動きます。利用側の照合条件は[テストガイド](testing.md)を参照してください。
 
+夜間の全件検証でランナーを取得できなかったジョブの再実行には`actions: write`が要ります。夜間の全件検証の側には付けず、[夜間の再実行](../../.github/workflows/desktop-daily-rerun.yml)の専用ジョブに付けます（ほかに`actions: write`を持つのは、Storeの送信を起動するジョブだけです）。このジョブは、定期実行で起動した`main`の1回目の実行が失敗した場合だけ動き、`main`のコードを取り出して、GitHubのAPIで読んだ実行とジョブの一覧から判定します。対象の実行の成果物やログは使いません。一覧を読めない場合は再実行せずに失敗します。
+
 Dependabotは[定義](../../.github/dependabot.yml)に従い、npm・Cargo・GitHub Actions・検査用Python依存の4対象を毎週月曜10:00（日本時間）に確認します。バージョン更新PRの上限は対象ごとに5件です。npm/Cargoのminor・patch更新はグループ化し、major更新は別PRで確認します。自動マージは行わず、通常のPRと同じ必須検査と互換性の確認を通して取り込みます。
 
 バージョン更新はActionsの有効・無効と別に動作します。[GitHubの設定仕様](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#open-pull-requests-limit)に従い、セキュリティ更新はバージョン更新PRの上限とは別に、リポジトリ設定で管理します。スキャナーのバイナリ定義と手動固定する資材は保守担当者が確認・更新します。
@@ -193,7 +195,7 @@ YAMLの`environment: release-store`だけでは承認待ちになりません。
 1. 担当者がGitHub ReleaseをPublishすると、releaseイベントからmainのStore送信workflowをdispatchします。
 2. 承認前の`preview`ジョブは言語ごとのStore向け文面を検証し、Actionsの**Summary**に全文を表示します。公開したタグの[説明文・機能一覧・スクリーンショット](distribution-store.md#storeの説明文機能一覧スクリーンショット)も検証し、同じサマリーに表示します。文面が空、欠落、重複、形式不正、または1,500文字超過の場合と、掲載内容が条件に合わない場合は承認へ進めません。担当者はサマリーを確認してから**Review deployments → release-store → Approve and deploy**で承認します。
 3. 承認後、プレビューと同じ文面・掲載内容であること、公開済みmanifestの来歴、タグSHA、保存MSIXのサイズとSHAを照合します。前回公開済みの提出の掲載言語と文面の言語を突き合わせ、新規提出を作る前に不足と過剰な言語指定を検出します。PUT前にも対象の提出で照合し、パッケージと、各掲載言語の「このバージョンの新機能」・説明文・機能一覧・スクリーンショットを更新します。画像は中身のSHA-256から付けた名前で登録し、Storeに同じ名前の画像があれば送り直しません。
-4. 提出ID、MSIX・文面・掲載内容のSHA-256、状態をReleaseの状態コメントへ記録します。毎時07分・37分の照会は既存IDの状態だけを読み、承認を再要求しません。提出・認定・Store一般公開を区別します。
+4. 提出ID、MSIX・文面・掲載内容のSHA-256、状態をReleaseの状態コメントへ記録します。定期実行の照会（指定は毎時07分・37分で、実際の間隔は数時間です。2026年12月の実測で中央値約7時間）は既存IDの状態だけを読み、承認を再要求しません。提出・認定・Store一般公開を区別します。
 
 `PendingCommit`でも照会から送信は再開しません。失敗・アップロード中断を再開する場合は、mainの**Microsoft Store submission → Run workflow**で`operation=submit`と対象`release_id`を指定し、プレビューを確認して承認します。プレビュー後に文面を編集した場合も、新しい実行で確認と承認をやり直します。提出IDが発行済みの場合は、記録済みのSHA-256に一致する文面・掲載内容で再開します。`operation=poll`は状態だけを確認します。
 

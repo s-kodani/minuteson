@@ -138,7 +138,11 @@ pub fn remove_unused(
     storage: &crate::storage::Storage,
     stopping: &impl Fn() -> bool,
 ) -> Result<usize, String> {
-    if !storage.root().join("inference-runtimes").is_dir() {
+    if !storage
+        .root()
+        .join(mon_native::layout::INFERENCE_RUNTIMES)
+        .is_dir()
+    {
         return Ok(0);
     }
     remove_unused_from(storage, &resources()?, stopping)
@@ -156,7 +160,7 @@ pub fn remove_unused_from(
     for snapshot in &current {
         required.extend(snapshot.directory_names()?);
     }
-    let cache = storage.root().join("inference-runtimes");
+    let cache = storage.root().join(mon_native::layout::INFERENCE_RUNTIMES);
     let mut count = 0;
     let mut failure = None;
     for entry in std::fs::read_dir(cache).map_err(|e| e.to_string())? {
@@ -242,7 +246,7 @@ fn synthetic(root: &Path, engine: WorkerEngine) -> Result<Snapshot, String> {
         libraries: Default::default(),
     };
     snapshot.validate()?;
-    let cache = root.join("inference-runtimes");
+    let cache = root.join(mon_native::layout::INFERENCE_RUNTIMES);
     ensure_directory(&cache)?;
     let directory = cache.join(&snapshot.sha256);
     ensure_directory(&directory)?;

@@ -1,7 +1,7 @@
 //! Automatic retirement of redundant managed packages. Unlike user deletion,
 //! this journal never fences unrelated meeting writes. Every unlink still uses
 //! the shared descriptor-relative, proof-checked deletion capability.
-use super::{Directory, Entry, Observation, Proof, Snapshot};
+use super::{Content, Directory, Entry, Observation, Proof, Snapshot};
 use crate::storage::Storage;
 use mon_core::operation::MaintenanceAdmission;
 use mon_models::{compatibility::CheckState, placement::CatalogEntry};
@@ -110,10 +110,11 @@ impl Journal {
                 .as_ref()
                 .and_then(|job| job.applied_package.as_deref())
                 .is_some_and(|package| package != self.keeper.record.package_id)
-            || self.source.directory_scope
+            || self.source.directory_scope && self.version != 2
             || self.keeper.directory_scope
             || !Path::new(&self.models_root).is_absolute()
-            || Path::new(&self.models_root).file_name() != Some(std::ffi::OsStr::new("models"))
+            || Path::new(&self.models_root).file_name()
+                != Some(std::ffi::OsStr::new(mon_native::layout::MODELS))
             || (self.source.record.package_id == self.keeper.record.package_id) != self.retired()
             || record_identity(&self.source) != record_identity(&self.keeper)
             || record_identity(&self.source).is_none()
@@ -289,8 +290,8 @@ fn scope(
         // folder whose bytes must stay as they are.
         return Ok(());
     }
-    // Keep all verified keeper bytes pinned on Windows; elsewhere check its
-    // unchanged object metadata here, with full hashes on every new attempt.
+    // The keeper's identity, size and modification time stay as they were
+    // when this attempt confirmed its content.
     let models = Directory::root(Path::new(&j.models_root))?;
     super::verify_model_folder(&models, &j.keeper.models_root)?;
     let keeper = models
@@ -450,7 +451,7 @@ fn verify_remaining(
     let models = Directory::root(Path::new(&j.models_root))?;
     super::verify_model_folder(&models, &j.source.models_root)?;
     let mut actual: BTreeMap<String, Observation> =
-        super::present_inventory(&models, &j.source.record, check)?
+        super::present_inventory(&models, &j.source.record, Content::Read, check)?
             .into_iter()
             .map(|o| {
                 (
@@ -756,8 +757,16 @@ fn verified_keeper(
     match keepers.entry(package.to_owned()) {
         std::collections::btree_map::Entry::Occupied(entry) => Ok(entry.get().clone()),
         std::collections::btree_map::Entry::Vacant(entry) => {
-            let snapshot =
-                super::capture_snapshot(storage, root, package, review, check, false, false)?;
+            let snapshot = super::capture_snapshot(
+                storage,
+                root,
+                package,
+                review,
+                check,
+                false,
+                false,
+                Content::Recorded,
+            )?;
             Ok(entry.insert(snapshot).clone())
         }
     }
@@ -814,6 +823,7 @@ pub fn execute(
                     &check,
                     false,
                     false,
+                    Content::Read,
                 )?;
                 let before = source.observations[0]
                     .proof
@@ -836,14 +846,23 @@ pub fn execute(
                 folder::run(storage, &mut journal, lease, &check)?;
             }
             Work::Duplicate { source, keeper } => {
+                // The duplicate is removed as a whole folder, like a deletion
+                // by the user, so its content is not read.
                 let source = super::capture_snapshot(
                     storage,
                     root,
                     &source.package_id,
                     &source.review_hash,
                     &check,
+                    true,
                     false,
-                    false,
+                    Content::Read,
+                )?;
+                super::only_registered(
+                    &Directory::root(root)?,
+                    &source.record.package_id,
+                    &source.record,
+                    &check,
                 )?;
                 let keeper = verified_keeper(
                     &mut keepers,

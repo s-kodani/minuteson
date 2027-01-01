@@ -668,7 +668,7 @@ printf '{"type":"finished","frames":16000,"utterances":1,"emptyAfterCut":1}\n' >
                 stage.path(),
                 &[(0, frames)],
                 attempt,
-                *DECODE_SECONDS.end(),
+                *UTTERANCE_SECONDS.end(),
                 &|| cancel.get(),
                 |input, utterances| {
                     if progress.is_none() {

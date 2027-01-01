@@ -930,9 +930,19 @@ mod storage_integration_tests_retained_deletion_model_cleanup_tests {
     }
     #[cfg(target_os = "macos")]
     #[test]
-    fn folder_cleanup_reads_each_package_once_and_records_three_boundaries() {
+    fn folder_cleanup_reads_only_the_kept_package_and_records_three_boundaries() {
         super::super::real_admission::install();
-        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_cleanup_tests::folder_cleanup_reads_each_package_once_and_records_three_boundaries();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_cleanup_tests::folder_cleanup_reads_only_the_kept_package_and_records_three_boundaries();
+    }
+    #[test]
+    fn folder_cleanup_reads_only_a_changed_kept_weight() {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_cleanup_tests::folder_cleanup_reads_only_a_changed_kept_weight();
+    }
+    #[test]
+    fn folder_cleanup_keeps_the_duplicate_when_a_side_changes_midway() {
+        super::super::real_admission::install();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_cleanup_tests::folder_cleanup_keeps_the_duplicate_when_a_side_changes_midway();
     }
     #[test]
     fn folder_cleanup_resumes_original_job_and_preserves_unowned_changes() {

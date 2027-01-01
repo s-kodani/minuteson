@@ -82,8 +82,7 @@ fn verify_assets(
     db: &Connection,
     sources: &BTreeMap<String, Source>,
     check: &impl Fn() -> bool,
-) -> Result<u64, String> {
-    let mut total = 0_u64;
+) -> Result<(), String> {
     let mut query=db.prepare("SELECT id,meeting_id,relative_path,state,size_bytes,content_hash FROM file_assets ORDER BY id").map_err(|e|e.to_string())?;
     let mut rows = query.query([]).map_err(|e| e.to_string())?;
     while let Some(row) = rows.next().map_err(|e| e.to_string())? {
@@ -106,9 +105,6 @@ fn verify_assets(
             if !verify_source(sources.get(&relative), size as u64, &hash)? {
                 return Err("復元管理ファイルのSHA・容量が一致しません".into());
             }
-            total = total
-                .checked_add(size as u64)
-                .ok_or("復元管理ファイル容量が範囲外です")?;
         } else if state != "missing" {
             return Err("復元管理ファイルに未完了・破損・削除待ちの状態があります".into());
         }
@@ -132,11 +128,8 @@ fn verify_assets(
         )? {
             return Err("復元登録音声のSHA・容量が一致しません".into());
         }
-        total = total
-            .checked_add(asset.size_bytes as u64)
-            .ok_or("登録音声容量が範囲外です")?;
     }
-    Ok(total)
+    Ok(())
 }
 
 // 作業領域に作るのはDBだけ。
@@ -231,17 +224,14 @@ impl SealedWorkspace {
         mon_core::observation::stage("checking_restore", None, "bytes");
         portable::validate_scopes(&database)?;
         super::super::super::ledger::validate_provenance(&database, check)?;
-        let bytes = verify_assets(&database, &sources, check)?;
+        verify_assets(&database, &sources, check)?;
         inventory(stage.path(), check)?;
         database.close().map_err(|(_, e)| e.to_string())?;
         // 作った内容は上で検査した。以後は中身を読まず、同じファイルのままかを比べる。
         let stamp = crate::native_fs::symlink_metadata(&image).map_err(|e| e.to_string())?;
         let database = read_only(&image)?;
-        let required_bytes = stamp
-            .len()
-            .checked_mul(2)
-            .and_then(|n| n.checked_add(bytes))
-            .ok_or("復元容量が範囲外です")?;
+        // 音声は作業領域から移すので、増えるのはDBの分だけ。
+        let required_bytes = stamp.len().checked_mul(2).ok_or("復元容量が範囲外です")?;
         let result = Self {
             database,
             stage,
@@ -284,6 +274,15 @@ impl SealedWorkspace {
         &self,
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
+        verify_assets(&self.database, &self.sources, check)?;
+        self.verify_database(check)
+    }
+
+    /// 音声を保存先へ移した後は、作業領域のDBだけを確かめる。
+    pub(in crate::storage::backup) fn verify_database(
+        &self,
+        check: &impl Fn() -> bool,
+    ) -> Result<(), String> {
         check_cancelled(check)?;
         let owned = root(&self.stage)?;
         let image = owned.join("fixed.sqlite3");
@@ -291,7 +290,6 @@ impl SealedWorkspace {
         if !self.same_database(&image)? {
             return Err("検証済み復元DBが変更されています".into());
         }
-        verify_assets(&self.database, &self.sources, check)?;
         inventory(&owned, check)?;
         if !self.same_database(&image)? {
             return Err("復元再検査中にDBが変更されています".into());

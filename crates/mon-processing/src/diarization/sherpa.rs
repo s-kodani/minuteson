@@ -384,6 +384,7 @@ fn run_track_inner(
         .map_err(|e| e.to_string())?;
     let _log_capture =
         crate::internal_logs::watch_engine(&directory, &["stderr.log"], "diarization");
+    let effective = config.effective_settings();
     let mut launch = OwnedCommand::for_resident(
         config.executable.as_ref(),
         mon_native::process::Purpose::Diarization,
@@ -419,11 +420,7 @@ fn run_track_inner(
         ))
         .arg(format!(
             "--clustering.cluster-threshold={}",
-            decimal(if config.cluster_threshold_milli == 0 {
-                500
-            } else {
-                config.cluster_threshold_milli
-            })
+            decimal(effective.cluster_threshold_milli)
         ))
         .arg("--clustering.compute-confidence=false")
         .arg(format!(
@@ -432,19 +429,11 @@ fn run_track_inner(
         ))
         .arg(format!(
             "--min-duration-on={}",
-            decimal(if config.min_duration_on_ms == 0 {
-                300
-            } else {
-                config.min_duration_on_ms
-            })
+            decimal(effective.min_duration_on_ms)
         ))
         .arg(format!(
             "--min-duration-off={}",
-            decimal(if config.min_duration_off_ms == 0 {
-                500
-            } else {
-                config.min_duration_off_ms
-            })
+            decimal(effective.min_duration_off_ms)
         ))
         .arg(&wav)
         .arg("--mon-first-frame")

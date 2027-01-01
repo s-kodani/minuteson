@@ -204,6 +204,14 @@ fn expected(record: &PlacementRecord) -> BTreeMap<String, Option<(Option<u64>, S
     }
     paths
 }
+/// ファイルの中身の確かめ方。
+#[derive(Clone, Copy)]
+enum Content {
+    /// 全部読む。
+    Read,
+    /// 導入したときの照合の記録と変わっていなければ読まない。
+    Recorded,
+}
 fn hash_file(
     dir: &Directory,
     leaf: &str,
@@ -216,6 +224,7 @@ fn walk(
     path: &str,
     registered: &BTreeMap<String, Option<(Option<u64>, String)>>,
     result: &mut BTreeMap<String, Observation>,
+    content: Content,
     check: &impl Fn() -> bool,
 ) -> Result<(), String> {
     cancel(check)?;
@@ -269,9 +278,12 @@ fn walk(
             let child = dir
                 .child(&leaf)?
                 .ok_or("モデルフォルダーが検査中に消失しました")?;
-            walk(&child, &relative, registered, result, check)?;
+            walk(&child, &relative, registered, result, content, check)?;
         } else {
-            let (proof, hash) = hash_file(dir, &leaf, check)?;
+            let (proof, hash) = match content {
+                Content::Read => hash_file(dir, &leaf, check)?,
+                Content::Recorded => super::verification::recorded_hash(dir, &leaf, check)?,
+            };
             let expected = registered.get(&relative).and_then(Option::as_ref);
             let changed = expected
                 .is_some_and(|(size, sha)| size.is_some_and(|n| n != proof.size) || sha != &hash);
@@ -297,17 +309,71 @@ fn walk(
     }
     Ok(())
 }
+/// `leaf` のフォルダーに、登録した名前と種類の項目しかないことを確かめる。中身とサイズは
+/// 読まず、欠けている項目は問わない。自動の整理は利用者の確認なしに消すので、足された
+/// ファイル・フォルダー・リンクがあれば残す。
+fn only_registered(
+    models: &Directory,
+    leaf: &str,
+    record: &PlacementRecord,
+    check: &impl Fn() -> bool,
+) -> Result<(), String> {
+    let registered = expected(record);
+    let mut folders: Vec<_> = models
+        .child(leaf)?
+        .map(|folder| (String::new(), folder))
+        .into_iter()
+        .collect();
+    let mut seen = 1;
+    while let Some((path, folder)) = folders.pop() {
+        for name in folder.names(MAX_ENTRIES)? {
+            cancel(check)?;
+            let relative = if path.is_empty() {
+                name.clone()
+            } else {
+                format!("{path}/{name}")
+            };
+            if relative.len() > MAX_PATH
+                || relative.split('/').count() > MAX_DEPTH
+                || seen >= MAX_ENTRIES
+            {
+                return Err(
+                    "モデル削除の対象検査が件数・パスの上限を超えました。対象を保持します".into(),
+                );
+            }
+            seen += 1;
+            // リンクは、種類を調べた時点でエラーになる。
+            let directory = folder.kind(&name)?;
+            if registered
+                .get(&relative)
+                .is_none_or(|value| value.is_none() != directory)
+            {
+                return Err(
+                    "モデルのフォルダーに登録していない項目があります。対象を保持します".into(),
+                );
+            }
+            if directory {
+                let child = folder
+                    .child(&name)?
+                    .ok_or("モデルフォルダーが検査中に消失しました")?;
+                folders.push((relative, child));
+            }
+        }
+    }
+    Ok(())
+}
 // Removal compares only actual objects; its own staged registered file must
 // not consume a second slot as a synthesized missing original at the 256 limit.
 fn present_inventory(
     models: &Directory,
     record: &PlacementRecord,
+    content: Content,
     check: &impl Fn() -> bool,
 ) -> Result<Vec<Observation>, String> {
     let registered = expected(record);
     let mut result = BTreeMap::new();
     if let Some(package) = models.child(&record.package_id)? {
-        walk(&package, "", &registered, &mut result, check)?;
+        walk(&package, "", &registered, &mut result, content, check)?;
     }
     models.verify()?;
     Ok(result.into_values().collect())
@@ -315,9 +381,10 @@ fn present_inventory(
 fn inventory(
     models: &Directory,
     record: &PlacementRecord,
+    content: Content,
     check: &impl Fn() -> bool,
 ) -> Result<Vec<Observation>, String> {
-    let mut result: BTreeMap<_, _> = present_inventory(models, record, check)?
+    let mut result: BTreeMap<_, _> = present_inventory(models, record, content, check)?
         .into_iter()
         .map(|o| (o.entry.relative_path.clone(), o))
         .collect();
@@ -464,7 +531,16 @@ fn capture_mode(
     check: &impl Fn() -> bool,
     directory_scope: bool,
 ) -> Result<Snapshot, String> {
-    capture_snapshot(storage, root, package, review, check, directory_scope, true)
+    capture_snapshot(
+        storage,
+        root,
+        package,
+        review,
+        check,
+        directory_scope,
+        true,
+        Content::Read,
+    )
 }
 
 fn capture_snapshot(
@@ -475,6 +551,7 @@ fn capture_snapshot(
     check: &impl Fn() -> bool,
     directory_scope: bool,
     repeat_inventory: bool,
+    content: Content,
 ) -> Result<Snapshot, String> {
     validate_root(storage, root, package)?;
     let metadata = || -> Result<_, String> {
@@ -512,7 +589,7 @@ fn capture_snapshot(
                 proof,
             }])
         } else {
-            inventory(&models, &record, check)
+            inventory(&models, &record, content, check)
         }
     };
     let observations = inventory()?;
@@ -665,8 +742,9 @@ fn verify_metadata_tree(
 }
 fn validate_root(storage: &Storage, root: &Path, package: &str) -> Result<(), String> {
     if !uuid::Uuid::parse_str(package).is_ok_and(|id| id.to_string() == package)
-        || root.file_name() != Some(std::ffi::OsStr::new("models"))
-        || (root.starts_with(storage.root()) && root != storage.root().join("models"))
+        || root.file_name() != Some(std::ffi::OsStr::new(mon_native::layout::MODELS))
+        || (root.starts_with(storage.root())
+            && root != storage.root().join(mon_native::layout::MODELS))
         || storage.root().starts_with(root)
     {
         return Err("モデル削除の管理領域・対象IDが不正です".into());

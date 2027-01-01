@@ -340,6 +340,7 @@ fn join(
             {
                 return Err("録音世代の結合証跡が一致しません".to_owned().into());
             }
+            let expected = mon_core::hash::sha256_output_hex(digest.finalize());
             let saved = recovery::inspect_for_assembly(
                 storage,
                 &existing,
@@ -347,16 +348,70 @@ fn join(
                 recover_saved_owner,
                 recovery::Pcm::Read { full_hash: true },
                 cancelled,
-            )?;
-            if saved.tip.frames != plan.frames
-                || saved.pcm_hash != mon_core::hash::sha256_output_hex(digest.finalize())
-            {
-                return Err("録音世代の結合済み PCM が一致しません".to_owned().into());
+            )
+            .and_then(|saved| {
+                if saved.tip.frames != plan.frames || saved.pcm_hash != expected {
+                    return Err("録音世代の結合済み PCM が一致しません".to_owned());
+                }
+                Ok(saved)
+            });
+            if saved.as_ref().is_ok_and(|saved| !saved.truncated) {
+                return Ok((leaf.into(), saved.ok(), contents.retired));
             }
-            return Ok((leaf.into(), Some(saved), contents.retired));
+            // 確定記録は同期していないので、電源断の後は壊れていることがある。
+            // 元の音声がすべてそろう未登録の録音だけ、結合し直す。
+            if cancelled() || !can_rebuild(storage, owner, plan)? {
+                return Ok((leaf.into(), Some(saved?), contents.retired));
+            }
+            drop(saved);
+            discard_assembly(base, existing, &leaf, owner, plan)?;
         }
     }
     build(storage, owner, meeting, base, plan, cancelled)
+}
+
+/// 録音が登録前で、どの世代の音声も末尾まで結合できる。
+fn can_rebuild(storage: &Storage, owner: &str, plan: &Plan) -> Result<bool, String> {
+    if plan.sources.len() != plan.diagnostics.len()
+        || plan.sources.iter().any(|source| source.audio.truncated)
+    {
+        return Ok(false);
+    }
+    storage
+        .connection
+        .lock()
+        .map_err(|_| "DBロックを取得できません")?
+        .query_row(
+            "SELECT audio_manifest_hash IS NULL FROM recording_sessions WHERE id=?1",
+            [owner],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())
+}
+
+/// 結合済みのフォルダーを、結合の途中の名前に戻してから消す。途中で止まっても、
+/// 次の結合が残りを消す。このアプリが作ったと分からないファイルがあれば、何も消さない。
+fn discard_assembly(
+    base: &Directory,
+    assembled: Directory,
+    leaf: &str,
+    owner: &str,
+    plan: &Plan,
+) -> Result<(), String> {
+    let (pending_key, pending_leaf) = pending_of(owner, plan)?;
+    unpublished_files(&assembled, owner, &pending_key)?;
+    drop(assembled);
+    if exists(base, &pending_leaf)? {
+        remove_unpublished(base, &pending_leaf, owner, &pending_key)?;
+    }
+    base.rename(leaf, &pending_leaf, true)
+}
+
+/// 結合の途中の名前は、PCM を読む前に決まる並びから作る。
+fn pending_of(owner: &str, plan: &Plan) -> Result<(String, String), String> {
+    let key = key_of(&evidence(owner, plan, None))?;
+    let leaf = format!(".capture-assembly-{key}.part");
+    Ok((key, leaf))
 }
 
 fn build(
@@ -367,9 +422,7 @@ fn build(
     plan: &Plan,
     cancelled: &impl Fn() -> bool,
 ) -> Result<Joined, JoinError> {
-    // 結合の途中の名前は、PCM を読む前に決まる並びから作る。
-    let pending_key = key_of(&evidence(owner, plan, None))?;
-    let pending_leaf = format!(".capture-assembly-{pending_key}.part");
+    let (pending_key, pending_leaf) = pending_of(owner, plan)?;
     if exists(base, &pending_leaf)? {
         remove_unpublished(base, &pending_leaf, owner, &pending_key)?;
     }
@@ -636,11 +689,16 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn remove_unpublished(base: &Directory, leaf: &str, owner: &str, key: &str) -> Result<(), String> {
-    let pending = Directory::open(&base.path.join(leaf))?;
+/// 結合の途中か結合済みのフォルダーの中身。所有と全ての名前を確かめて返す。
+/// 途中で止まっても所有を確かめられるよう、意図の記録を最後にする。
+fn unpublished_files(
+    pending: &Directory,
+    owner: &str,
+    key: &str,
+) -> Result<Vec<std::ffi::OsString>, String> {
     let expected = serde_json::json!({"schemaVersion":1,"ownerId":owner,"key":key});
     let intent =
-        recovery::document(&pending, "assembly-intent.json")?.and_then(|(value, _, _)| value);
+        recovery::document(pending, "assembly-intent.json")?.and_then(|(value, _, _)| value);
     let mut files = std::fs::read_dir(&pending.path)
         .map_err(|error| error.to_string())?
         .collect::<Result<Vec<_>, _>>()
@@ -649,8 +707,8 @@ fn remove_unpublished(base: &Directory, leaf: &str, owner: &str, key: &str) -> R
     if !files.is_empty() && intent.as_ref() != Some(&expected) {
         return Err("録音の結合途中ファイルの所有を確認できません".into());
     }
-    for entry in files {
-        let name = entry.file_name();
+    let names: Vec<_> = files.iter().map(|entry| entry.file_name()).collect();
+    for name in &names {
         let name = name.to_str().ok_or("結合途中ファイルの名前が不正です")?;
         let owned_leaf = matches!(
             name,
@@ -660,12 +718,17 @@ fn remove_unpublished(base: &Directory, leaf: &str, owner: &str, key: &str) -> R
                 | "single-wav.json"
                 | "single-wav-owner.json"
                 | "generation-evidence.json"
+                | "canonical-wav.json"
         ) || name
-            .strip_prefix("wav-")
+            .strip_prefix("recovered-wav-")
             .and_then(|name| name.strip_suffix(".json"))
-            .is_some_and(|sequence| {
-                sequence.len() == 8 && sequence.bytes().all(|byte| byte.is_ascii_digit())
-            })
+            .is_some_and(mon_core::capture::wav::valid_hash)
+            || name
+                .strip_prefix("wav-")
+                .and_then(|name| name.strip_suffix(".json"))
+                .is_some_and(|sequence| {
+                    sequence.len() == 8 && sequence.bytes().all(|byte| byte.is_ascii_digit())
+                })
             || name
                 .strip_prefix('.')
                 .and_then(|name| name.strip_suffix(".json.part"))
@@ -675,6 +738,14 @@ fn remove_unpublished(base: &Directory, leaf: &str, owner: &str, key: &str) -> R
         if !owned_leaf {
             return Err("所有を確認できない録音結合ファイルがあります".into());
         }
+    }
+    Ok(names)
+}
+
+fn remove_unpublished(base: &Directory, leaf: &str, owner: &str, key: &str) -> Result<(), String> {
+    let pending = Directory::open(&base.path.join(leaf))?;
+    for name in unpublished_files(&pending, owner, key)? {
+        let name = name.to_str().ok_or("結合途中ファイルの名前が不正です")?;
         let identity = Identity::file(&pending.required(name, false)?)?;
         pending.remove_owned(name, &identity)?;
     }
@@ -824,8 +895,12 @@ impl<'a> Assembly<'a> {
         self.file
             .write_all(&self.pcm)
             .map_err(|error| error.to_string())?;
+        // 録音の長さに比例する同期をしない。中断した結合は作り直し、登録の前に
+        // 壊れていれば元の世代の録音から結合し直す。
         self.directory
-            .json(&format!("wav-{:08}.json", receipt.sequence), &receipt, None)?;
+            .create(&format!("wav-{:08}.json", receipt.sequence))?
+            .write_all(&bytes)
+            .map_err(|error| error.to_string())?;
         self.prefix = prepared.next;
         mon_core::observation::advance(receipt.frames);
         self.pcm.clear();

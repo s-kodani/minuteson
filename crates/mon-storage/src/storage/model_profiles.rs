@@ -220,7 +220,8 @@ impl Binding {
                 .models_root
                 .components()
                 .any(|c| matches!(c, Component::CurDir | Component::ParentDir))
-            || self.models_root.file_name() != Some(std::ffi::OsStr::new("models"))
+            || self.models_root.file_name()
+                != Some(std::ffi::OsStr::new(mon_native::layout::MODELS))
         {
             return Err("プロファイルのモデル参照が不正です".into());
         }

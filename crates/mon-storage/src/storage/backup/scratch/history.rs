@@ -83,6 +83,7 @@ pub(super) fn load(db: &Connection) -> Result<Vec<Origin>, String> {
     }
     Ok(rows)
 }
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn insert(db: &Connection, o: &Origin) -> Result<(), String> {
     valid(o)?;
     db.execute(
@@ -101,6 +102,7 @@ pub(super) fn insert(db: &Connection, o: &Origin) -> Result<(), String> {
     Ok(())
 }
 impl Registry {
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::storage::backup) fn origins(&self) -> Result<Vec<Origin>, String> {
         self.guard()?;
         let db = self
@@ -169,6 +171,7 @@ impl Storage {
 }
 
 #[cfg(any(target_os = "macos", windows))]
+#[cfg(any(test, feature = "test-support"))]
 pub(in crate::storage::backup) fn write_image(
     db: &Connection,
     target: &Path,

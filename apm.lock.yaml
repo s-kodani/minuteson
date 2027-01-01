@@ -266,7 +266,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:6e62aabd436b27dde31b9b0995b486e9cdca80844bc52f8878fe742e2f9e5fdd
+  content_hash: sha256:e2adeae818c0c52b413437a8d1c777431b7288b03c276d2a4064a32cdca8af36
 - kind: project-relative
   target: claude
   value: .claude/skills/desktop-rust-module-moves/agents/openai.yaml
@@ -275,7 +275,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:e321a66ac1ac9298e31b6784618706d199c64b1f34a5c41000543e975a3ec540
+  content_hash: sha256:07f0fb7be992abf3838f1256e1c0927c9e3d8baf41b2819d989246ac82c10ab3
 - kind: project-relative
   target: claude
   value: .claude/skills/desktop-ui-quality
@@ -842,7 +842,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:6e62aabd436b27dde31b9b0995b486e9cdca80844bc52f8878fe742e2f9e5fdd
+  content_hash: sha256:e2adeae818c0c52b413437a8d1c777431b7288b03c276d2a4064a32cdca8af36
 - kind: project-relative
   target: codex
   value: .agents/skills/desktop-rust-module-moves/agents/openai.yaml
@@ -851,7 +851,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:e321a66ac1ac9298e31b6784618706d199c64b1f34a5c41000543e975a3ec540
+  content_hash: sha256:07f0fb7be992abf3838f1256e1c0927c9e3d8baf41b2819d989246ac82c10ab3
 - kind: project-relative
   target: codex
   value: .agents/skills/desktop-ui-quality
@@ -1309,8 +1309,8 @@ local_deployed_file_hashes:
   .agents/skills/desktop-project-preflight/SKILL.md: sha256:0212d264fa01458b67a6e7d3db0d43e6292e6787351e649a6aabe9d77bc09cce
   .agents/skills/desktop-project-preflight/agents/openai.yaml: sha256:3427a2ea644a2a51ebcc1cee16f32e0754ff488679b830ec5955b470c8216f64
   .agents/skills/desktop-project-preflight/references/project-brief.md: sha256:f3efef2893cb976f0bcc20cfa4ef4bf7db507d0e3980ead2819d881c062a9eb5
-  .agents/skills/desktop-rust-module-moves/SKILL.md: sha256:6e62aabd436b27dde31b9b0995b486e9cdca80844bc52f8878fe742e2f9e5fdd
-  .agents/skills/desktop-rust-module-moves/agents/openai.yaml: sha256:e321a66ac1ac9298e31b6784618706d199c64b1f34a5c41000543e975a3ec540
+  .agents/skills/desktop-rust-module-moves/SKILL.md: sha256:e2adeae818c0c52b413437a8d1c777431b7288b03c276d2a4064a32cdca8af36
+  .agents/skills/desktop-rust-module-moves/agents/openai.yaml: sha256:07f0fb7be992abf3838f1256e1c0927c9e3d8baf41b2819d989246ac82c10ab3
   .agents/skills/desktop-ui-quality/SKILL.md: sha256:08f8cfe930ce03f9247f2422fe767674ea477b6dd21b316d851b683a53aa2d81
   .agents/skills/desktop-ui-quality/agents/openai.yaml: sha256:5e24ccf0ec3acf8e128401a37788b27e10ed2defece3f9430394f24bd6ef8d14
   .agents/skills/desktop-ui-quality/references/capture-screenshots.md: sha256:abd4e513d3decbfd45c097fb0ea7af294747e39dc670ef7ed3de08934567394a
@@ -1358,8 +1358,8 @@ local_deployed_file_hashes:
   .claude/skills/desktop-project-preflight/SKILL.md: sha256:0212d264fa01458b67a6e7d3db0d43e6292e6787351e649a6aabe9d77bc09cce
   .claude/skills/desktop-project-preflight/agents/openai.yaml: sha256:3427a2ea644a2a51ebcc1cee16f32e0754ff488679b830ec5955b470c8216f64
   .claude/skills/desktop-project-preflight/references/project-brief.md: sha256:f3efef2893cb976f0bcc20cfa4ef4bf7db507d0e3980ead2819d881c062a9eb5
-  .claude/skills/desktop-rust-module-moves/SKILL.md: sha256:6e62aabd436b27dde31b9b0995b486e9cdca80844bc52f8878fe742e2f9e5fdd
-  .claude/skills/desktop-rust-module-moves/agents/openai.yaml: sha256:e321a66ac1ac9298e31b6784618706d199c64b1f34a5c41000543e975a3ec540
+  .claude/skills/desktop-rust-module-moves/SKILL.md: sha256:e2adeae818c0c52b413437a8d1c777431b7288b03c276d2a4064a32cdca8af36
+  .claude/skills/desktop-rust-module-moves/agents/openai.yaml: sha256:07f0fb7be992abf3838f1256e1c0927c9e3d8baf41b2819d989246ac82c10ab3
   .claude/skills/desktop-ui-quality/SKILL.md: sha256:08f8cfe930ce03f9247f2422fe767674ea477b6dd21b316d851b683a53aa2d81
   .claude/skills/desktop-ui-quality/agents/openai.yaml: sha256:5e24ccf0ec3acf8e128401a37788b27e10ed2defece3f9430394f24bd6ef8d14
   .claude/skills/desktop-ui-quality/references/capture-screenshots.md: sha256:abd4e513d3decbfd45c097fb0ea7af294747e39dc670ef7ed3de08934567394a

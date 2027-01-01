@@ -1,13 +1,14 @@
 //! Durable native-copy ownership, separate from source DB and destination data.
 //! Activation uses owned placement evidence; old-data deletion is separate.
 use super::*;
-use crate::storage::backup::relocation::{
-    control::ControlHandoff, verify_placed_image_with_controls, Entry, Manifest, NativeSnapshot,
-};
+#[cfg(any(test, feature = "test-support"))]
+use crate::storage::backup::relocation::{control::ControlHandoff, NativeSnapshot};
+use crate::storage::backup::relocation::{verify_placed_image_with_controls, Entry, Manifest};
 use rusqlite::{params, Connection, OpenFlags};
 use std::collections::BTreeMap;
 
 pub(super) mod activation;
+#[cfg(any(test, feature = "test-support"))]
 use crate::storage::placement::PlacementEvidence;
 pub use crate::storage::placement::Progress;
 #[cfg(all(any(unix, windows), any(test, feature = "test-support")))]
@@ -108,6 +109,7 @@ pub struct Placement<'a> {
     lock_path: PathBuf,
     lock_proof: ControlProof,
 }
+#[cfg(any(test, feature = "test-support"))]
 impl PlacementEvidence for Placement<'_> {
     fn verify(
         &self,
@@ -524,6 +526,7 @@ impl Bootstrap {
 }
 
 impl Placement<'_> {
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn inspect_partial(
         &self,
         cancelled: &impl Fn() -> bool,
@@ -622,6 +625,7 @@ impl Placement<'_> {
         }
         local(&self.pending.target)
     }
+    #[cfg(any(test, feature = "test-support"))]
     fn require_pending(&self) -> Result<(), String> {
         self.guard()?;
         let state = self
@@ -726,6 +730,7 @@ impl Placement<'_> {
         }
         Ok((fd, parts.last().ok_or("配置名がありません")?.to_string()))
     }
+    #[cfg(any(test, feature = "test-support"))]
     fn record_owned(&mut self, name: &str, m: &Metadata) -> Result<(), String> {
         self.guard()?;
         let identity = Identity::read(m)?;
@@ -740,6 +745,7 @@ impl Placement<'_> {
         n.state = "owned".into();
         Ok(())
     }
+    #[cfg(any(test, feature = "test-support"))]
     fn record_copied(&mut self, name: &str) -> Result<(), String> {
         self.guard()?;
         if self
@@ -770,6 +776,7 @@ impl Placement<'_> {
         self.metadata_matches(node, &m)?;
         Ok(m)
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn owned_path(&self, path: &str) -> Result<Option<Metadata>, String> {
         self.guard()?;
         let Some(node) = self.nodes.get(path) else {
@@ -795,6 +802,7 @@ impl Placement<'_> {
             verified_paths: self.nodes.values().filter(|n| n.state == "copied").count(),
         })
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn copy(
         &mut self,
         snapshot: &NativeSnapshot<'_>,
@@ -939,6 +947,7 @@ impl Placement<'_> {
         }
         self.progress()
     }
+    #[cfg(any(test, feature = "test-support"))]
     fn check_file(&self, node: &Node, cancelled: &impl Fn() -> bool) -> Result<(), String> {
         self.node_path(node)?;
         let (parent, base) = self.parent(&node.entry.relative_path)?;
@@ -984,6 +993,7 @@ impl Placement<'_> {
         }
         Ok(())
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn verify(
         &self,
         snapshot: &NativeSnapshot<'_>,
@@ -992,6 +1002,7 @@ impl Placement<'_> {
         let controls = history::allowed(self)?;
         self.verify_native(snapshot, cancelled, &controls)
     }
+    #[cfg(any(test, feature = "test-support"))]
     fn verify_native(
         &self,
         snapshot: &NativeSnapshot<'_>,
@@ -1007,6 +1018,7 @@ impl Placement<'_> {
         self.guard()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn verify_handoff(
         &self,
         handoff: &ControlHandoff<'_, '_>,
@@ -1016,6 +1028,7 @@ impl Placement<'_> {
         self.verify_handoff_with_controls(handoff, cancelled, &controls)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     fn verify_handoff_with_controls(
         &self,
         handoff: &ControlHandoff<'_, '_>,
@@ -1030,6 +1043,7 @@ impl Placement<'_> {
         self.guard()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     fn require_snapshot(&self, snapshot: &NativeSnapshot<'_>) -> Result<(), String> {
         if snapshot.source_root() != self.pending.source.path
             || snapshot.manifest_hash() != self.pending.manifest_hash
@@ -1039,6 +1053,7 @@ impl Placement<'_> {
         Ok(())
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     fn verify_placed_payload(
         &self,
         cancelled: &impl Fn() -> bool,

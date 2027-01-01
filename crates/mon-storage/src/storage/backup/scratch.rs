@@ -12,6 +12,7 @@ pub(in crate::storage::backup) mod binding;
 pub(in crate::storage::backup) mod history;
 pub(super) mod review;
 #[cfg(any(target_os = "macos", windows))]
+#[cfg(any(test, feature = "test-support"))]
 pub(in crate::storage::backup) mod transfer;
 
 fn local_version() -> i64 {
@@ -202,7 +203,7 @@ impl Registry {
         use mon_native::windows_io::OsStrExt;
         #[cfg(unix)]
         use std::os::unix::ffi::OsStrExt;
-        let path = journal.join(".mon-scratch.sqlite3");
+        let path = journal.join(mon_native::layout::SCRATCH_DATABASE);
         let metadata = match crate::native_fs::symlink_metadata(&path) {
             Ok(metadata) => metadata,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
@@ -282,7 +283,7 @@ impl Registry {
         let root_identity = Identity::read(&directory(root)?)?;
         let journal_root = journal.unwrap_or(root);
         let journal_identity = Identity::read(&directory(journal_root)?)?;
-        let path = journal_root.join(".mon-scratch.sqlite3");
+        let path = journal_root.join(mon_native::layout::SCRATCH_DATABASE);
         let new = match crate::native_fs::symlink_metadata(&path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let mut o = OpenOptions::new();
@@ -414,7 +415,7 @@ impl Registry {
         tx.commit().map_err(|e| e.to_string())
     }
     fn check_root(&self) -> Result<(), String> {
-        let path = self.journal_root.join(".mon-scratch.sqlite3");
+        let path = self.journal_root.join(mon_native::layout::SCRATCH_DATABASE);
         let m = crate::native_fs::symlink_metadata(path).map_err(|e| e.to_string())?;
         if !regular(&m)
             || !self.file_identity.matches(&m)
@@ -435,7 +436,9 @@ impl Registry {
             .map_err(|_| "一時領域台帳ロックを取得できません")?;
         self.check_schema(&db)?;
         let id = Uuid::new_v4().to_string();
-        let path = self.root.join(format!(".mon-stage-{id}"));
+        let path = self
+            .root
+            .join(format!("{}{id}", mon_native::layout::STAGE_PREFIX));
         // unix では DirBuilderExt::mode が &mut self を要する。Windows では変更しないため警告を抑える。
         #[cfg_attr(windows, allow(unused_mut))]
         let mut builder = std::fs::DirBuilder::new();

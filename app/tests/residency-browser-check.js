@@ -13,14 +13,11 @@ async page=>{
   const saving=phase=>page.evaluate(phase=>window.closeFixture.recordChanged({phase,sessionId:crypto.randomUUID(),meetingId:window.dataFixture.meetings[0].id}),phase);
   try{
     await boot();
-    const monitor=()=>page.locator('.toast-card').filter({hasText:"常駐監視:"});
     const operation=()=>page.locator('.toast-card').filter({hasText:"常駐の操作:"});
     await page.evaluate(()=>window.emitResidencyFixture("residency-error","合成トレイ障害"));await operation().waitFor();
-    await page.evaluate(()=>window.emitResidencyFixture("residency-monitor-status","合成パイプ障害"));await page.clock.runFor(300);
-    check(await monitor().count()===0,"internal residency monitor notified");
-    await page.evaluate(()=>window.emitResidencyFixture("residency-monitor-status",null));
-    check(await operation().count()===1,"monitor recovery erased unrelated operation failure");
-    results.push("automatic residency monitor stays silent and preserves failed user operations");
+    await page.clock.runFor(300);
+    check(await operation().count()===1,"failed user operation did not stay visible");
+    results.push("a failed residency operation stays visible");
     for(const platform of ["windows","macos"]){
       await boot(platform);await request(false);await page.waitForFunction(()=>window.closeFixture.hidden);
       check(await count("hide_main_to_background")===1&&await count("finish_main_close")===0,"quiet X exited instead of hiding");

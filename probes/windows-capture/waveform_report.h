@@ -15,17 +15,17 @@ inline Json waveform_lane_json(const MonWaveformSnapshot& snapshot,const std::in
 // `now_ns` and the snapshot use the capture clock of the PCM given to the mixer.
 inline Json waveform_json(const MonWaveformSnapshot& snapshot,std::uint64_t now_ns) {
   const auto elapsed=static_cast<std::int64_t>(now_ns)-snapshot.origin_ns;
-  return Json{{"binMs",250},{"elapsedMs",elapsed>0?elapsed/1000000:0},
+  return Json{{"binMs",mon_capture_limit(23)},{"elapsedMs",elapsed>0?elapsed/1000000:0},
     {"microphone",waveform_lane_json(snapshot,snapshot.microphone,false)},
     {"system",waveform_lane_json(snapshot,snapshot.system,true)}};
 }
 // PC audio is reported quiet only while its acquisition is live, without a
 // measurement from the last 500 ms, and while the mixer recorded a quiet range
-// reaching into the last second. The shorter measurement age delivers quiet
+// reaching into the last second (the shared core holds both times). The shorter measurement age delivers quiet
 // before the screen considers the last measurement stale.
 inline Json system_level_with_quiet(Json level,const MonWaveformSnapshot* snapshot,std::uint64_t now_ns,bool connected) {
-  constexpr std::int64_t window_ns=1000000000;
-  constexpr std::uint64_t measured_ms=500;
+  const std::int64_t window_ns=static_cast<std::int64_t>(mon_capture_limit(21));
+  const std::uint64_t measured_ms=mon_capture_limit(22)/1000000;
   if(!connected||!snapshot||!snapshot->has_quiet
     ||snapshot->quiet_through_ns<static_cast<std::int64_t>(now_ns)-window_ns)return level;
   if(level.at("state")=="measured"&&level.at("ageMs").get<std::uint64_t>()<=measured_ms)return level;

@@ -425,6 +425,18 @@ impl<'a> Journal<'a> {
         tx.execute("UPDATE maintenance_operations SET progress_json=json_object('owned',(SELECT count(*) FROM maintenance_paths WHERE operation_id=?1 AND identity_json IS NOT NULL)),updated_at=?2 WHERE id=?1",params![self.id,now_ms()?]).map_err(|e|e.to_string())?;
         tx.commit().map_err(|e| e.to_string())
     }
+    /// このバッチをまだ公開していないと確かめられる。確かめられなければ `false`。
+    pub(super) fn unpublished(&self) -> bool {
+        self.db.is_autocommit()
+            && self
+                .db
+                .query_row(
+                    "SELECT b.state='prepared' FROM maintenance_operations o JOIN restore_batches b ON b.batch_id=o.restore_batch_id WHERE o.id=?1",
+                    params![self.id],
+                    |r| r.get(0),
+                )
+                .unwrap_or(false)
+    }
     pub(super) fn completed(&self, db: &Connection) -> Result<(), String> {
         if db.execute("UPDATE maintenance_operations SET state='completed',error_code=NULL,updated_at=?1 WHERE id=?2 AND state='installing'",params![now_ms()?,self.id]).map_err(|e|e.to_string())?!=1 {return Err("復元回収記録の同時確定に失敗しました".into());}
         Ok(())
@@ -808,6 +820,7 @@ pub(in crate::storage::backup) fn recovery_evidence(
 // A transfer preserves even an invalid/explicitly kept operation, but must not
 // turn its historical proof into ownership of a newly copied inode.
 #[cfg(any(target_os = "macos", windows))]
+#[cfg(any(test, feature = "test-support"))]
 pub(in crate::storage::backup) fn source_record_valid(
     root: &Path,
     db: &Connection,

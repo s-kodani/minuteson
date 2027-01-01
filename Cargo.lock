@@ -2437,6 +2437,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "mon-admission",
+ "mon-contracts",
  "mon-core",
  "mon-native",
  "mon-storage",

@@ -374,7 +374,8 @@ fn package_directory<'a>(path: &'a Path, relative: &str, package: &str) -> Optio
         root = root.parent()?;
     }
     (root.file_name() == Some(std::ffi::OsStr::new(package))
-        && root.parent().and_then(Path::file_name) == Some(std::ffi::OsStr::new("models")))
+        && root.parent().and_then(Path::file_name)
+            == Some(std::ffi::OsStr::new(mon_native::layout::MODELS)))
     .then_some(root)
 }
 
@@ -474,7 +475,8 @@ fn current(
             a.file_name()
                 .and_then(|n| n.to_str())
                 .is_some_and(canonical_id)
-                && a.parent().and_then(Path::file_name) == Some(std::ffi::OsStr::new("models"))
+                && a.parent().and_then(Path::file_name)
+                    == Some(std::ffi::OsStr::new(mon_native::layout::MODELS))
         })
     }) {
         return Err("管理モデルは対象プロファイルへ確認・適用してから解析してください".into());

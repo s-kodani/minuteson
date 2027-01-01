@@ -250,7 +250,8 @@ pub(crate) async fn choose_startup_reset_backup_directory(
                 }
                 inner.choosing = true;
             }
-            let chosen = pick_directory(&window, "旧データの退避先を選択").await;
+            let chosen =
+                crate::platform_dialog::pick_directory(&window, "旧データの退避先を選択").await;
             let state = app.state::<Reset>();
             let mut inner = state
                 .inner
@@ -406,59 +407,6 @@ pub(crate) fn start_startup_reset(
         error
     })
 }
-#[cfg(windows)]
-pub(crate) async fn pick_directory(
-    window: &WebviewWindow,
-    title: &str,
-) -> Result<Option<PathBuf>, String> {
-    crate::platform_dialog::pick_directory(window, title).await
-}
-#[cfg(target_os = "macos")]
-pub(crate) async fn pick_directory(
-    window: &WebviewWindow,
-    title: &str,
-) -> Result<Option<PathBuf>, String> {
-    let (send, receive) = std::sync::mpsc::sync_channel(1);
-    let title = title.to_owned();
-    window
-        .run_on_main_thread(move || {
-            use objc2::MainThreadMarker;
-            use objc2_app_kit::{NSModalResponseCancel, NSModalResponseOK, NSOpenPanel};
-            use objc2_foundation::NSString;
-            let result = (|| {
-                let panel = NSOpenPanel::openPanel(
-                    MainThreadMarker::new().ok_or("フォルダー選択にはメインスレッドが必要です")?,
-                );
-                panel.setTitle(Some(&NSString::from_str(&title)));
-                panel.setCanChooseFiles(false);
-                panel.setCanChooseDirectories(true);
-                panel.setAllowsMultipleSelection(false);
-                match panel.runModal() {
-                    r if r == NSModalResponseCancel => Ok(None),
-                    r if r == NSModalResponseOK => {
-                        let url = panel.URL().ok_or("選択先がありません")?;
-                        if !url.isFileURL() {
-                            return Err("ローカルのフォルダーを選択してください".into());
-                        }
-                        Ok(Some(PathBuf::from(
-                            url.path().ok_or("選択先のパスがありません")?.to_string(),
-                        )))
-                    }
-                    _ => Err("フォルダー選択を完了できませんでした".into()),
-                }
-            })();
-            let _ = send.send(result);
-        })
-        .map_err(|e| e.to_string())?;
-    tauri::async_runtime::spawn_blocking(move || {
-        receive
-            .recv()
-            .map_err(|_| "フォルダー選択の応答がありません".to_owned())?
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
 #[cfg(all(test, any(target_os = "macos", windows)))]
 mod tests {
     use super::*;

@@ -5,6 +5,19 @@ use mon_core::capture::wav::MAX_CHECKPOINT_FRAMES;
 
 const ORIGIN_NS: i64 = 1_000_000_000;
 
+thread_local! {
+    static EXAMINATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+pub(super) fn count_examination() {
+    EXAMINATIONS.set(EXAMINATIONS.get() + 1);
+}
+
+/// このスレッドで会議の行とファイルを調べた回数。
+pub fn examinations() -> usize {
+    EXAMINATIONS.get()
+}
+
 pub struct Capture {
     pub meeting_id: String,
     pub session_id: String,

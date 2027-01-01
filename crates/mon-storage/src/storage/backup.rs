@@ -138,6 +138,7 @@ impl Maintenance<'_> {
         self.unresolved.set(true);
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     fn retire(&self, cancelled: &impl Fn() -> bool) -> Result<(), String> {
         let storage = self.storage;
         let db = storage
