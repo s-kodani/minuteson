@@ -89,7 +89,7 @@ notes = "先行評価専用。音声は配置済み・利用同意はユーザ�
 [recording_matrix]
 platforms = ["macos", "windows"]
 clients = ["meet:chrome", "meet:edge", "zoom:desktop", "teams:desktop"]
-capture_modes = ["system", "application"]
+capture_modes = ["system"]
 outputs = ["headset", "speaker"]
 duration_seconds = 900
 

@@ -218,11 +218,11 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertGreaterEqual(len(warnings), 1)
 
-    def test_recording_matrix_has_all_32_combinations(self):
+    def test_recording_matrix_has_all_16_combinations(self):
         config = mon_eval.load_config(mon_eval.DEFAULT_CONFIG)
         scenarios = mon_eval.expand_recording_matrix(config)
-        self.assertEqual(len(scenarios), 32)
-        self.assertEqual(len({scenario["id"] for scenario in scenarios}), 32)
+        self.assertEqual(len(scenarios), 16)
+        self.assertEqual(len({scenario["id"] for scenario in scenarios}), 16)
 
     def test_available_dataset_requires_consent(self):
         config = mon_eval.load_config(mon_eval.DEFAULT_CONFIG)
