@@ -8,6 +8,8 @@ struct Owned {
     proof: Option<(u64, String)>,
     // 内容を照合した時点の実体の情報。
     stamp: Option<Metadata>,
+    // 作業領域から移したファイルの元の位置。
+    origin: Option<PathBuf>,
 }
 pub(super) struct Installed<'a> {
     root: PathBuf,
@@ -38,31 +40,22 @@ fn directory(path: &Path) -> Result<(), String> {
     }
     Ok(())
 }
-fn copy(
-    input: &mut File,
-    output: &mut File,
-    expected: u64,
-    check: &impl Fn() -> bool,
-) -> Result<(), String> {
-    let mut buffer = [0_u8; BUFFER_BYTES];
-    let mut size = 0_u64;
-    loop {
-        check_cancelled(check)?;
-        let count = input.read(&mut buffer).map_err(|e| e.to_string())?;
-        size += count as u64;
-        // 外部で伸びたファイルを読み続けない。
-        if size > expected || (count == 0 && size != expected) {
-            return Err("管理ファイルのサイズが変更されています".into());
-        }
-        if count == 0 {
-            return Ok(());
-        }
-        output
-            .write_all(&buffer[..count])
-            .map_err(|e| e.to_string())?;
-        mon_core::observation::advance(count as u64);
-    }
+/// 同じドライブ内で、上書きせずにファイルを移す。実体とアクセス権は変わらない。
+fn move_file(from: &Path, to: &Path) -> Result<(), String> {
+    let folder = |path: &Path| {
+        crate::storage::publication_files::Directory::open(
+            path.parent().ok_or("追加復元の親パスがありません")?,
+        )
+    };
+    let name = |path: &Path| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_owned)
+            .ok_or_else(|| "追加復元の管理パスが不正です".to_owned())
+    };
+    folder(from)?.move_to(&name(from)?, &folder(to)?, &name(to)?)
 }
+
 fn sync_directory(path: &Path) -> Result<(), String> {
     crate::native_fs::sync_directory(path)
 }
@@ -86,6 +79,7 @@ impl<'a> Installed<'a> {
             directory: true,
             proof: None,
             stamp: None,
+            origin: None,
         });
         if let Some(journal) = &self.journal {
             journal.record(
@@ -159,10 +153,15 @@ impl<'a> Installed<'a> {
             }
         }
         let total = sealed.audio_bytes();
+        // 作業領域は同じドライブにあるので、書き直さずに移す。
+        #[cfg(test)]
+        let mut moved = 0;
         mon_core::observation::stage("copying_restore", Some(total), "bytes");
         let mut query = sealed.connection().prepare("SELECT id,meeting_id,relative_path,media_type,size_bytes,content_hash,state FROM file_assets WHERE state='ready' UNION ALL SELECT id,'',relative_path,'audio/wav',size_bytes,content_hash,state FROM voice_sample_audio WHERE state='ready' ORDER BY id").map_err(|e|e.to_string())?;
         let mut rows = query.query([]).map_err(|e| e.to_string())?;
         while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+            #[cfg(test)]
+            fault::at(&format!("move-{moved}"))?;
             check_cancelled(check)?;
             let asset = FileAsset {
                 id: row.get(0).map_err(|e| e.to_string())?,
@@ -183,38 +182,40 @@ impl<'a> Installed<'a> {
             let target = crate::native_fs::join(root, &asset.relative_path);
             directory(target.parent().ok_or("追加復元の親パスがありません")?)?;
             let source = sealed.source(&asset.relative_path)?;
-            let (mut input, before) = open_source(&source.path)?;
-            if !same_file(&source.stamp, &before) {
+            // 展開して照合した時点から変わっていないことを確かめる。中身は置いた後に
+            // 読み戻して照合する。
+            let metadata =
+                crate::native_fs::symlink_metadata(&source.path).map_err(|e| e.to_string())?;
+            if !same_file(&source.stamp, &metadata) {
                 return Err("追加復元中に管理ファイルが変更されています".into());
             }
-            let mut output = private_file(&target)?;
             install.owned.push(Owned {
-                metadata: crate::native_fs::metadata(&output).map_err(|e| e.to_string())?,
-                path: target,
+                metadata,
+                path: target.clone(),
                 directory: false,
                 proof: Some((asset.size_bytes as u64, asset.content_hash)),
                 stamp: None,
+                origin: Some(source.path.clone()),
             });
+            // 移す前に記録し、移した直後に異常終了しても次の起動で回収できるようにする。
             if let Some(journal) = &install.journal {
                 journal.record(
                     &install.owned.last().ok_or("復元実体がありません")?.path,
                     &install.owned.last().ok_or("復元実体がありません")?.metadata,
                 )?;
             }
-            // 中身の照合は、ディスクへ同期した後の読み戻しで行う。
-            copy(&mut input, &mut output, asset.size_bytes as u64, check)?;
-            if !same_file(
-                &before,
-                &crate::native_fs::metadata(&input).map_err(|e| e.to_string())?,
-            ) || !same_file(
-                &before,
-                &crate::native_fs::symlink_metadata(&source.path).map_err(|e| e.to_string())?,
-            ) {
-                return Err("追加復元中に管理ファイルが変更されています".into());
+            #[cfg(test)]
+            fault::at(&format!("recorded-{moved}"))?;
+            move_file(&source.path, &target)?;
+            mon_core::observation::advance(asset.size_bytes as u64);
+            #[cfg(test)]
+            {
+                moved += 1;
             }
-            output.sync_all().map_err(|e| e.to_string())?;
         }
         mon_core::observation::report("copying_restore", total, total, "bytes");
+        #[cfg(test)]
+        fault::at("moved")?;
         install.read_back(total, check)?;
         for entry in install.owned.iter().rev().filter(|entry| entry.directory) {
             sync_directory(&entry.path)?;
@@ -259,6 +260,8 @@ impl<'a> Installed<'a> {
                 return Err("公開前の管理ファイルのSHA・容量が不正です".into());
             }
             self.owned[index].stamp = Some(now);
+            #[cfg(test)]
+            fault::at("read-back")?;
         }
         mon_core::observation::report("checking_restore", total, total, "bytes");
         Ok(())
@@ -295,6 +298,24 @@ impl Drop for Installed<'_> {
         if self.keep {
             return;
         }
+        // 確定の前と分かるときだけ、移した音声を作業領域へ戻して、同じバックアップで
+        // 再試行できるようにする。戻せなくても元の失敗はそのまま返る。
+        if self
+            .journal
+            .as_ref()
+            .is_none_or(journal::Journal::unpublished)
+        {
+            for entry in self.owned.iter().rev() {
+                let Some(origin) = &entry.origin else {
+                    continue;
+                };
+                if crate::native_fs::symlink_metadata(&entry.path)
+                    .is_ok_and(|now| same_inode(&entry.metadata, &now))
+                {
+                    let _ = move_file(&entry.path, origin);
+                }
+            }
+        }
         if let Some(journal) = &self.journal {
             // Durable batch/body checks precede ANY unlink, even on unwind
             // immediately after a successful DB commit.
@@ -316,5 +337,31 @@ impl Drop for Installed<'_> {
                 }
             }
         }
+    }
+}
+
+/// 試験用：復元の途中の決まった位置で、エラー・取り消し・異常終了を起こす。
+#[cfg(test)]
+pub(in crate::storage::backup) mod fault {
+    type Hook = Box<dyn FnMut(&str) -> Result<(), String>>;
+    thread_local! {
+        static HOOK: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
+    }
+    pub struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            HOOK.with(|hook| hook.replace(None));
+        }
+    }
+    pub fn set(hook: impl FnMut(&str) -> Result<(), String> + 'static) -> Guard {
+        HOOK.with(|slot| slot.replace(Some(Box::new(hook))));
+        Guard
+    }
+    pub fn at(point: &str) -> Result<(), String> {
+        HOOK.with(|hook| {
+            hook.borrow_mut()
+                .as_mut()
+                .map_or(Ok(()), |hook| hook(point))
+        })
     }
 }

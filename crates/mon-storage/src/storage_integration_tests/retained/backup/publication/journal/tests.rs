@@ -366,8 +366,15 @@ fn restore_journal_reopen_cleans_unpublished_files_and_reuses_the_same_batch_ids
     );
     assert!(paths(&sealed, &root).iter().all(|p| !p.exists()));
     assert_eq!(all_rows(&target.connection.lock().unwrap()), before);
+    // 展開した音声は保存先へ移し、回収で消えた。再起動後と同じく、バックアップを読み直す。
+    let source = archive::read(
+        &mut File::open(f.output.path().join("source.monbackup")).unwrap(),
+        f.output.path(),
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     let replay = match RestoreIds::prepare_for_batch(
-        &f.source,
+        &source,
         f.output.path(),
         &batch,
         &target.connection.lock().unwrap(),
@@ -378,6 +385,18 @@ fn restore_journal_reopen_cleans_unpublished_files_and_reuses_the_same_batch_ids
         restore_ids::BatchPreparation::Pending(ids) => ids,
         _ => panic!(),
     };
+    let fixed = restore_fixed::FixedData::new(
+        &replay,
+        f.output.path(),
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
+    let sealed = SealedWorkspace::prepare(
+        &fixed,
+        f.output.path(),
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     assert!(matches!(
         target
             .publish_restore(
