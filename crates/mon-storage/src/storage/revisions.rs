@@ -146,6 +146,9 @@ pub(super) fn content_hashes() -> usize {
     CONTENT_HASHES.get()
 }
 
+/// 版の割り当て。`utterance_speakers` の索引は主キーだけなので、版の発言から引く。
+const ASSIGNMENTS_SQL: &str = "SELECT a.utterance_id, a.speaker_id, a.role, a.assignment_source FROM utterances u CROSS JOIN utterance_speakers a ON a.utterance_id=u.id AND a.analysis_revision_id=u.analysis_revision_id WHERE u.analysis_revision_id = ?1 ORDER BY u.id, a.speaker_id";
+
 pub(super) fn analysis_content_hash(
     transaction: &Transaction<'_>,
     revision_id: &str,
@@ -159,7 +162,7 @@ pub(super) fn analysis_content_hash(
         ("speakers", "SELECT id, lineage_id, label, display_name, input_scope, identification_state FROM speakers WHERE analysis_revision_id = ?1 ORDER BY id"),
         ("segments", "SELECT id, track_id, speaker_id, start_us, end_us, overlap_group_id, confidence FROM speaker_segments WHERE analysis_revision_id = ?1 ORDER BY id"),
         ("utterances", "SELECT id, track_id, lineage_id, sequence, start_us, end_us, recognized_text, effective_text, attribution_state, confidence FROM utterances WHERE analysis_revision_id = ?1 ORDER BY sequence, id"),
-        ("assignments", "SELECT utterance_id, speaker_id, role, assignment_source FROM utterance_speakers WHERE analysis_revision_id = ?1 ORDER BY utterance_id, speaker_id"),
+        ("assignments", ASSIGNMENTS_SQL),
     ] {
         hash_rows(transaction, &mut hasher, marker, sql, params![revision_id])?;
     }
@@ -210,4 +213,120 @@ fn hash_rows<P: Params>(
     }
     hasher.update([0xfd]);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 発言の ID の順と通し番号の順が違い、割り当てを順不同に入れた版と、別の版を1つ持つ保存先。
+    fn fixed_revisions() -> (tempfile::TempDir, Storage) {
+        let temp = tempfile::tempdir().unwrap();
+        let storage = Storage::open(temp.path().to_owned()).unwrap();
+        with_test_database(&storage, |db| {
+            db.execute_batch(
+                "PRAGMA foreign_keys=OFF;
+                 INSERT INTO analysis_revisions(id,meeting_id,revision_no,origin,publication_state,audio_manifest_hash,profile_snapshot_json,config_json,content_hash,schema_version,created_at)
+                   VALUES('v','m',1,'engine','building',printf('%064d',1),'{}','{}',printf('%064d',2),1,0),
+                         ('w','m',2,'engine','building',printf('%064d',1),'{}','{}',printf('%064d',3),1,0);
+                 INSERT INTO speakers(id,analysis_revision_id,lineage_id,label,input_scope,identification_state,created_at)
+                   VALUES('s2','v','l2','話者2','all','unknown',0),('s1','v','l1','話者1','all','unknown',0),('t1','w','l1','話者1','all','unknown',0);
+                 INSERT INTO utterances(id,meeting_id,analysis_revision_id,track_id,lineage_id,sequence,start_us,end_us,recognized_text,effective_text,attribution_state)
+                   VALUES('u3','m','v','k','n3',0,0,1,'一','一','assigned'),
+                         ('u1','m','v','k','n1',1,1,2,'二','二','overlap'),
+                         ('u2','m','v','k','n2',2,2,3,'三','三','overlap'),
+                         ('x1','m','w','k','n1',0,0,1,'別','別','assigned');
+                 INSERT INTO utterance_speakers(utterance_id,speaker_id,analysis_revision_id,role,assignment_source)
+                   VALUES('u2','s2','v','overlap','inferred'),('u1','s2','v','primary','manual'),
+                         ('x1','t1','w','primary','inferred'),('u2','s1','v','primary','inferred'),
+                         ('u3','s1','v','primary','inferred'),('u1','s1','v','overlap','inferred');",
+            )
+            .unwrap();
+        });
+        (temp, storage)
+    }
+
+    // 保存済みのハッシュは版を作り直さずに照合する。問い合わせを書き換えても値を変えない。
+    #[test]
+    fn content_hash_of_a_saved_revision_does_not_change() {
+        let (_temp, storage) = fixed_revisions();
+        let hash = with_test_database(&storage, |db| {
+            analysis_content_hash(&db.transaction().unwrap(), "v").unwrap()
+        });
+        assert_eq!(
+            hash,
+            "6bdacb27ab4c2925a5b7c7971f818052d7888a1791a3d477f8264457924ca83a"
+        );
+    }
+
+    #[test]
+    fn revision_queries_return_only_the_rows_of_their_revision() {
+        let (_temp, storage) = fixed_revisions();
+        with_test_database(&storage, |db| {
+            db.execute_batch(
+                "INSERT INTO speakers(id,analysis_revision_id,lineage_id,label,input_scope,identification_state,created_at)
+                   VALUES('s3','v','l3','話者3','all','unknown',0);
+                 UPDATE analysis_revisions SET meeting_id='other' WHERE id='w';
+                 UPDATE analysis_revisions SET publication_state='committed' WHERE id IN ('v','w');",
+            )
+            .unwrap();
+            let unused: Vec<String> = db
+                .prepare(crate::storage::analysis_flows::UNUSED_SPEAKERS_SQL)
+                .unwrap()
+                .query_map(["v"], |row| row.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert_eq!(unused, ["s3"]);
+            let referenced = |speaker: &str| -> bool {
+                db.query_row(
+                    crate::storage::transcript_consolidation::SPEAKER_REFERENCED_SQL,
+                    ["v", speaker],
+                    |row| row.get(0),
+                )
+                .unwrap()
+            };
+            assert!(referenced("s1") && referenced("s2"));
+            assert!(!referenced("s3") && !referenced("t1"));
+            let separated = |meeting: &str| {
+                crate::storage::analysis_flows::speakers_separated(db, meeting).unwrap()
+            };
+            assert!(separated("m") && separated("other"));
+            db.execute_batch(
+                "DROP TRIGGER assignments_frozen_update;
+                 UPDATE utterance_speakers SET assignment_source='manual' WHERE analysis_revision_id='w';",
+            )
+            .unwrap();
+            assert!(separated("m") && !separated("other"));
+        });
+    }
+
+    // 版で絞る問い合わせは、全会議の割り当てを読まない。割り当ての別名は `a`。
+    #[test]
+    fn revision_queries_never_scan_every_assignment() {
+        let (_temp, storage) = fixed_revisions();
+        with_test_database(&storage, |db| {
+            for sql in [
+                ASSIGNMENTS_SQL,
+                crate::storage::analysis_flows::SPEAKERS_SEPARATED_SQL,
+                crate::storage::analysis_flows::UNUSED_SPEAKERS_SQL,
+                crate::storage::transcript_consolidation::SPEAKER_REFERENCED_SQL,
+            ] {
+                let mut query = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+                let parameters = vec![""; query.parameter_count()];
+                let plan: Vec<String> = query
+                    .query_map(rusqlite::params_from_iter(parameters), |row| row.get(3))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap();
+                assert!(
+                    plan.iter().any(|step| step.starts_with("SEARCH a USING"))
+                        && plan.iter().all(|step| !step.starts_with("SCAN a ")
+                            && step != "SCAN a"
+                            && !step.contains("utterance_speakers ")),
+                    "{sql}\n{plan:#?}"
+                );
+            }
+        });
+    }
 }

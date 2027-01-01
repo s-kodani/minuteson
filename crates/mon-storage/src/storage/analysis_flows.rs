@@ -5,6 +5,8 @@ pub mod plan;
 mod publish;
 pub mod regeneration;
 pub(in crate::storage) use publish::speakers_separated;
+#[cfg(test)]
+pub(in crate::storage) use publish::{SPEAKERS_SEPARATED_SQL, UNUSED_SPEAKERS_SQL};
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

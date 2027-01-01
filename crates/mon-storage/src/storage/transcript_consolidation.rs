@@ -149,6 +149,8 @@ fn groups(rows: &[AnalysisUtterance], gaps: &[(String, i64, i64)]) -> Vec<Vec<An
     result.into_iter().filter(|g| g.len() > 1).collect()
 }
 
+pub(super) const SPEAKER_REFERENCED_SQL: &str = "SELECT EXISTS(SELECT 1 FROM utterances u CROSS JOIN utterance_speakers a ON a.utterance_id=u.id AND a.analysis_revision_id=u.analysis_revision_id WHERE u.analysis_revision_id=?1 AND a.speaker_id=?2)";
+
 pub(super) fn consolidate_copied_rows(
     tx: &Transaction<'_>,
     source: &AnalysisView,
@@ -269,7 +271,9 @@ pub(super) fn consolidate_copied_rows(
             .map_err(|e| e.to_string())
         };
         let (removed, target) = (lookup(&merge.source_id)?, lookup(&merge.target_id)?);
-        let referenced:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM utterance_speakers WHERE analysis_revision_id=?1 AND speaker_id=?2)",params![id,removed],|r|r.get(0)).map_err(|e|e.to_string())?;
+        let referenced: bool = tx
+            .query_row(SPEAKER_REFERENCED_SQL, params![id, removed], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
         if referenced {
             return Err("統合元の話者に未適用の発言があります".into());
         }
