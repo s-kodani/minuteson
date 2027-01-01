@@ -47,22 +47,11 @@ fn windows_parity_interrupted_meeting_deletion_reopens_and_continues_original_sc
     let mut prepared =
         deletion::operations::Prepared::pending(&storage, &preview.operation_id, &|| false)
             .unwrap();
-    let mut preview = prepared.preview();
+    let preview = prepared.preview();
     assert!(preview.pending);
     let lease = controller
         .begin_data_maintenance(false, false, &|| false)
         .unwrap();
-    if !preview.execute_allowed {
-        assert!(
-            preview.reconfirmation_allowed,
-            "{:?}",
-            preview.resume_reason
-        );
-        prepared
-            .review_remaining(&storage, &lease, &preview.confirmation_id, &|| false)
-            .unwrap();
-        preview = prepared.preview();
-    }
     assert!(preview.execute_allowed, "{:?}", preview.resume_reason);
     assert!(
         prepared

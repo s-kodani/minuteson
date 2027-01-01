@@ -472,9 +472,9 @@ pub mod storage_integration_tests_retained_deletion_audio_supersession_tests {
         crate::storage::deletion::audio_supersession::tests::audio_supersession_orphan_duplicate_or_path_bearing_markers_fail_closed();
     }
     #[cfg(any(unix, windows))]
-    pub fn audio_supersession_parent_reconfirmation_resolves_reappearance_without_new_audio_consent_or_rewritten_history(
+    pub fn audio_supersession_parent_acknowledgement_after_reappearance_keeps_audio_consent_and_history(
     ) {
-        crate::storage::deletion::audio_supersession::tests::audio_supersession_parent_reconfirmation_resolves_reappearance_without_new_audio_consent_or_rewritten_history();
+        crate::storage::deletion::audio_supersession::tests::audio_supersession_parent_acknowledgement_after_reappearance_keeps_audio_consent_and_history();
     }
     #[cfg(any(unix, windows))]
     pub fn audio_supersession_preserved_native_metadata_or_chunk_changes_block_backup_and_startup()
@@ -736,9 +736,8 @@ pub mod storage_integration_tests_retained_deletion_model_startup_tests {
         crate::storage::deletion::models::startup::tests::history_model_consent_with_mismatched_schema_is_rejected_without_starting_deletion();
     }
     #[cfg(any(unix, windows))]
-    pub fn model_startup_active_reconfirmation_chain_survives_cold_restart_and_rejects_orphan_marker(
-    ) {
-        crate::storage::deletion::models::startup::tests::model_startup_active_reconfirmation_chain_survives_cold_restart_and_rejects_orphan_marker();
+    pub fn model_startup_recorded_reconfirmation_rows_block_writes_without_rewriting() {
+        crate::storage::deletion::models::startup::tests::model_startup_recorded_reconfirmation_rows_block_writes_without_rewriting();
     }
     #[cfg(any(unix, windows))]
     pub fn model_startup_changed_completed_receipt_never_unlocks_or_rewrites_evidence() {
@@ -757,8 +756,8 @@ pub mod storage_integration_tests_retained_deletion_model_startup_tests {
         crate::storage::deletion::models::startup::tests::model_startup_defers_stale_jobs_but_never_bypasses_actual_worker_admission();
     }
     #[cfg(any(unix, windows))]
-    pub fn model_startup_exact_reserved_root_is_reviewed_without_adopting_neighbors() {
-        crate::storage::deletion::models::startup::tests::model_startup_exact_reserved_root_is_reviewed_without_adopting_neighbors();
+    pub fn model_startup_exact_reserved_root_blocks_without_adopting_neighbors() {
+        crate::storage::deletion::models::startup::tests::model_startup_exact_reserved_root_blocks_without_adopting_neighbors();
     }
     #[cfg(any(unix, windows))]
     pub fn model_startup_final_reappearance_or_cancel_preserves_hint_for_explicit_ack() {
@@ -773,8 +772,8 @@ pub mod storage_integration_tests_retained_deletion_model_startup_tests {
         crate::storage::deletion::models::startup::tests::model_startup_native_root_identity_replacement_is_not_adopted();
     }
     #[cfg(any(unix, windows))]
-    pub fn model_startup_reappearance_is_memory_only_requires_new_consent_and_cold_restart() {
-        crate::storage::deletion::models::startup::tests::model_startup_reappearance_is_memory_only_requires_new_consent_and_cold_restart();
+    pub fn model_startup_reappearance_is_memory_only_requires_removal_and_cold_restart() {
+        crate::storage::deletion::models::startup::tests::model_startup_reappearance_is_memory_only_requires_removal_and_cold_restart();
     }
     #[cfg(any(unix, windows))]
     pub fn model_startup_regular_file_and_link_are_retained_without_following() {
@@ -928,9 +927,8 @@ pub mod storage_integration_tests_retained_deletion_startup_tests {
         crate::storage::deletion::startup::tests::deletion_startup_clean_completed_history_and_unrelated_stale_jobs_allow_ordinary_recovery();
     }
     #[cfg(any(unix, windows))]
-    pub fn deletion_startup_completed_audits_are_verified_against_the_active_source_not_ignored_by_marker(
-    ) {
-        crate::storage::deletion::startup::tests::deletion_startup_completed_audits_are_verified_against_the_active_source_not_ignored_by_marker();
+    pub fn deletion_startup_recorded_reconfirmation_rows_block_writes_without_rewriting() {
+        crate::storage::deletion::startup::tests::deletion_startup_recorded_reconfirmation_rows_block_writes_without_rewriting();
     }
     #[cfg(any(unix, windows))]
     pub fn deletion_startup_corrupt_hash_progress_or_forged_audit_marker_is_attention_not_success()

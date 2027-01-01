@@ -876,3 +876,21 @@ pub(in crate::storage::deletion::models) fn run_observed(
 ) -> Result<Receipt, String> {
     run_inner(storage, operation, lease, check, event)
 }
+
+#[cfg(test)]
+mod stored_format_tests {
+    use super::*;
+
+    /// 1.3.16 が書いた、フォルダー単位の進行中と完了の記録。読んで書き戻すと同じ文字列になる。
+    #[test]
+    fn model_removal_progress_written_by_released_versions_round_trips_unchanged() {
+        for saved in [
+            r#"{"version":4,"phase":"removing","censusHash":"57712b7284d5c21af28bc0ec23e7b3cf30adcb21fdbfd62a1d0bc7332ea33e22","next":0,"pending":{"before":{"identity":{"device":3606946911,"inode":3940649675387790,"birthSeconds":1798815933,"birthNanos":517771100,"mode":16832},"size":0,"links":1,"modifiedSeconds":0,"modifiedNanos":0},"staged":null},"confirmation":null,"previouslyCompleted":false}"#,
+            r#"{"version":4,"phase":"removing","censusHash":"68dd5b43a5870d40091214dd37a818f5447fa2fd6169e1f71778f92e70e3e8a8","next":0,"pending":{"before":{"identity":{"device":3606946911,"inode":3377699721966479,"birthSeconds":1798815933,"birthNanos":621880100,"mode":16832},"size":0,"links":1,"modifiedSeconds":0,"modifiedNanos":0},"staged":{"identity":{"device":3606946911,"inode":3377699721966479,"birthSeconds":1798815933,"birthNanos":621880100,"mode":16832},"size":0,"links":1,"modifiedSeconds":0,"modifiedNanos":0}},"confirmation":null,"previouslyCompleted":false}"#,
+            r#"{"version":4,"phase":"completed","censusHash":"445ad7410197979b99f1a53068cf62fde69b26ef7995ed97dfb50a4488464dc3","next":1,"pending":null,"confirmation":null,"previouslyCompleted":false}"#,
+        ] {
+            let progress: Progress = serde_json::from_str(saved).unwrap();
+            assert_eq!(progress.encode().unwrap(), saved);
+        }
+    }
+}

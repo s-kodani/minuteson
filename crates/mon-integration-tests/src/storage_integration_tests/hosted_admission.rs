@@ -691,10 +691,10 @@ mod storage_integration_tests_retained_deletion_audio_supersession_tests {
     }
     #[cfg(any(unix, windows))]
     #[test]
-    fn audio_supersession_parent_reconfirmation_resolves_reappearance_without_new_audio_consent_or_rewritten_history(
+    fn audio_supersession_parent_acknowledgement_after_reappearance_keeps_audio_consent_and_history(
     ) {
         super::super::real_admission::install();
-        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_audio_supersession_tests::audio_supersession_parent_reconfirmation_resolves_reappearance_without_new_audio_consent_or_rewritten_history();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_audio_supersession_tests::audio_supersession_parent_acknowledgement_after_reappearance_keeps_audio_consent_and_history();
     }
     #[cfg(any(unix, windows))]
     #[test]
@@ -1069,9 +1069,9 @@ mod storage_integration_tests_retained_deletion_model_startup_tests {
     }
     #[cfg(any(unix, windows))]
     #[test]
-    fn model_startup_active_reconfirmation_chain_survives_cold_restart_and_rejects_orphan_marker() {
+    fn model_startup_recorded_reconfirmation_rows_block_writes_without_rewriting() {
         super::super::real_admission::install();
-        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_startup_tests::model_startup_active_reconfirmation_chain_survives_cold_restart_and_rejects_orphan_marker();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_startup_tests::model_startup_recorded_reconfirmation_rows_block_writes_without_rewriting();
     }
     #[cfg(any(unix, windows))]
     #[test]
@@ -1099,9 +1099,9 @@ mod storage_integration_tests_retained_deletion_model_startup_tests {
     }
     #[cfg(any(unix, windows))]
     #[test]
-    fn model_startup_exact_reserved_root_is_reviewed_without_adopting_neighbors() {
+    fn model_startup_exact_reserved_root_blocks_without_adopting_neighbors() {
         super::super::real_admission::install();
-        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_startup_tests::model_startup_exact_reserved_root_is_reviewed_without_adopting_neighbors();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_startup_tests::model_startup_exact_reserved_root_blocks_without_adopting_neighbors();
     }
     #[cfg(any(unix, windows))]
     #[test]
@@ -1123,9 +1123,9 @@ mod storage_integration_tests_retained_deletion_model_startup_tests {
     }
     #[cfg(any(unix, windows))]
     #[test]
-    fn model_startup_reappearance_is_memory_only_requires_new_consent_and_cold_restart() {
+    fn model_startup_reappearance_is_memory_only_requires_removal_and_cold_restart() {
         super::super::real_admission::install();
-        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_startup_tests::model_startup_reappearance_is_memory_only_requires_new_consent_and_cold_restart();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_model_startup_tests::model_startup_reappearance_is_memory_only_requires_removal_and_cold_restart();
     }
     #[cfg(any(unix, windows))]
     #[test]
@@ -1352,10 +1352,9 @@ mod storage_integration_tests_retained_deletion_startup_tests {
     }
     #[cfg(any(unix, windows))]
     #[test]
-    fn deletion_startup_completed_audits_are_verified_against_the_active_source_not_ignored_by_marker(
-    ) {
+    fn deletion_startup_recorded_reconfirmation_rows_block_writes_without_rewriting() {
         super::super::real_admission::install();
-        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_startup_tests::deletion_startup_completed_audits_are_verified_against_the_active_source_not_ignored_by_marker();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_startup_tests::deletion_startup_recorded_reconfirmation_rows_block_writes_without_rewriting();
     }
     #[cfg(any(unix, windows))]
     #[test]

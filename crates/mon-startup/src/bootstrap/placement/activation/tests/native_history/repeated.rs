@@ -244,8 +244,7 @@ fn deletion_repeat_moves_kept_audio_and_whole_meeting_never_become_current_conse
 }
 
 #[test]
-fn deletion_repeat_moves_full_supersession_and_new_current_consent_preserve_all_generations() {
-    use crate::storage::deletion::relocation::receiver::synthetic_meeting_reconfirmation_records;
+fn deletion_repeat_moves_full_supersession_reappearance_keeps_all_generations() {
     let mut f = NativeFixture::new(false, true);
     let mut former_roots = vec![f.storage.as_ref().unwrap().root().to_path_buf()];
     let op = f.full_deletion.as_ref().unwrap().clone();
@@ -254,7 +253,6 @@ fn deletion_repeat_moves_full_supersession_and_new_current_consent_preserve_all_
     f.select();
     let mut current = f.target.clone();
     let mut retained = Vec::new();
-    let mut recorded = Vec::new();
     for prior_moves in 1..=2 {
         // Admit the immutable placement first, then reappear at this root.
         let (b, storage) = f.open();
@@ -278,7 +276,6 @@ fn deletion_repeat_moves_full_supersession_and_new_current_consent_preserve_all_
         }
         let (b, storage) = f.open();
         assert!(storage.data_write_blocked());
-        assert_eq!(synthetic_meeting_reconfirmation_records(&storage), recorded);
         let controller = Admission::default();
         let mut p =
             operations::Prepared::pending(&storage, &op, &crate::test_support::never_cancelled)
@@ -292,7 +289,7 @@ fn deletion_repeat_moves_full_supersession_and_new_current_consent_preserve_all_
                 &crate::test_support::never_cancelled,
             )
             .unwrap();
-        assert!(!p.preview().execute_allowed && p.preview().reconfirmation_allowed);
+        assert!(!p.preview().execute_allowed && !p.preview().reconfirmation_allowed);
         assert!(p
             .execute(
                 &storage,
@@ -304,38 +301,17 @@ fn deletion_repeat_moves_full_supersession_and_new_current_consent_preserve_all_
             )
             .is_err());
         assert!(body.exists());
-        p.review_remaining(
-            &storage,
-            &lease,
-            &p.preview().confirmation_id,
-            &crate::test_support::never_cancelled,
-        )
-        .unwrap();
-        assert!(
-            p.execute(
-                &storage,
-                &lease,
-                &p.preview().confirmation_id,
-                true,
-                &crate::test_support::never_cancelled,
-                &|_| {}
-            )
-            .unwrap()
-            .deleted
-        );
-        assert!(!body.exists());
         assert_eq!(synthetic_consent_record(&storage, &op), old);
         assert_eq!(f.live_record(&storage), old_audio);
-        recorded = synthetic_meeting_reconfirmation_records(&storage);
-        assert_eq!(recorded.len(), prior_moves);
         for path in &retained {
             assert_eq!(std::fs::read(path).unwrap(), b"FORMER ROOT DO NOT DELETE");
         }
         drop(lease);
         drop(storage);
         drop(b);
-        // The appended v4 audit uses the preceding current root; a new move
-        // must retain both that root and the original root without rewriting.
+        // Only the user removes what reappeared. The next move must retain the
+        // preceding root and the original root without rewriting.
+        std::fs::remove_dir_all(body.parent().unwrap()).unwrap();
         let (b, storage) = f.open();
         assert!(!storage.data_write_blocked());
         let next = target(&f);
@@ -349,7 +325,6 @@ fn deletion_repeat_moves_full_supersession_and_new_current_consent_preserve_all_
     assert!(!storage.data_write_blocked());
     assert_eq!(synthetic_consent_record(&storage, &op), old);
     assert_eq!(f.live_record(&storage), old_audio);
-    assert_eq!(synthetic_meeting_reconfirmation_records(&storage), recorded);
     assert!(storage.get_meeting(&f.meeting).unwrap().is_none());
     assert!(storage.recorded_audio_plan(&f.meeting).is_err());
     for path in retained {

@@ -1221,3 +1221,20 @@ pub(super) fn run_observed(
 #[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 #[path = "removal_tests.rs"]
 pub(in crate::storage) mod tests;
+
+#[cfg(test)]
+mod stored_format_tests {
+    use super::*;
+
+    /// 1.3.16 が書いた、フォルダー単位の進行中と完了の記録。読んで書き戻すと同じ文字列になる。
+    #[test]
+    fn file_removal_progress_written_by_released_versions_round_trips_unchanged() {
+        for saved in [
+            r#"{"version":4,"filePhase":"removing","manifestHash":"dfc64bb4b46bbc5bf769b5aeb9a4e2e1bf2ce71bd8b00d292174b3d700846592","planHash":"837bbbc8ff34470ee3414b73fbe0a853f345bae9704d67cb1ad8d1405af933d5","policy":"registeredOnly","consentAt":1798815932944,"next":0,"pending":{"before":{"identity":{"device":3606946911,"inode":3659174698677120,"birthSeconds":1798815932,"birthNanos":899912300,"mode":16832},"size":0,"links":1,"modifiedSeconds":0,"modifiedNanos":0},"staged":null},"confirmation":null,"databasePhase":null}"#,
+            r#"{"version":4,"filePhase":"removing","manifestHash":"af36f6b6f14c7d4709b241e6773d457b9883358725921fadb7bc9ef02b56e9be","planHash":"cd2e3c4221f7b3f6659414ed4861365d8a7042cf87ec13eba53bbc99af4d6266","policy":"registeredOnly","consentAt":1798815933029,"next":0,"pending":{"before":{"identity":{"device":3606946911,"inode":4503599628809090,"birthSeconds":1798815932,"birthNanos":995438600,"mode":16832},"size":0,"links":1,"modifiedSeconds":0,"modifiedNanos":0},"staged":{"identity":{"device":3606946911,"inode":4503599628809090,"birthSeconds":1798815932,"birthNanos":995438600,"mode":16832},"size":0,"links":1,"modifiedSeconds":0,"modifiedNanos":0}},"confirmation":null,"databasePhase":null}"#,
+        ] {
+            let progress: Progress = serde_json::from_str(saved).unwrap();
+            assert_eq!(serde_json::to_string(&progress).unwrap(), saved);
+        }
+    }
+}

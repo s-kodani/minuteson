@@ -5,7 +5,6 @@ use crate::{
     storage::deletion::models::{self, intent, tests::Fixture},
 };
 use rusqlite::config::DbConfig;
-use std::cell::Cell;
 
 #[cfg(feature = "test-support")]
 fn lease(f: &Fixture, op: &str) -> DataMaintenanceLease {
@@ -30,23 +29,9 @@ fn finish_with_id(f: &Fixture, op: &str) {
     let owner = AnalysisController::default()
         .begin_model_deletion(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
-    let view = models::preview(
-        &f.storage,
-        &f.root,
+    models::test_support::prepare_directory_removal(
+        f,
         op,
-        &f.package,
-        &f.review,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    intent::prepare(
-        &f.storage,
-        &f.root,
-        op,
-        &f.package,
-        &f.review,
-        &view.census_hash,
-        false,
         &owner,
         &crate::storage::test_support::never_cancelled,
     )
@@ -77,23 +62,18 @@ fn reappear(f: &Fixture) {
     std::fs::create_dir(f.path("")).unwrap();
     std::fs::write(f.path("NEW"), b"NEW EXPLICIT CONSENT ONLY").unwrap();
 }
-fn accept(f: &Fixture, op: &str, owner: &DataMaintenanceLease) {
-    let view = renewal::review(
+/// フォルダー単位の記録に残りの再確認はないので、再び現れたモデルを利用者に
+/// 代わって取り除いてから、完了の確認だけを行う。
+fn remove_reappeared(f: &Fixture) {
+    std::fs::remove_dir_all(f.path("")).unwrap();
+}
+fn acknowledge(f: &Fixture, op: &str, owner: &DataMaintenanceLease) {
+    removal::run(
         &f.storage,
         op,
         owner,
         &crate::storage::test_support::never_cancelled,
     )
-    .unwrap();
-    assert!(
-        renewal::accept(&f.storage, &view, view.census_hash(), false, owner, &|| {
-            false
-        })
-        .is_err()
-    );
-    renewal::accept(&f.storage, &view, view.census_hash(), true, owner, &|| {
-        false
-    })
     .unwrap();
 }
 fn stale(f: &Fixture) {
@@ -214,7 +194,7 @@ pub(in crate::storage) fn model_startup_clean_completion_allows_ordinary_recover
 }
 
 #[cfg(feature = "test-support")]
-pub(in crate::storage) fn model_startup_reappearance_is_memory_only_requires_new_consent_and_cold_restart(
+pub(in crate::storage) fn model_startup_reappearance_is_memory_only_requires_removal_and_cold_restart(
 ) {
     let f = Fixture::new();
     let op = finish(&f);
@@ -245,15 +225,9 @@ pub(in crate::storage) fn model_startup_reappearance_is_memory_only_requires_new
     )
     .is_err());
     assert!(f.path("NEW").exists());
-    accept(&f, &op, &owner);
+    remove_reappeared(&f);
     assert_eq!(f.operation_state(&op), "completed");
-    removal::run(
-        &f.storage,
-        &op,
-        &owner,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
+    acknowledge(&f, &op, &owner);
     assert_eq!(reason(&f, &op), None);
     assert_eq!(fixed(&f, &op), saved);
     assert!(f.storage.restart_required());
@@ -299,14 +273,8 @@ pub(in crate::storage) fn model_startup_defers_stale_jobs_but_never_bypasses_act
     assert!(controller
         .begin_model_deletion(false, false, crate::storage::test_support::never_cancelled)
         .is_err());
-    accept(&f, &op, &owner);
-    removal::run(
-        &f.storage,
-        &op,
-        &owner,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
+    remove_reappeared(&f);
+    acknowledge(&f, &op, &owner);
     assert_eq!(job_state(&f), "running");
     drop(owner);
     let f = f.cold();
@@ -314,56 +282,43 @@ pub(in crate::storage) fn model_startup_defers_stale_jobs_but_never_bypasses_act
 }
 
 #[cfg(feature = "test-support")]
-pub(in crate::storage) fn model_startup_exact_reserved_root_is_reviewed_without_adopting_neighbors()
-{
+pub(in crate::storage) fn model_startup_exact_reserved_root_blocks_without_adopting_neighbors() {
     let f = Fixture::new();
     // The operation ID also contains the neighboring root's suffix.
     let op = "00000000-2500-4000-8000-000000000000";
     finish_with_id(&f, op);
-    let reserved = f.root.join(format!(".mon-delete-model-{op}-4"));
+    let reserved = f.root.join(format!(".mon-delete-model-{op}-0"));
     let neighbor = f.root.join(format!(".mon-delete-model-{op}-250"));
-    for path in [&reserved, &neighbor] {
+    let put = |path: &Path| {
         std::fs::create_dir(path).unwrap();
         std::fs::write(path.join("NEW"), b"KEEP UNLESS EXACT").unwrap();
-    }
+    };
+    put(&neighbor);
+    let f = f.cold();
+    assert_eq!(reason(&f, op), None);
+    put(&reserved);
     let f = f.cold();
     assert_eq!(reason(&f, op).as_deref(), Some(REAPPEARED));
     let owner = lease(&f, op);
-    let view = renewal::review(
+    assert!(removal::run(
         &f.storage,
         op,
         &owner,
         &crate::storage::test_support::never_cancelled,
     )
-    .unwrap();
-    let entries = view.entries();
-    let includes_root = |root: &Path| {
-        let name = root.file_name().unwrap();
-        entries
-            .iter()
-            .any(|entry| Path::new(&entry.relative_path).starts_with(name))
-    };
-    assert!(includes_root(&reserved));
-    assert!(!includes_root(&neighbor));
-    renewal::accept(&f.storage, &view, view.census_hash(), true, &owner, &|| {
-        false
-    })
-    .unwrap();
-    removal::run(
-        &f.storage,
-        op,
-        &owner,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    assert!(!reserved.exists());
+    .is_err());
+    assert!(reserved.join("NEW").exists());
+    std::fs::remove_dir_all(&reserved).unwrap();
+    acknowledge(&f, op, &owner);
+    assert_eq!(reason(&f, op), None);
     assert!(neighbor.join("NEW").exists());
 }
 
 #[cfg(feature = "test-support")]
 pub(in crate::storage) fn model_startup_changed_completed_receipt_never_unlocks_or_rewrites_evidence(
 ) {
-    for change in ["progress", "proof", "oversized"] {
+    const VALUE: &str = r#""confirmation":{"operationId":"00000000-0000-4000-8000-000000000001","intentHash":"0000000000000000000000000000000000000000000000000000000000000000","generation":1}"#;
+    for change in ["progress", "proof", "oversized", "confirmation"] {
         let f = Fixture::new();
         let op = finish(&f);
         stale(&f);
@@ -380,6 +335,17 @@ pub(in crate::storage) fn model_startup_changed_completed_receipt_never_unlocks_
                         [&op],
                     )
                     .unwrap();
+                }
+                // 確認の値を持つ記録は、読み飛ばさずに不正とする。
+                "confirmation" => {
+                    assert_eq!(
+                        db.execute(
+                            "UPDATE maintenance_operations SET progress_json=replace(progress_json,'\"confirmation\":null',?2) WHERE id=?1 AND instr(progress_json,'\"confirmation\":null')>0",
+                            params![op, VALUE],
+                        )
+                        .unwrap(),
+                        1
+                    );
                 }
                 "proof" => {
                     db.execute("DELETE FROM maintenance_paths WHERE operation_id=?1 AND relative_path='model-deletion-proof/000000'", [&op]).unwrap();
@@ -420,7 +386,7 @@ pub(in crate::storage) fn model_startup_regular_file_and_link_are_retained_witho
             Some(if link { UNINSPECTABLE } else { REAPPEARED })
         );
         let owner = lease(&f, &op);
-        assert!(renewal::review(
+        assert!(removal::run(
             &f.storage,
             &op,
             &owner,
@@ -474,35 +440,20 @@ pub(in crate::storage) fn model_startup_wrong_native_root_never_inspects_saved_f
 }
 
 #[cfg(feature = "test-support")]
-pub(in crate::storage) fn model_startup_active_reconfirmation_chain_survives_cold_restart_and_rejects_orphan_marker(
+pub(in crate::storage) fn model_startup_recorded_reconfirmation_rows_block_writes_without_rewriting(
 ) {
     let f = Fixture::new();
     let op = finish(&f);
-    reappear(&f);
-    let f = f.cold();
-    let owner = lease(&f, &op);
-    accept(&f, &op, &owner);
-    drop(owner);
-    let f = f.cold();
-    assert_eq!(reason(&f, &op), None); // Persistent v3 removing fence, not corrupt completion.
-    assert!(f.storage.data_write_blocked());
-    let owner = lease(&f, &op);
-    removal::run(
-        &f.storage,
-        &op,
-        &owner,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    drop(owner);
-    let f = f.cold();
-    assert!(!f.storage.data_write_blocked());
-    let orphan = uuid::Uuid::new_v4().to_string();
-    f.storage.connection.lock().unwrap().execute("INSERT INTO maintenance_operations(id,kind,state,target_manifest_json,target_hash,consent_at,progress_json,created_at,updated_at) SELECT ?1,kind,state,target_manifest_json,target_hash,consent_at,progress_json,created_at,updated_at FROM maintenance_operations WHERE progress_json='{\"modelReconfirmationRecorded\":true}'", [&orphan]).unwrap();
+    // 以前の形式の再確認が残した確認記録の行と同じ形。
+    let audit = uuid::Uuid::new_v4().to_string();
+    f.storage.connection.lock().unwrap().execute("INSERT INTO maintenance_operations(id,kind,state,target_manifest_json,target_hash,consent_at,progress_json,created_at,updated_at) SELECT ?2,kind,state,target_manifest_json,target_hash,consent_at,'{\"modelReconfirmationRecorded\":true}',created_at,updated_at FROM maintenance_operations WHERE id=?1", params![op,audit]).unwrap();
+    let saved = (fixed(&f, &op), fixed(&f, &audit));
     let f = f.cold();
     assert_eq!(reason(&f, &op), None);
-    assert_eq!(reason(&f, &orphan).as_deref(), Some(INVALID));
+    assert_eq!(reason(&f, &audit).as_deref(), Some(INVALID));
     assert!(f.storage.data_write_blocked());
+    assert!(f.storage.create_meeting("DENIED").is_err());
+    assert_eq!((fixed(&f, &op), fixed(&f, &audit)), saved);
 }
 
 #[cfg(feature = "test-support")]
@@ -515,14 +466,8 @@ pub(in crate::storage) fn model_startup_independent_completed_hints_do_not_unloc
     assert_eq!(reason(&f, &first).as_deref(), Some(REAPPEARED));
     assert_eq!(reason(&f, &second).as_deref(), Some(REAPPEARED));
     let owner = lease(&f, &first);
-    accept(&f, &first, &owner);
-    removal::run(
-        &f.storage,
-        &first,
-        &owner,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
+    remove_reappeared(&f);
+    acknowledge(&f, &first, &owner);
     assert_eq!(reason(&f, &first), None);
     assert!(reason(&f, &second).is_some());
     assert!(f.storage.data_write_blocked());
@@ -548,36 +493,17 @@ pub(in crate::storage) fn model_startup_final_reappearance_or_cancel_preserves_h
         reappear(&f);
         let f = f.cold();
         let owner = lease(&f, &op);
-        accept(&f, &op, &owner);
-        let stop = Cell::new(false);
-        assert!(
-            removal::run_observed(&f.storage, &op, &owner, &|| stop.get(), &|event| {
-                if event == "completed" {
-                    if cancelled {
-                        stop.set(true);
-                    } else {
-                        reappear(&f);
-                    }
-                }
-            })
-            .is_err()
-        );
+        if cancelled {
+            remove_reappeared(&f);
+        }
+        assert!(removal::run(&f.storage, &op, &owner, &|| cancelled).is_err());
         assert!(reason(&f, &op).is_some());
         assert!(f.storage.data_write_blocked());
-        stop.set(false);
         if !cancelled {
             assert!(f.path("NEW").exists());
-            accept(&f, &op, &owner);
-        } else {
-            assert!(!f.path("").exists());
+            remove_reappeared(&f);
         }
-        removal::run(
-            &f.storage,
-            &op,
-            &owner,
-            &crate::storage::test_support::never_cancelled,
-        )
-        .unwrap();
+        acknowledge(&f, &op, &owner);
         assert_eq!(reason(&f, &op), None);
     }
 }

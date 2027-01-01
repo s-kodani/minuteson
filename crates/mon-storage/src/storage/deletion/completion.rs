@@ -416,3 +416,21 @@ pub(super) fn run_observed(
 #[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 #[path = "completion_tests.rs"]
 pub(in crate::storage) mod tests;
+
+#[cfg(test)]
+mod stored_format_tests {
+    use super::*;
+
+    /// 1.3.16 が書いた、フォルダー単位の進行中と完了の記録。読んで書き戻すと同じ文字列になる。
+    #[test]
+    fn completion_progress_written_by_released_versions_round_trips_unchanged() {
+        for saved in [
+            r#"{"version":1,"files":{"version":4,"filePhase":"removed","manifestHash":"f8913e1cd78f408e466d327df80c572e5c8aa621b8c8e58439f7a4e2f7d412d0","planHash":"db9399d53eec9943309a7fc0b9cbf9f36ad6838654bbbce74781a973f4940ba6","policy":"registeredOnly","consentAt":1798815933117,"next":1,"pending":null,"confirmation":null,"databasePhase":null},"databasePhase":"rowsPending"}"#,
+            r#"{"version":1,"files":{"version":4,"filePhase":"removed","manifestHash":"eccff5be5f3ed08cb3dfc05da80a2bfeef475345d98380991d37133c034e51bd","planHash":"bdb243976e5bb01edaa7036ad7c9c6f7fa6168c74f7750a33c4ee47b961b262f","policy":"registeredOnly","consentAt":1798815933231,"next":1,"pending":null,"confirmation":null,"databasePhase":null},"databasePhase":"rowsDeleted"}"#,
+            r#"{"version":1,"files":{"version":4,"filePhase":"removed","manifestHash":"f0f3c6263278759f992d0c20acbed9d06a3624886624f25a36c4db377e606713","planHash":"6430c76ebd95b66a0a7b4ea36769ab5f873815470b3be3a1a0b7030105031e30","policy":"registeredOnly","consentAt":1798815933378,"next":1,"pending":null,"confirmation":null,"databasePhase":null},"databasePhase":"finished"}"#,
+        ] {
+            let progress: Progress = serde_json::from_str(saved).unwrap();
+            assert_eq!(progress.encode().unwrap(), saved);
+        }
+    }
+}

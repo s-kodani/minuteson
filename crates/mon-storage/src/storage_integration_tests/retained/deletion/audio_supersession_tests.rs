@@ -597,7 +597,7 @@ pub(in crate::storage) fn audio_supersession_recreated_db_or_logical_or_reserved
 }
 
 #[cfg(feature = "test-support")]
-pub(in crate::storage) fn audio_supersession_parent_reconfirmation_resolves_reappearance_without_new_audio_consent_or_rewritten_history(
+pub(in crate::storage) fn audio_supersession_parent_acknowledgement_after_reappearance_keeps_audio_consent_and_history(
 ) {
     let mut f = Fixture::new();
     let marker = f.finish();
@@ -616,13 +616,21 @@ pub(in crate::storage) fn audio_supersession_parent_reconfirmation_resolves_reap
     .unwrap();
     f.reopen();
     assert!(f.storage.data_write_blocked());
+    let prepared = operations::Prepared::pending(
+        &f.storage,
+        &parent,
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
+    assert!(!prepared.preview().execute_allowed);
+    assert!(f.directory.join("new-unknown-file").exists());
+    std::fs::remove_dir_all(&f.directory).unwrap();
     let mut prepared = operations::Prepared::pending(
         &f.storage,
         &parent,
         &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
-    assert!(prepared.preview().reconfirmation_allowed);
     let lease = AnalysisController::default()
         .begin_deletion_maintenance(
             &f.storage,
@@ -630,14 +638,6 @@ pub(in crate::storage) fn audio_supersession_parent_reconfirmation_resolves_reap
             false,
             false,
             crate::storage::test_support::never_cancelled,
-        )
-        .unwrap();
-    prepared
-        .review_remaining(
-            &f.storage,
-            &lease,
-            &prepared.preview().confirmation_id,
-            &crate::storage::test_support::never_cancelled,
         )
         .unwrap();
     let preview = prepared.preview();
@@ -648,7 +648,7 @@ pub(in crate::storage) fn audio_supersession_parent_reconfirmation_resolves_reap
                 &f.storage,
                 &lease,
                 &preview.confirmation_id,
-                true,
+                false,
                 &crate::storage::test_support::never_cancelled,
                 &|_| {}
             )

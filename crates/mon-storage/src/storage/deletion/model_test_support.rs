@@ -45,6 +45,38 @@ pub fn prepare_removal(
     .map(|_| ())
 }
 
+/// 製品と同じフォルダー単位の削除を受け付ける。
+pub(in crate::storage) fn prepare_directory_removal(
+    fixture: &Fixture,
+    operation: &str,
+    admission: &dyn MaintenanceAdmission,
+    check: &impl Fn() -> bool,
+) -> Result<(), String> {
+    let snapshot = super::capture_directory(
+        &fixture.storage,
+        &fixture.root,
+        &fixture.package,
+        &fixture.review,
+        check,
+    )?;
+    let census =
+        mon_core::hash::sha256_hex(serde_json::to_vec(&snapshot).map_err(|e| e.to_string())?);
+    intent::prepare_mode(
+        &fixture.storage,
+        &fixture.root,
+        operation,
+        &fixture.package,
+        &fixture.review,
+        &census,
+        false,
+        admission,
+        check,
+        true,
+        None,
+    )
+    .map(|_| ())
+}
+
 pub fn start_removal(
     storage: &Storage,
     operation: &str,
