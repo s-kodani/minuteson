@@ -19,7 +19,9 @@ run.
 
 `tools/mon_inference_runtime.py` builds offline CPU/Metal llama
 workers from the same pinned commits as the existing adapters. It patches only
-model ownership and per-request reset/cleanup around the upstream CLI code.
+model ownership and per-request reset/cleanup around the upstream CLI code, and
+one upstream check: an end-of-turn token inside the prompt does not end the
+generation when it is the last token of a prompt batch.
 Model-specific templates, grammar, sampling, output and bounds still use those
 CLI implementations. Sherpa uses the pinned 1.13.8 C API and keeps one diarizer
 and one lazily initialized feature extractor. Each feature request creates a
