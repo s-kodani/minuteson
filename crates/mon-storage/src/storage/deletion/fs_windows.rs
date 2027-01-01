@@ -558,6 +558,7 @@ impl RootAnchor {
             startup_binding: None,
         })
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::storage) fn relocation_control(&self, name: &str) -> Result<&File, String> {
         self.verify()?;
         if name == self.database_name {
@@ -750,6 +751,7 @@ impl RootAnchor {
     // Source-side inheritance is derived from this live admitted anchor and
     // the held native snapshot's rows; saved JSON cannot construct it.
     #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn relocation_record_roots(
         &self,
         db: &rusqlite::Connection,
@@ -764,6 +766,7 @@ impl RootAnchor {
         Ok(Vec::new())
     }
     #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn relocation_directory_history(
         &self,
         db: &rusqlite::Connection,

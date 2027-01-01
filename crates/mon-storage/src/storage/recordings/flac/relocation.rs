@@ -4,8 +4,9 @@
 //! placement lease, and cannot mint either capability or delete consent.
 use super::*;
 use crate::storage::audio_publication::cleanup::relocation as cleanup_history;
-use crate::storage::backup::relocation::NativeSnapshot;
-use crate::storage::placement::{HistoryAdmission, PlacementEvidence};
+use crate::storage::placement::HistoryAdmission;
+#[cfg(any(test, feature = "test-support"))]
+use crate::storage::{backup::relocation::NativeSnapshot, placement::PlacementEvidence};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -60,6 +61,7 @@ struct SourceFacts {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
+#[cfg(any(test, feature = "test-support"))]
 pub(in crate::storage) struct Source(SourceFacts);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +96,7 @@ struct DestinationFacts {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
+#[cfg(any(test, feature = "test-support"))]
 pub(in crate::storage) struct Destination(DestinationFacts);
 
 // No Deserialize implementation: callers receive this only after validating
@@ -193,6 +196,7 @@ fn valid_source(source: &SourceFacts) -> Result<(), String> {
     }
     Ok(())
 }
+#[cfg(any(test, feature = "test-support"))]
 fn source_identity(snapshot: &NativeSnapshot<'_>, path: &str) -> Result<Identity, String> {
     Identity::read(
         &snapshot
@@ -201,6 +205,7 @@ fn source_identity(snapshot: &NativeSnapshot<'_>, path: &str) -> Result<Identity
     )
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl Source {
     // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
     #[allow(dead_code)]

@@ -1,7 +1,9 @@
 //! In-memory translation only: never rewrite an immutable restore intent or
 //! grant ownership to unregistered, missing, or substituted source objects.
 use super::*;
+#[cfg(any(test, feature = "test-support"))]
 use crate::storage::backup::{relocation::NativeSnapshot, scratch::binding::Record};
+#[cfg(any(test, feature = "test-support"))]
 use crate::storage::placement::PlacementEvidence;
 
 #[derive(Serialize, Deserialize)]
@@ -104,6 +106,7 @@ pub(super) fn start_local_scope(
     }
     Ok(())
 }
+#[cfg(any(test, feature = "test-support"))]
 pub(in crate::storage::backup) fn build(
     snapshot: &NativeSnapshot<'_>,
     placement: &dyn PlacementEvidence,

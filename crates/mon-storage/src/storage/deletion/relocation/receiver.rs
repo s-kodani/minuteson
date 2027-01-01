@@ -3,21 +3,28 @@
 //! Cold-start admission is qualified by the selected bootstrap's live owner.
 //! A clean inspection permits the cutover coordinator to continue its own
 //! ownership checks; neither the report nor aliases grant deletion consent.
+#[cfg(any(test, feature = "test-support"))]
+use super::startup;
+#[cfg(any(test, feature = "test-support"))]
+use super::{check, Destination, HistoricalDirectory, HistoricalRoot, Source};
 use super::{
-    check, database, fs, operation_row, paths, row_hash, startup, BoundDirectory, Destination,
-    HistoricalDirectory, HistoricalRoot, Record, Source, MAX_BYTES, MAX_OPERATIONS, MAX_PATHS,
-    MAX_ROOTS_PER_RECORD,
+    database, fs, operation_row, paths, row_hash, BoundDirectory, Record, MAX_BYTES,
+    MAX_OPERATIONS, MAX_PATHS, MAX_ROOTS_PER_RECORD,
 };
+#[cfg(any(test, feature = "test-support"))]
 use crate::storage::{backup::relocation::control::ControlHandoff, placement::PlacementEvidence};
 #[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 use mon_core::operation::MaintenanceAdmission;
 use rusqlite::{Connection, OpenFlags};
+#[cfg(any(test, feature = "test-support"))]
 use serde::Serialize;
 // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
 #[allow(unused_imports)]
 use sha2::Digest;
+#[cfg(any(test, feature = "test-support"))]
+use std::collections::BTreeSet;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -28,6 +35,7 @@ mod startup_admission;
 pub(in crate::storage) use startup_admission::admitted_history;
 pub(in crate::storage) use startup_admission::inspect_rebinding;
 
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
@@ -39,6 +47,7 @@ pub struct Report {
     read_only: bool,
     execute_allowed: bool,
 }
+#[cfg(any(test, feature = "test-support"))]
 impl Report {
     pub fn require_clean(&self) -> Result<(), String> {
         if self.attention.is_empty() {
@@ -199,6 +208,7 @@ impl Aliases {
             .get(&(path.to_owned(), super::identity_key(expected)?))
             .map(|d| &d.copied))
     }
+    #[cfg(any(test, feature = "test-support"))]
     fn new(source: &Source, destination: Destination) -> Result<Self, String> {
         Ok(Self {
             target: destination.target_root,
@@ -224,6 +234,7 @@ impl Aliases {
         }
         Ok(())
     }
+    #[cfg(any(test, feature = "test-support"))]
     fn eligible_inheritance(
         &self,
         db: &Connection,
@@ -241,6 +252,7 @@ impl Aliases {
         }
         Ok(())
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::storage::deletion) fn record_roots(
         &self,
         db: &Connection,
@@ -274,6 +286,7 @@ impl Aliases {
         }
         Ok(roots.into_values().collect())
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::storage::deletion) fn directory_history(
         &self,
         db: &Connection,
@@ -331,6 +344,7 @@ fn directory_index(
     Ok(result)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn verify_records(
     db: &Connection,
     source: &Source,
@@ -376,6 +390,7 @@ fn verify_records(
     Ok(())
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn inspect(
     handoff: &ControlHandoff<'_, '_>,
     placement: &dyn PlacementEvidence,

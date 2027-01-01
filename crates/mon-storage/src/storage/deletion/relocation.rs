@@ -4,13 +4,21 @@
 //! the typed source validation performed while the native write fence is held.
 #[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 use super::intent;
-use super::{database, fs, startup};
+#[cfg(any(test, feature = "test-support"))]
+use super::startup;
+use super::{database, fs};
+#[cfg(any(test, feature = "test-support"))]
 use crate::native_fs::Metadata;
+#[cfg(any(test, feature = "test-support"))]
 use crate::storage::deletion::fs::NativeProof as _;
+#[cfg(any(test, feature = "test-support"))]
 use crate::storage::Storage;
-use rusqlite::{params, Connection, OpenFlags};
+#[cfg(any(test, feature = "test-support"))]
+use rusqlite::OpenFlags;
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+#[cfg(any(test, feature = "test-support"))]
 use std::path::PathBuf;
 
 pub mod receiver;
@@ -63,6 +71,7 @@ pub(super) struct Directory {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg(any(test, feature = "test-support"))]
 pub(in crate::storage) struct Source {
     version: u32,
     source_root: PathBuf,
@@ -85,6 +94,7 @@ struct BoundDirectory {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg(any(test, feature = "test-support"))]
 pub(in crate::storage) struct Destination {
     version: u32,
     operation: String,
@@ -194,6 +204,7 @@ fn paths(
     }
     Ok((count, mon_core::hash::sha256_output_hex(h.finalize())))
 }
+#[cfg(any(test, feature = "test-support"))]
 fn validate_kept(
     storage: &Storage,
     db: &Connection,
@@ -232,6 +243,7 @@ fn validate_kept(
         _ => Err("保持した削除履歴に未対応の種類があります。元の領域を維持します".into()),
     }
 }
+#[cfg(any(test, feature = "test-support"))]
 fn completed_kind(
     storage: &Storage,
     db: &Connection,
@@ -270,6 +282,7 @@ fn completed_kind(
         _ => Err("完了した削除履歴に未対応の種類があります。元の領域を維持します".into()),
     }
 }
+#[cfg(any(test, feature = "test-support"))]
 impl Source {
     #[cfg(any(test, feature = "test-support"))]
     pub(in crate::storage) fn capture(

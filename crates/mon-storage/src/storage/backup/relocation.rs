@@ -125,6 +125,7 @@ struct Observed {
 
 // All fields stay private: no deserialized manifest or user success flag can
 // construct a verified image. The write fence lives until the image is dropped.
+#[cfg(any(test, feature = "test-support"))]
 pub struct NativeSnapshot<'a> {
     stage: scratch::Stage,
     image: PathBuf,
@@ -142,16 +143,19 @@ pub struct NativeSnapshot<'a> {
 }
 
 // 履歴の一括検査内だけで使う。検査の前後で元と一時コピーを照合する。
+#[cfg(any(test, feature = "test-support"))]
 pub(in crate::storage) struct VerifiedHistoryInput<'snapshot, 'storage>(
     &'snapshot NativeSnapshot<'storage>,
 );
 
+#[cfg(any(test, feature = "test-support"))]
 impl<'snapshot, 'storage> VerifiedHistoryInput<'snapshot, 'storage> {
     pub(in crate::storage) fn snapshot(&self) -> &'snapshot NativeSnapshot<'storage> {
         self.0
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl Drop for NativeSnapshot<'_> {
     fn drop(&mut self) {
         // Cancellation, stale confirmation or a bootstrap error can return
@@ -189,6 +193,7 @@ fn directory(path: &Path) -> Result<Metadata, String> {
     }
     Ok(m)
 }
+#[cfg(any(test, feature = "test-support"))]
 fn database_proof(path: &Path) -> Result<Proof, String> {
     let m = crate::native_fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     if !m.is_file() || m.nlink() != 1 {
@@ -304,6 +309,7 @@ fn inspect_file(
     Ok((proof, size, hash))
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn seal_written_file(path: &Path, file: File) -> Result<Proof, String> {
     crate::native_fs::sync_handle(&file).map_err(|e| e.to_string())?;
     let written = Proof::read(&crate::native_fs::metadata(&file).map_err(|e| e.to_string())?)?;
@@ -455,6 +461,7 @@ fn assets(db: &Connection, tree: &[Observed]) -> Result<Vec<Asset>, String> {
     Ok(all)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn copy_file(
     source: &Path,
     target: &Path,
@@ -464,6 +471,7 @@ fn copy_file(
     copy_file_to(source, target, node, cancelled, |_, _| Ok(())).map(|result| result.0)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn copy_file_to(
     source: &Path,
     target: &Path,
@@ -599,6 +607,7 @@ impl Storage {
 }
 
 #[allow(dead_code)]
+#[cfg(any(test, feature = "test-support"))]
 impl NativeSnapshot<'_> {
     // The future cutover coordinator must call this BEFORE attempting bootstrap
     // publication, after verifying destination ownership/history. This is only

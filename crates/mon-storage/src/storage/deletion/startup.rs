@@ -182,6 +182,7 @@ pub(super) fn review_manifest(
 
 pub(in crate::storage) type ArchivedReceipts = BTreeMap<String, String>;
 
+#[cfg(any(test, feature = "test-support"))]
 pub(in crate::storage) fn archive_terminal_receipts(
     db: &Connection,
 ) -> Result<ArchivedReceipts, String> {
@@ -268,6 +269,7 @@ pub(in crate::storage) fn inspect(
 
 // Reuse the typed startup readers against a query-only relocation image.
 // Discovery itself never creates TEMP hints or grants root/cleanup authority.
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn completed_attention(
     db: &Connection,
     anchor: &RootAnchor,

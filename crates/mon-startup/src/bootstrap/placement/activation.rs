@@ -441,6 +441,7 @@ impl Bootstrap {
         self.admit_storage().map_err(Into::into)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::bootstrap) fn admit_storage(&self) -> Result<Storage, StartupStorageError> {
         let placement = self.admit_activation()?;
         self.admit_storage_with(placement)

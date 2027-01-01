@@ -1,9 +1,11 @@
 //! Sealed local recovery history, tied to a held native source snapshot. This is
 //! an input to the destination handoff, not permission to activate or clean up.
 use super::*;
+#[cfg(any(test, feature = "test-support"))]
 use std::sync::Arc;
 
 #[derive(Serialize)]
+#[cfg(any(test, feature = "test-support"))]
 struct Envelope {
     version: u32,
     native_manifest_hash: String,
@@ -18,6 +20,7 @@ struct Envelope {
 }
 
 #[allow(dead_code)] // Destination handoff and cutover coordinator follow.
+#[cfg(any(test, feature = "test-support"))]
 pub struct ControlHandoff<'a, 'storage> {
     snapshot: &'a NativeSnapshot<'storage>,
     registry: Arc<scratch::Registry>,
@@ -32,6 +35,7 @@ pub struct ControlHandoff<'a, 'storage> {
 }
 
 #[allow(dead_code)]
+#[cfg(any(test, feature = "test-support"))]
 impl<'storage> NativeSnapshot<'storage> {
     pub(in crate::storage) fn verify_history_input(
         &self,
@@ -43,6 +47,7 @@ impl<'storage> NativeSnapshot<'storage> {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl VerifiedHistoryInput<'_, '_> {
     fn deletion_history(
         &self,
@@ -72,6 +77,7 @@ impl VerifiedHistoryInput<'_, '_> {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl<'storage> NativeSnapshot<'storage> {
     pub fn prepare_control_handoff<'a>(
         &'a self,
@@ -142,6 +148,7 @@ impl<'storage> NativeSnapshot<'storage> {
     }
 }
 #[allow(dead_code)]
+#[cfg(any(test, feature = "test-support"))]
 impl ControlHandoff<'_, '_> {
     pub fn hash(&self) -> &str {
         &self.hash
@@ -367,6 +374,7 @@ impl ControlHandoff<'_, '_> {
 /// An earlier version saved `change` (the file change time as seconds and
 /// nanoseconds) for each object left at the source. Leave it out only for the
 /// comparison; any other shape of it stays and so does not match.
+#[cfg(any(test, feature = "test-support"))]
 fn without_retired_change(objects: Option<&serde_json::Value>) -> Option<serde_json::Value> {
     let mut objects = objects?.clone();
     for object in objects.as_array_mut().into_iter().flatten() {
@@ -396,12 +404,14 @@ pub fn registry_digest(path: &Path) -> Result<(u64, String), String> {
     relocation_digest(path, &|| false)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub struct RegistryImage {
     path: PathBuf,
     proof: Proof,
     pub size: u64,
     pub hash: String,
 }
+#[cfg(any(test, feature = "test-support"))]
 impl RegistryImage {
     pub fn write_owned(
         &self,
