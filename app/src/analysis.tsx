@@ -167,7 +167,15 @@ export function AnalysisPanel({ meetingId, meetingTitle, hasTranscript = false, 
     const expected = await invoke<RegenerationTarget>("get_transcription_regeneration_target", { meetingId });
     const separated = !initial && await speakersSeparated();
     const outcome = await confirm({ title: initial ? "文字起こしを生成" : "文字起こしを再生成", target: `会議「${meetingTitle}」`,
-      message: initial ? "全体設定のモデルで文字起こしを生成します。" : `全体設定のモデルで文字起こしをやり直します。成功すると現在の本文・話者の修正を置き換えます。${separated ? "新しい発言の話者は、保存済みの話者の区間と名前で割り当て直します。" : ""}処理中に編集した場合は、置き換える前に確認します。失敗した場合は現在の内容を保持します。議事録は変更しません。`,
+      ...(initial ? { message: "全体設定のモデルで文字起こしを生成します。" } : {
+        message: "全体設定のモデルで、文字起こしをやり直します。",
+        details: [
+          { label: "置き換わるもの", text: "本文と話者（手で直した内容を含む）" },
+          ...(separated ? [{ label: "話者の割り当て", text: "保存済みの区間と名前を使用" }] : []),
+          { label: "変わらないもの", text: "議事録" },
+        ],
+        notes: ["失敗した場合は、今の内容を残します。", "処理中に編集した場合は、置き換える前に確認します。"],
+      }),
       confirmLabel: initial ? "文字起こしを生成" : "文字起こしを再生成", validate: () => alive.current && sourceAvailable.current,
       action: async () => { regeneration.current = { meetingId, operationId: crypto.randomUUID(), expected }; },
     });
@@ -191,9 +199,13 @@ export function AnalysisPanel({ meetingId, meetingTitle, hasTranscript = false, 
       const expected = await invoke<RegenerationTarget>("get_transcription_regeneration_target", { meetingId });
       const separated = await speakersSeparated();
       const outcome = await confirm({ title: separated ? "話者分離をやり直す" : "話者分離を実行", target: `会議「${meetingTitle}」`,
-        message: separated
-          ? "自動で割り当てた話者を、新しい話者分離の結果に置き換えます。手で設定した話者と「話者不明」にした発言は残します。話者名は新しい話者に引き継ぎません。本文と議事録は変更しません。"
-          : "全体設定のモデルで話者を分け、発言に割り当てます。手で設定した話者は残します。本文と議事録は変更しません。",
+        ...(separated ? {
+          message: "新しい話者分離の結果で、話者を割り当て直します。",
+          details: [
+            { label: "置き換わるもの", text: "自動で割り当てた話者と、その話者名" },
+            { label: "変わらないもの", text: "手で設定した話者、「話者不明」にした発言、本文、議事録" },
+          ],
+        } : { message: "全体設定のモデルで話者を分け、発言に割り当てます。手で設定した話者は残します。本文と議事録は変更しません。" }),
         // 人数を指定できないモデルでは、人数の欄を出さない。
         ...(maxSpeakers === null ? {} : { speakerCount: null, speakerCountMax: maxSpeakers }), confirmLabel: separated ? "置き換えて実行" : "話者分離を実行", validate: () => alive.current && sourceAvailable.current,
         action: async (numSpeakers = null) => { separation.current = { meetingId, operationId: crypto.randomUUID(), expected, numSpeakers }; },

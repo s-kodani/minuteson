@@ -78,7 +78,7 @@ async page => {
 
   await redoItem("文字起こしを再生成");
   let regeneration = dialog("文字起こしを再生成");
-  check(!(await regeneration.textContent()).includes("割り当て直します"), "unseparated regeneration promised reassignment");
+  check(!(await regeneration.textContent()).includes("話者の割り当て"), "unseparated regeneration promised reassignment");
   check(await regeneration.getByRole("radiogroup").count() === 0, "regeneration still asks for a speaker count");
   await page.keyboard.press("Escape");
   await regeneration.waitFor({ state: "hidden" });
@@ -149,7 +149,7 @@ async page => {
   await redo.waitFor({ state: "hidden" });
   await redoItem("文字起こしを再生成");
   regeneration = dialog("文字起こしを再生成");
-  check((await regeneration.textContent()).includes("保存済みの話者の区間と名前で割り当て直します"), "separated regeneration hides reassignment");
+  check((await regeneration.textContent()).includes("話者の割り当て保存済みの区間と名前を使用"), "separated regeneration hides reassignment");
   results.push("separated meetings keep the speaker list and confirm replacement");
   return { passed: results.length, results };
 }
