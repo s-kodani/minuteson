@@ -34,13 +34,19 @@ CAPTURE_TEST_PATHS = {
     "windows-2022": r"probes/windows-capture/[^/]+_tests\.cpp",
 }
 UPDATER_SOURCE = "crates/mon-update-verify/src/main.rs"
-# A pull request that changes one of these runs the heavy tests that need only the built
-# Windows recording helper (`--suite helper` in tools/mon_ci_native_tests.py). Prefixes also
-# match the same-named file, so `recording_segments` covers the module file and its directory.
+# A pull request that changes one of these builds the Windows recording helper, runs its CTest
+# and the heavy tests that need only that helper (`--suite helper` in tools/mon_ci_native_tests.py).
+# Prefixes also match the same-named file, so `recording_segments` covers the module file and
+# its directory.
 CAPTURE_INTEGRATION_INPUTS = (
     # The Windows recording helper, the capture core it shares with macOS and their foreign-function boundary.
     "probes/windows-capture/",
-    "crates/mon-core/src/capture/", "crates/mon-core/src/media/voice.rs", "crates/mon-capture-ffi/",
+    "crates/mon-core/src/capture/", "crates/mon-core/src/media/", "crates/mon-capture-ffi/",
+    # Everything else probes/windows-capture/CMakeLists.txt builds or its CTest reads.
+    "crates/mon-core/src/hash.rs", "crates/mon-core/src/lib.rs", "crates/mon-core/Cargo.toml",
+    "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/",
+    "tools/mon_windows_capture_dependencies.py", "tools/mon_windows_parity_assets.py",
+    "tests/fixtures/audio-import/",
     # Saving and recovering recordings: the tests start the helper and then finalize, recover,
     # play back and back up what it wrote.
     "crates/mon-recording/", "crates/mon-media/src/",

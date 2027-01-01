@@ -332,7 +332,7 @@ jobs:
       MON_CI_FULL: ${{ inputs.full || inputs.suite == 'full' }}
       MON_BUILD_RELEASE: ${{ inputs.build_release }}
       MON_PACKAGE_QA: ${{ inputs.package_qa || inputs.suite == 'full' }}
-      # Recording code changed: run the heavy tests that need only the built Windows recording helper.
+      # Recording code changed: build the Windows recording helper and run its tests (PRs only skip them).
       MON_CAPTURE_INTEGRATION: ${{ needs.changes.outputs.capture_integration }}
       MON_SAVE_CI_CACHE: ${{ github.ref == 'refs/heads/main' && inputs.restore_cache_only != true && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (inputs.source_ref == '' || inputs.source_ref == github.sha) }}
     strategy:
@@ -526,7 +526,8 @@ jobs:
       - name: Windows capture regression tests without packaged resources
         # Rust-only quick checks do not execute WASAPI ownership, Bluetooth
         # reconnection or the production Lane/LiveWav append boundary.
-        if: env.MON_CI_FULL != 'true' && runner.os == 'Windows' && matrix.scope != 'updater'
+        # A PR that changes nothing the helper is built from skips them; main, nightly and manual runs do not.
+        if: env.MON_CI_FULL != 'true' && runner.os == 'Windows' && matrix.scope != 'updater' && (github.event_name != 'pull_request' || env.MON_CAPTURE_INTEGRATION != 'false')
         run: |
           python tools/mon_windows_capture_dependencies.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -217,8 +217,9 @@ class DesktopWorkflowTests(unittest.TestCase):
         context["env.MON_PACKAGE_QA"] = str(bool(self.expression(native["env"]["MON_PACKAGE_QA"], context))).lower()
         return [step for step in native["steps"] if self.expression(step.get("if", "True"), context)]
 
-    def native_commands(self, event="pull_request", full=False, suite="", operating_system="Windows"):
-        return "\n".join(step.get("run", "") for step in self.native_steps(event, full, suite, operating_system))
+    def native_commands(self, event="pull_request", full=False, suite="", operating_system="Windows", **options):
+        return "\n".join(step.get("run", "")
+                         for step in self.native_steps(event, full, suite, operating_system, **options))
 
     def test_selected_native_scope_runs_its_checks_and_skips_desktop_build(self):
         for operating_system, capture_step in (
@@ -226,7 +227,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                 ("macOS", "macOS Swift compiler and capture regression tests")):
             with self.subTest(os=operating_system):
                 capture = {step.get("name") for step in self.native_steps(
-                    operating_system=operating_system, native_scope="capture")}
+                    operating_system=operating_system, native_scope="capture", capture_integration=True)}
                 updater = {step.get("name") for step in self.native_steps(
                     operating_system=operating_system, native_scope="updater")}
                 self.assertIn(capture_step, capture)
@@ -239,6 +240,19 @@ class DesktopWorkflowTests(unittest.TestCase):
                 for steps in (capture, updater):
                     self.assertIn("Rust formatting", steps)
                     self.assertNotIn("Quick native Rust tests without packaged resources", steps)
+
+    def test_only_a_pr_without_recording_changes_skips_the_helper_build_and_ctest(self):
+        build = "Windows capture regression tests without packaged resources"
+        def runs(**options):
+            return build in [step.get("name") for step in self.native_steps(**options)]
+        self.assertFalse(runs(capture_integration=False))
+        self.assertTrue(runs(capture_integration=True))
+        # Anything but an explicit "false" runs them.
+        self.assertTrue(runs(capture_integration=""))
+        # Main pushes, nightly and manual quick runs always run them.
+        for event in ("push", "schedule", "workflow_dispatch"):
+            with self.subTest(event=event):
+                self.assertTrue(runs(event=event, suite="quick", capture_integration=False))
 
     def test_recording_changes_run_the_helper_only_tests_after_quick_and_the_helper_build_on_windows(self):
         name = "Windows recording helper integration tests without packaged resources"
@@ -748,7 +762,8 @@ class DesktopWorkflowTests(unittest.TestCase):
         for event in ("pull_request", "push"):
             for operating_system in ("Windows", "macOS"):
                 with self.subTest(event=event, os=operating_system):
-                    commands = self.native_commands(event=event, operating_system=operating_system)
+                    commands = self.native_commands(event=event, operating_system=operating_system,
+                                                    capture_integration=event == "pull_request")
                     self.assertIn("--suite quick --threads 8", commands)
                     self.assert_nextest_installed_before_native_tests(
                         self.native_steps(event=event, operating_system=operating_system))
@@ -1001,13 +1016,21 @@ class SecurityPolicyTests(unittest.TestCase):
                      'app/src-tauri/src/recording_recovery.rs', 'app/src-tauri/src/recorder.rs',
                      'app/src-tauri/src/input_status/diagnostics.rs',
                      'tools/rust-test-suites.json', 'tools/mon_rust_suites.py', 'tools/mon_ci_scope.py',
-                     'tools/mon_ci_native_tests.py', '.github/workflows/desktop-platform-build.yml'):
+                     'tools/mon_ci_native_tests.py', '.github/workflows/desktop-platform-build.yml',
+                     # Built by the helper's CMake project or read by its CTest.
+                     'crates/mon-core/src/media/m4a.rs', 'crates/mon-core/src/media/resampling.rs',
+                     'crates/mon-core/src/hash.rs', 'crates/mon-core/src/lib.rs', 'crates/mon-core/Cargo.toml',
+                     'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml',
+                     'tools/mon_windows_capture_dependencies.py', 'tools/mon_windows_parity_assets.py',
+                     'tests/fixtures/audio-import/manifest.json'):
             with self.subTest(path=path):
                 self.assertTrue(scope.capture_integration([path]), path)
         for path in ('docs/guides/testing.md', 'app/src/main.ts', 'probes/windows-capture/README.md',
                      'crates/mon-processing/src/generation.rs', 'crates/mon-storage/src/storage/backup/archive.rs',
                      'crates/mon-contracts/src/model.rs', 'app/src-tauri/src/generation.rs',
-                     'probes/macos-capture/Sources/MONMacOSCapture/App.swift', 'tests/test_mon_rust_suites.py'):
+                     'probes/macos-capture/Sources/MONMacOSCapture/App.swift', 'tests/test_mon_rust_suites.py',
+                     'crates/mon-core/src/model.rs', 'app/src-tauri/Cargo.toml',
+                     'tests/fixtures/audio-import/README.md', 'tests/contracts/model-recipes.json'):
             with self.subTest(path=path):
                 self.assertFalse(scope.capture_integration([path]), path)
         self.assertTrue(scope.capture_integration(['docs/guides/testing.md', 'crates/mon-core/src/capture/wav.rs']))

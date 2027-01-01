@@ -217,14 +217,14 @@ JavaScriptとPythonのテストはRustのソースを読むため、PRではネ�
 
 通常Rustは、ワークスペースの全ライブラリを1回のCargoコマンドでビルドし、cargo-nextestで実行ファイルをまたいで最大8件を同時に実行します。PRでも全ライブラリのquickを実行します。0件のバイナリテスト・doctestのための追加コンパイルを省き、実行ファイルのリンクは正式パッケージ生成で確認します。全件検証の同時実行数はCPU数です。実行方法は[テストガイド](testing.md#通常重い検証全件の使い分け)を参照してください。
 
-通常ネイティブ検証でも、macOSのSwift検査とWindowsの録音ヘルパーのCMake・CTestを実行します。WindowsのBluetooth再接続・停止待ち・単一WAVの回帰検査はPR段階で必須とし、推論資材やインストーラーを準備する全件検証まで先送りしません。
+通常ネイティブ検証でも、macOSのSwift検査とWindowsの録音ヘルパーのCMake・CTestを実行します。Windowsの録音ヘルパーのCMake・CTestは、PRでは[録音に関わる変更](#録音処理の変更で実行するwindowsの結合テスト)があるときだけ実行し、mainのpush・夜間・手動の実行では毎回実行します。録音に関わる変更では、WindowsのBluetooth再接続・停止待ち・単一WAVの回帰検査をPR段階で必須とし、推論資材やインストーラーを準備する全件検証まで先送りしません。録音に関わらないPRではCTestを実行しないため、ランナーやツールの更新でCTestが壊れた場合に分かるのは、mainのpushか夜間です。
 
 ### 録音処理の変更で実行するWindowsの結合テスト
 
-`windows_integration_tests`と`capture_test`のうち、ビルド済みの録音ヘルパーだけで動く19件（`helperOnly`）は、これまで夜間の全件でしか実行されず、録音ヘルパーの変更による退行がマージ後まで見つかりませんでした（#427、#432で修正）。PRでは、録音に関わるファイルを変更した場合だけ、Windowsのdesktopのnativeジョブで`python tools/mon_ci_native_tests.py --suite helper`を、ヘルパーのCMakeビルドとCTestの後に実行します。`changes`ジョブの出力`capture_integration`が`true`のときに限ります。
+`windows_integration_tests`と`capture_test`のうち、ビルド済みの録音ヘルパーだけで動く19件（`helperOnly`）は、これまで夜間の全件でしか実行されず、録音ヘルパーの変更による退行がマージ後まで見つかりませんでした（#427、#432で修正）。PRでは、録音に関わるファイルを変更した場合だけ、Windowsのnativeジョブで録音ヘルパーのCMakeビルドとCTestを実行し、desktopのジョブではその後に`python tools/mon_ci_native_tests.py --suite helper`も実行します。`changes`ジョブの出力`capture_integration`で判定し、CTestは`false`のときだけ省き、helperは`true`のときだけ実行します。
 
-- 対象のファイル：`probes/windows-capture/`、`crates/mon-core/src/capture/`、`crates/mon-core/src/media/voice.rs`、`crates/mon-capture-ffi/`、録音の保存・回復を行うRust（`crates/mon-recording/`、`crates/mon-media/src/`、`crates/mon-storage`の録音・音声の確定と回復、`app/src-tauri/src`の録音・入力状態・音声取り込み・Windowsのファイル操作）、`windows_integration_tests.rs`、この仕組み自体（スイート定義、`tools/mon_ci_scope.py`・`mon_rust_suites.py`・`mon_ci_native_tests.py`、このワークフロー）。正確な一覧は`tools/mon_ci_scope.py`の`CAPTURE_INTEGRATION_INPUTS`です。Markdownは対象外です。差分が取得できない場合は実行します。
-- 対象外のPRの時間は変わりません。quickと同じ`TAURI_CONFIG`で実行し、quickのテストの実行ファイルを使い回します。推論ランタイム・モデル一覧の資源の準備（`app/prepare-windows.ps1`）はPRでは実行しません。
+- 対象のファイル：`probes/windows-capture/`、`crates/mon-core/src/capture/`、`crates/mon-core/src/media/`、`crates/mon-capture-ffi/`、ヘルパーのビルドとCTestが使うほかの入力（`crates/mon-core`の`hash.rs`・`lib.rs`・`Cargo.toml`、ルートの`Cargo.toml`・`Cargo.lock`・`rust-toolchain.toml`、`.cargo/`、`tools/mon_windows_capture_dependencies.py`・`mon_windows_parity_assets.py`、`tests/fixtures/audio-import/`）、録音の保存・回復を行うRust（`crates/mon-recording/`、`crates/mon-media/src/`、`crates/mon-storage`の録音・音声の確定と回復、`app/src-tauri/src`の録音・入力状態・音声取り込み・Windowsのファイル操作）、`windows_integration_tests.rs`、この仕組み自体（スイート定義、`tools/mon_ci_scope.py`・`mon_rust_suites.py`・`mon_ci_native_tests.py`、このワークフロー）。正確な一覧は`tools/mon_ci_scope.py`の`CAPTURE_INTEGRATION_INPUTS`です。Markdownは対象外です。差分が取得できない場合は実行します。
+- 対象外のPRでは、ヘルパーのCMakeビルド・CTest・helperを実行しません。helperはquickと同じ`TAURI_CONFIG`で実行し、quickのテストの実行ファイルを使い回します。推論ランタイム・モデル一覧の資源の準備（`app/prepare-windows.ps1`）はPRでは実行しません。
 - 夜間・Release candidate・手動のfullは、これまでどおり全件（19件も資源が要るテストも）を1回ずつ実行します。mainのpushと手動のquickは、対象のファイルがあれば同じ段階を実行します。
 - 資源が要るテストと、ignoredの実モデル・QA・外部フィクスチャのテストは、これまでどおり夜間・Release candidateでだけ実行します。分類の根拠と手順は[テストガイド](testing.md#録音ヘルパーだけで動く結合テスト)です。
 
