@@ -230,7 +230,11 @@ JavaScriptとPythonのテストはRustのソースを読むため、PRではネ�
 
 mainのコード変更では、[Main build](../../.github/workflows/main-validation.yml)が両OSのネイティブquick全体、Swift／Windows録音ヘルパー、全ブラウザー、Node・Pythonを検査します。[Main security validation](../../.github/workflows/main-security.yml)は同じSHAで全言語のCodeQLと全依存検査を並行して実行し、別の実行結果を記録します。文書だけの変更では文書・方針・秘密情報などを軽量に検査します。
 
-[Desktop full validation](../../.github/workflows/desktop-daily.yml)は毎日03:20（日本時間）に、同じmainのSHAでネイティブ全件、Swift合成、代表モデル、所有境界、全ブラウザーと全セキュリティ検査を実行します。夜間はインストーラー作成・署名を省き、手動実行では従来のQAパッケージ検査を使えます。mainの定期実行と手動実行でWindowsの推論ランタイムを新しくビルドした場合は、全件検証の成功後に[来歴付きのキャッシュ](testing.md)を保存します。夜間の失敗や未実行を調べるときは、Actionsに表示された対象SHAと直近の成功日時を確認し、同じSHAで失敗箇所を再現して、PRの検査選択と照合します。手動の全件の検証は、候補を作らないSHAの確認と、QAパッケージの確認に使います。候補を作るSHAは、Release candidateが全件を検証します。
+[Desktop full validation](../../.github/workflows/desktop-daily.yml)は毎日03:20（日本時間）を指定して、同じmainのSHAでネイティブ全件、Swift合成、代表モデル、所有境界、全ブラウザーと全セキュリティ検査を実行します。夜間はインストーラー作成・署名を省き、手動実行では従来のQAパッケージ検査を使えます。mainの定期実行と手動実行でWindowsの推論ランタイムを新しくビルドした場合は、全件検証の成功後に[来歴付きのキャッシュ](testing.md)を保存します。夜間の失敗や未実行を調べるときは、Actionsに表示された対象SHAと直近の成功日時を確認し、同じSHAで失敗箇所を再現して、PRの検査選択と照合します。手動の全件の検証は、候補を作らないSHAの確認と、QAパッケージの確認に使います。候補を作るSHAは、Release candidateが全件を検証します。
+
+GitHubの定期実行は指定の時刻には始まりません。2026年12月の実測では、夜間の開始の遅れは中央値で約6時間でした。
+
+macOSのホストランナーを取得できず、ジョブが手順を1つも実行しないまま打ち切られることがあります。この場合は[夜間の再実行](../../.github/workflows/desktop-daily-rerun.yml)が、失敗したジョブを1回だけ再実行します（`gh run rerun --failed`）。対象は、定期実行で起動した`main`の1回目の実行です。テストのジョブが1つでも失敗した夜は再実行しません（`CI gate`・`Security gate`・依存の検査などの`security / policy`以外は、すべてテストのジョブとして扱います）。依存の検査が失敗していた場合は、そのジョブも一緒に再実行します。判定の正本は[再実行の判定](../../tools/mon_nightly_rerun.py)です。
 
 Actionsの**Desktop platform validation → Run workflow**では`quick`／`full`を選びます。既定は`full`で、QAインストーラー・MSIXの内容検証を含みます。この診断用実行はバイナリを配布せず、JSON証跡と診断を残します。ローカルのコマンド・分類は[テストガイド](testing.md)を参照してください。
 
@@ -248,7 +252,7 @@ Actionsの**Desktop platform validation → Run workflow**では`quick`／`full`
 2. Actionsの**Release candidate → Run workflow**でブランチに`main`を選び、`source_sha`に対象の40桁の完全SHAを入力します。起動は、同じSHAのMain buildとMain security validationが終わってからにします。起動時のmainと入力が一致した場合に、全件検証・全セキュリティ検査を同じ候補実行で行うため、候補を作るSHAには手動のDesktop full validationを起動しません。EXEとMSIXは同じWindows jobで作り、macOSは別jobで署名・公証します。正式DMG・EXE・MSIX、manifest・SBOM・SHA256SUMS・来歴証明をActionsに30日保存します。MSIX原本はStore送信専用の`release-store`で保持します。以前のMain buildで同じSHAの有効な候補があれば、その実行を使えます。
 3. 実行サマリーの「最終ローカル検証用の配布物」からダウンロードして手元で確認します。署名・公証済みDMGと正式EXEをそのまま使います。MSIXの手元での確認は[同一原本からのローカル検証](distribution-store.md)に従い、送信には未署名原本を使います。前回公開版から候補SHAまでの利用者に見える画面差分を一覧にし、変更前後のスクリーンショットをユーザーに示して、公開前に許可を確認します。[Storeの説明文・機能一覧・スクリーンショット](distribution-store.md#storeの説明文機能一覧スクリーンショット)が今の画面と合うかも確かめます。直す場合はmainへ反映してから候補を作り直します。
 4. 同サマリーの「このコミットのRelease下書きを作成」を開きます。`v1.2.3`と確認した完全SHAが入力されています。GitHub向けの本文と[Microsoft Store向けの文面](../../.agents/skills/github-release-notes/SKILL.md#microsoft-store向けの文面を作る)を用意して**Save draft**します。Store向けの文面はPartner Centerに登録済みの掲載言語すべてに用意します。開始チェックボックスは不要です。
-5. 約5分間隔のcontrollerが保存済み成果物を下書きへ添付します。GitHubのスケジュールは混雑で遅れる場合があります。急ぐ場合は**Release draft controller → Run workflow**をmainで実行します。再ビルド・再署名は行いません。
+5. controllerの定期実行が保存済み成果物を下書きへ添付します。指定は5分ごとですが、GitHubの定期実行は間引かれ、実際の間隔は数時間です（2026年12月の実測で中央値約6.5時間、最短約3時間）。待たずに添付するには、**Release draft controller → Run workflow**をmainで実行します。再ビルド・再署名は行いません。
 6. 添付完了、対象SHA、掲載言語ごとのStore向け文面を確認して**Publish release**を押します。新規タグはこの公開時に作成され、添付済みのバイナリが公開されます。ローカルでのタグpushを通常手順に含めません。タグをpushするだけではReleaseを公開しません。
 7. Actionsの**Microsoft Store submission**で、mainの対象実行の**Summary**を開きます。`preview`のサマリーで、言語ごとの文面の全文と、説明文・機能一覧・スクリーンショットを確認し、**Review deployments** → `release-store` → **Approve and deploy**で承認します。同じmainビルドのMSIXと、確認した文面・掲載内容がStoreへ送信されます。却下した場合は送信しません。
 
