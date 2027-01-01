@@ -278,6 +278,8 @@ pub(in crate::storage) fn backup_deleted(
     check: &impl Fn() -> bool,
 ) -> Result<std::collections::BTreeSet<String>, String> {
     super::super::super::cancel(check)?;
+    // 読むだけなので、記録が何件あっても DB 全体の検査と引き継ぎの記録の読み出しは1回でよい。
+    let _checks = crate::storage::deletion::verification::DatabaseScope::of(db);
     crate::storage::deletion::audio_supersession::verify_detached_kept(
         db,
         &storage.managed_anchor,

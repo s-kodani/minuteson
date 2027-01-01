@@ -1,6 +1,6 @@
 //! 確定記録の起動後の整理と、実際の受付・確認画面・削除との組み合わせ。
 use super::*;
-use crate::storage::test_support::never_cancelled;
+use crate::storage::test_support::{never_cancelled, supersession_marker_reads};
 use crate::wav_receipt_maintenance::run;
 use mon_admission::Admission as AnalysisController;
 use mon_storage::test_support::wav_receipts::*;
@@ -496,6 +496,33 @@ fn a_meeting_whose_audio_was_deleted_still_gives_up_its_receipts() {
         .create_backup_archive(&output.path().join("deleted.monbackup"), &never_cancelled)
         .unwrap();
     app.delete_meeting(&meeting);
+}
+
+// 起動とバックアップは削除の記録を1件ずつ確かめる。引き継ぎの記録は記録の数だけ読み直さない。
+#[test]
+fn supersession_records_are_read_a_fixed_number_of_times() {
+    let reads = |count: usize| {
+        let app = App::new();
+        let captures = app.existing(count + 1, 1);
+        for capture in &captures {
+            app.delete_audio(&capture.meeting_id);
+        }
+        // 会議ごと削除した会議の音声削除の記録は、引き継ぎの記録から引く。
+        app.delete_meeting(&captures[0].meeting_id);
+        let before = supersession_marker_reads();
+        let app = app.reopen();
+        let startup = supersession_marker_reads() - before;
+        assert!(!app.storage.data_write_blocked());
+        let output = tempfile::tempdir().unwrap();
+        let before = supersession_marker_reads();
+        app.storage
+            .create_backup_archive(&output.path().join("deleted.monbackup"), &never_cancelled)
+            .unwrap();
+        (startup, supersession_marker_reads() - before)
+    };
+    let one = reads(1);
+    assert!(one.0 > 0 && one.1 > 0, "{one:?}");
+    assert_eq!(reads(4), one);
 }
 
 #[test]
