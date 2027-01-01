@@ -344,3 +344,85 @@ fn evaluated_token_partition_keeps_all_source_and_replays_without_a_model() {
         ))
         .is_err());
 }
+
+fn many_utterances(count: usize) -> MinutesInput {
+    let mut input = input();
+    let utterance = input.analysis.utterances[0].clone();
+    input.analysis.utterances = (0..count)
+        .map(|i| {
+            let mut u = utterance.clone();
+            u.id = format!("u{i}");
+            u.effective_text = format!("報告{i}");
+            u
+        })
+        .collect();
+    input
+}
+
+// 数えた件数の記録は4,096件が上限。発言ごとに数えると、この会議は受け付けられない。
+#[test]
+fn a_meeting_with_more_utterances_than_the_count_record_limit_is_planned() {
+    let input = many_utterances(4200);
+    let (scope, _, _) = super::super::optimization::Scope::fixture();
+    let plan = scope
+        .check(build_with_version(
+            &input,
+            54000,
+            PromptVersion::CustomPromptsV5,
+        ))
+        .unwrap();
+    validate_coverage(&input, &plan).unwrap();
+    let extracts = plan
+        .nodes
+        .iter()
+        .filter(|node| matches!(node, Node::Extract { .. }))
+        .count();
+    assert!(extracts > 1);
+    let requests = super::super::optimization::counts().len();
+    assert!(requests <= extracts * 24, "{requests} requests");
+}
+
+#[test]
+fn counting_requests_do_not_grow_with_every_utterance() {
+    let input = many_utterances(4200);
+    let version = PromptVersion::CustomPromptsV5;
+    let run = |limit: usize| {
+        let mut requests = 0;
+        let plan = partition(&input, version, usize::MAX, |prompt| {
+            requests += 1;
+            prompt.len() <= limit
+        })
+        .unwrap();
+        validate_coverage(&input, &plan).unwrap();
+        (plan, requests)
+    };
+    // 全文が収まる会議は1回。
+    let (plan, requests) = run(usize::MAX);
+    assert_eq!((plan.nodes.len(), requests), (1, 1));
+    // 区切る会議は、区切り1つにつき件数の対数回。各区切りは次の発言が入らないところまで詰める。
+    let (plan, requests) = run(8000);
+    let groups: Vec<_> = plan
+        .nodes
+        .iter()
+        .filter_map(|node| match node {
+            Node::Extract { slices } => Some(slices),
+            _ => None,
+        })
+        .collect();
+    assert!(groups.len() > 1);
+    assert!(
+        requests <= 1 + groups.len() * 2 * 13,
+        "{requests} requests for {} groups",
+        groups.len()
+    );
+    for pair in groups.windows(2) {
+        let mut longer = pair[0].clone();
+        longer.push(pair[1][0].clone());
+        assert!(
+            extract_prompt_with_version(&input, &longer, version)
+                .unwrap()
+                .len()
+                > 8000
+        );
+    }
+}

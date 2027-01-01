@@ -102,7 +102,8 @@ pub unsafe extern "C" fn mon_voice_push(
 /// `[start_ns, end_ns)` into the converter, keeping its filter state and clock
 /// continuous across a capture gap or a verified silent stretch. Output that
 /// only the silence determines is not passed to `write`; the caller records
-/// that time as missing or quiet. `frames` is at most 768000.
+/// that time as missing or quiet. `frames` is at most 16 s of the input rate
+/// (`mon_capture_limit(14)`).
 #[no_mangle]
 pub unsafe extern "C" fn mon_voice_push_silence(
     value: *mut VoiceConverter,
@@ -533,6 +534,36 @@ pub unsafe extern "C" fn mon_wav_mixer_advance_quiet(
     })).unwrap_or(false)
 }
 
+/// 無音と確かめた位置の直後に PC 音声（lane 1）が再開するとき、`mon_wav_mixer_push_recording`
+/// の前に、無音をその開始まで延ばす。同じ取得が接続し続けていて受け付けなかった音声がないと
+/// 確かめた場合だけ呼ぶ。`sequence` は lane 1 で直前に受け付けた番号。延ばしたら 1、延ばす
+/// 条件を満たさなければ 0、順序が壊れていれば -1。
+#[no_mangle]
+pub unsafe extern "C" fn mon_wav_mixer_extend_quiet(
+    value: *mut LiveMixer,
+    sequence: u64,
+    samples: usize,
+    start_ns: i64,
+    end_ns: i64,
+    observed_ns: i64,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(value) = value.as_mut() else {
+            return -1;
+        };
+        match value.extend_quiet(sequence, samples, start_ns, end_ns, observed_ns) {
+            Ok(advanced) => i32::from(advanced),
+            Err(error) => {
+                eprintln!(
+                    "mon_wav_mixer_extend_quiet: {error}; sequence={sequence}; start={start_ns}"
+                );
+                -1
+            }
+        }
+    }))
+    .unwrap_or(-1)
+}
+
 /// 受け付けた音声の確定済み波形区間。保存の進み具合には左右されない。1区間は 4000 フレーム（250ms）。
 #[repr(C)]
 pub struct MonWaveformSnapshot {
@@ -716,6 +747,13 @@ pub extern "C" fn mon_capture_limit(key: u32) -> u64 {
         11 => limits::MAX_STORAGE_PENDING_BYTES,
         12 => limits::MAX_STORAGE_PENDING_NANOSECONDS,
         13 => u64::from(limits::MAX_STORAGE_PENDING_JOBS),
+        14 => limits::MAX_SILENCE_NANOSECONDS,
+        15 => limits::INPUT_STALL_NANOSECONDS,
+        16 => limits::MIX_LATENCY_NANOSECONDS,
+        17 => limits::PLAYING_OVERRIDE_NANOSECONDS,
+        18 => limits::PCM_TIMEOUT_NANOSECONDS,
+        19 => limits::CHECKPOINT_FRAMES,
+        20 => limits::MAX_LEVEL_LINE_BYTES,
         _ => 0,
     }
 }

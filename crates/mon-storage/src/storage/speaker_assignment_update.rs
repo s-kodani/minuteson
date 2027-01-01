@@ -335,7 +335,7 @@ impl Storage {
             .map_err(|e| e.to_string())?;
             Ok(())
         };
-        let id = super::minutes_input::copy_snapshot_with_update(
+        let copied = super::minutes_input::copy_snapshot_as(
             &tx,
             &source,
             &payload,
@@ -344,9 +344,9 @@ impl Storage {
             started,
             &working,
             None,
-            None,
-            Some(&update),
+            super::minutes_input::SnapshotUse::Published(&update),
         )?;
+        let id = copied.id().to_owned();
         super::transcript_consolidation::copy_voice_matches(&tx, &source, &id)?;
         tx.execute(
             "DELETE FROM working_drafts WHERE meeting_id=?1 AND target_kind='transcript'",

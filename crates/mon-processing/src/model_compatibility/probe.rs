@@ -1,6 +1,7 @@
 use super::*;
-use crate::local_engine::{resident, Fingerprint};
+use crate::local_engine::{resident, resident::WorkerEngine, Fingerprint};
 use mon_models::compatibility::{artifacts, check_cancelled, verify_package, CHECK_THREADS};
+use mon_models::engine::diarization::DiarizationBackend;
 use mon_models::placement::files::fs::Directory;
 use std::io::Write;
 use std::time::{Duration, Instant};
@@ -161,10 +162,15 @@ fn resident_session(
                 .ok_or("ASRバックエンドがありません")?;
             mon_models::engine::asr::descriptor(&backend.id)?.worker
         }
-        Engine::Llama => "llama",
-        // Nemotron runs both jobs and checks through its own bundled helper.
-        Engine::Sherpa if manifest.backend.is_some() => return Ok(None),
-        Engine::Sherpa => "sherpa",
+        Engine::Llama => WorkerEngine::Llama,
+        Engine::Sherpa => {
+            let backend = manifest.backend.as_ref().map(|b| b.id.as_str());
+            // Nemotron runs both jobs and checks through its own bundled helper.
+            if !DiarizationBackend::from_saved(backend)?.uses_resident_worker() {
+                return Ok(None);
+            }
+            WorkerEngine::Sherpa
+        }
     };
     let runtime = resident::prepare(runtime_root, worker)?;
     resident::Scope::enter(runtime_root, runtime.as_ref()).map(Some)

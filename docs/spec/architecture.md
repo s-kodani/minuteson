@@ -123,6 +123,8 @@ flowchart TB
 
 IPC型・バリデーターは契約定義から生成します。`npm --prefix app run generate:contracts`で生成し、`check:contracts`で整合性を確認します。コマンドと各ウィンドウの許可は[コマンド登録](../../app/src-tauri/command_registry.json)と[Tauri capabilities](../../app/src-tauri/capabilities/)を参照します。
 
+コマンド登録は、各コマンドの分類も持ちます。`access`は保存データを変えない読み取り（`read`）か、書き込み（`write`）かです。読み取りは失敗しても再試行でき、保存先の確認が必要な閲覧のみの間も受け付けます。保存先が使えないと失敗する読み取りは`whileReadOnly: false`、保存データを変えず閲覧のみでも必要な操作は`whileReadOnly: true`にします。`duringReset`と`duringSalvage`は、データの初期化中と復元中にも受け付けるコマンドです。`tools/mon_contracts.py`が分類の表を生成し、分類のないコマンドを拒みます。呼び出せる画面は`roles`だけで決め、コマンドの本体では画面を確認しません。DBやファイルを扱う本体は`app/src-tauri/src/command.rs`の`blocking`で画面を止めないスレッドに渡します。`async`でないコマンドは画面のスレッドで動くため、登録簿の`mainThread`に理由を書きます。理由がないと生成器が拒みます。
+
 メイン、録音パネル、録音終了の確認ウィンドウは別の役割と許可を持ちます。WebViewへ汎用シェル・任意ファイル操作を公開しません。起動時の案内時は通常の画面と操作を開始せず、診断の読取り・終了・再起動と、専用の受付条件を満たす明示的な初期化操作を提供します。画面ごとの関係は[画面構成と遷移](screens.md)、保存データの関連は[ER図](data-model.md)を参照してください。
 
 ## 画面の状態の読み直し
@@ -138,11 +140,14 @@ IPC型・バリデーターは契約定義から生成します。`npm --prefix 
 | 解析の準備状況 | `analysis-preparation-changed` | なし | 1秒 |
 | 解析ジョブの通知 | `analysis-job-changed`、`analysis-records-changed`など | 30秒 | 3秒 |
 | 解析結果の反映 | `analysis-flow-changed`、`analysis-records-changed`など | 30秒 | 3秒 |
+| 会議の詳細（解析の状態、議事録の画面） | `analysis-flow-changed`、`analysis-job-changed`、`analysis-records-changed`、`analysis-version-changed`など | なし | 3秒 |
 | 録音の状態 | `session-changed` | 30秒 | 1秒 |
 | 音声の取り込み | `audio-import-changed`（状態そのものを送る） | なし | 1秒 |
 | 録音前の5秒テスト | なし（この画面の操作でだけ始まる） | なし | 0.5秒 |
 
-解析ジョブの通知は保存結果を確認できないものが残る間、解析結果の反映は反映を終えられなかった結果が残る間も、失敗時の間隔で確認します。解析結果の反映を確認画面や操作の禁止中に見送った場合は、閉じたとき・禁止が解けたときにすぐ読み直します。
+解析ジョブの通知の合図は、同じ処理の変化が2つのイベントで続けて届くため、250msの間に届いた分をまとめて1回読みます。
+
+解析ジョブの通知は保存結果を確認できないものが残る間、解析結果の反映は反映を終えられなかった結果が残る間も、失敗時の間隔で確認します。解析結果の反映を確認画面や操作の禁止中に見送った場合は、閉じたとき・禁止が解けたときにすぐ読み直します。会議の詳細は、完了した結果を文字起こし欄が操作中で反映できない間も、失敗時の間隔で確認します。
 
 処理の進み具合（完了した量）だけの変化は、読み直す合図ではなく、`analysis-job-progress` で処理の内容を送ります。画面はその中身で表示を更新し、読み直しません。状態などほかの変化は `analysis-job-changed` で知らせます。処理の区切りの保存は表の変更でもあるため、そのときは `analysis-records-changed` で読み直します。
 

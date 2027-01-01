@@ -156,6 +156,50 @@ class WindowsPreparationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             preparation.verify(self.root, self.receipt)
 
+    def capture_build(self):
+        build = self.root / "probes/windows-capture/build"
+        (build / "Release").mkdir(parents=True, exist_ok=True)
+        (build / "CTestTestfile.cmake").write_text("add_test(capture-core)")
+        test = build / "Release/mon-capture-core-tests.exe"
+        test.write_bytes(b"inert test fixture")
+        return test
+
+    def test_capture_tests_run_once_for_one_build_within_a_job(self):
+        self.capture_build()
+        self.ready()
+        with patch.dict(os.environ, {"MON_WINDOWS_PREPARATION_RECEIPT": str(self.receipt)}), \
+                patch.object(preparation.subprocess, "run") as run:
+            for _ in range(3):
+                preparation.capture_tests(self.root, "ctest")
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_args.args[0][:2], ["ctest", "--test-dir"])
+        self.assertIn("--no-tests=error", run.call_args.args[0])
+        self.assertTrue(run.call_args.kwargs["check"])
+        preparation.verify(self.root, self.receipt)
+
+    def test_failed_or_rebuilt_capture_tests_are_run_again(self):
+        test = self.capture_build()
+        self.ready()
+        with patch.dict(os.environ, {"MON_WINDOWS_PREPARATION_RECEIPT": str(self.receipt)}), \
+                patch.object(preparation.subprocess, "run") as run:
+            run.side_effect = [subprocess.CalledProcessError(8, "ctest"), None, None]
+            with self.assertRaises(subprocess.CalledProcessError):
+                preparation.capture_tests(self.root, "ctest")
+            preparation.capture_tests(self.root, "ctest")
+            preparation.capture_tests(self.root, "ctest")
+            self.assertEqual(run.call_count, 2)
+            test.write_bytes(b"rebuilt inert test fixture")
+            preparation.capture_tests(self.root, "ctest")
+        self.assertEqual(run.call_count, 3)
+
+    def test_capture_tests_always_run_outside_a_prepared_job(self):
+        self.capture_build()
+        with patch.dict(os.environ, {"MON_WINDOWS_PREPARATION_RECEIPT": ""}), \
+                patch.object(preparation.subprocess, "run") as run:
+            preparation.capture_tests(self.root, "ctest")
+            preparation.capture_tests(self.root, "ctest")
+        self.assertEqual(run.call_count, 2)
+
     def test_phase_timings_retain_success_failure_and_launch_errors(self):
         report = self.directory / "phases.json"
         for phase, code in (("preparation", 0), ("qa-packaging", 17)):

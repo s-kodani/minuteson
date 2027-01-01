@@ -97,6 +97,10 @@ class Provider:
         raise AssertionError(endpoint)
 
 
+# The browser job runs the frontend unit tests, so no plan adds the separate job beside it.
+EVERY_CHECK = set(scope.CHECKS) - {'frontend'}
+
+
 class ReleaseWorkflowTests(unittest.TestCase):
     def test_checkout_source_selects_the_admitted_older_main_commit_in_a_real_repository(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -198,6 +202,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                    "inputs.build_release": build_release,
                    "inputs.package_qa": package_qa,
                    "inputs.seed_windows_runtime_cache": seed_runtime_cache,
+                   "inputs.restore_cache_only": False,
                    "runner.os": operating_system, "github.ref": ref, "matrix.scope": native_scope,
                    "github.workflow": workflow, "inputs.source_ref": source_ref, "github.sha": SHA,
                    "steps.native_downloads.outputs.cache-hit": "false",
@@ -335,15 +340,50 @@ class DesktopWorkflowTests(unittest.TestCase):
         # 検査の実行条件は native の判定（probes/ の変更は native）に任せ、gate の必須条件は native のまま。
         self.assertIn("native", self.workflow["jobs"]["gate"]["needs"])
 
+    def test_release_candidate_only_restores_the_build_and_browser_caches(self):
+        candidate = yaml.safe_load((release.ROOT / '.github/workflows/release-build.yml').read_text(encoding='utf8'))
+        for job in ('ci', 'security'):
+            self.assertIs(candidate['jobs'][job]['with']['restore_cache_only'], True, job)
+        for name in ('desktop-platform-build.yml', 'security.yml'):
+            called = yaml.safe_load((release.ROOT / '.github/workflows' / name).read_text(encoding='utf8'))
+            declared = called.get('on', called.get(True))['workflow_call']['inputs']['restore_cache_only']
+            self.assertEqual((declared['type'], declared['default']), ('boolean', False), name)
+
+    def test_no_condition_depends_on_a_workflow_display_name(self):
+        # Renaming a workflow must not change what it saves or publishes.
+        def values(node, key=''):
+            if isinstance(node, dict):
+                for name, value in node.items():
+                    if name != 'concurrency':
+                        yield from values(value, name)
+            elif isinstance(node, list):
+                for value in node:
+                    yield from values(value, key)
+            else:
+                yield str(node)
+        for path in (release.ROOT / '.github/workflows').glob('*.yml'):
+            workflow = yaml.safe_load(path.read_text(encoding='utf8'))
+            self.assertFalse([value for value in values(workflow) if re.search(r'github\.workflow\b(?!_)', value)],
+                             path.name)
+
+    def test_make_check_formats_the_same_files_as_ci(self):
+        ci = next(step for step in self.workflow["jobs"]["native"]["steps"] if step.get("name") == "Rust formatting")
+        makefile = (Path(__file__).resolve().parents[1] / "Makefile").read_text(encoding="utf-8")
+        recipe = re.search(r"^check-app:\n((?:\t.*\n)+)", makefile, re.M)[1].splitlines()
+        self.assertEqual([line.strip() for line in recipe if "cargo fmt" in line], [ci["run"]])
+
     def test_native_cache_is_exact_and_only_successful_trusted_main_jobs_save(self):
-        context = {"github.ref": "refs/heads/main", "github.workflow": "Desktop platform validation",
+        # inputs.restore_cache_only is null for events that are not a workflow_call.
+        context = {"github.ref": "refs/heads/main", "inputs.restore_cache_only": None,
                    "github.event_name": "push", "inputs.source_ref": "", "github.sha": SHA}
-        expression = self.workflow['jobs']['native']['env']['MON_SAVE_CI_CACHE']
-        self.assertTrue(self.expression(expression, context))
-        for change in ({'github.ref': 'refs/pull/1/merge'}, {'github.event_name': 'pull_request'},
-                       {'inputs.source_ref': '2' * 40}, {'github.workflow': 'Release build'}):
-            self.assertFalse(self.expression(expression, {**context, **change}), change)
-        self.assertTrue(self.expression(expression, {**context, 'github.event_name': 'schedule', 'inputs.source_ref': SHA}))
+        for job in ('native', 'browser'):
+            expression = self.workflow['jobs'][job]['env']['MON_SAVE_CI_CACHE']
+            self.assertTrue(self.expression(expression, context))
+            for change in ({'github.ref': 'refs/pull/1/merge'}, {'github.event_name': 'pull_request'},
+                           {'inputs.source_ref': '2' * 40}, {'inputs.restore_cache_only': True}):
+                self.assertFalse(self.expression(expression, {**context, **change}), change)
+            self.assertTrue(self.expression(expression, {**context, 'github.event_name': 'schedule',
+                                                         'inputs.source_ref': SHA, 'inputs.restore_cache_only': False}))
         for job in ('native', 'browser'):
             for step in self.workflow['jobs'][job]['steps']:
                 action = step.get('uses', '')
@@ -395,26 +435,27 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assertIn(restore, pr)
         self.assertNotIn(upload, pr)
         stage = 'Stage the newly built Windows runtime for attestation'
-        producers = (('workflow_dispatch', 'Release candidate'), ('schedule', 'Desktop full validation'),
-                     ('workflow_dispatch', 'Desktop full validation'))
-        for event, workflow in producers:
-            seed = dict(event=event, full=True, workflow=workflow, seed_runtime_cache=True, source_ref=SHA)
+        for event in ('workflow_dispatch', 'schedule'):
+            seed = dict(event=event, full=True, seed_runtime_cache=True, source_ref=SHA)
             for status in ('built', 'verified'):
                 main = [step.get('name') for step in self.native_steps(**seed, runtime_cache_status=status)]
                 self.assertIn(restore, main)
                 for name in (stage, upload):
-                    self.assertEqual(name in main, status == 'built', (event, workflow, status, name))
+                    self.assertEqual(name in main, status == 'built', (event, status, name))
             for change in ({'ref': 'refs/heads/feature'}, {'source_ref': '2' * 40}, {'seed_runtime_cache': False},
                            {'operating_system': 'macOS'}):
                 names = [step.get('name') for step in self.native_steps(**{**seed, **change})]
-                self.assertNotIn(stage, names, (event, workflow, change))
-                self.assertNotIn(upload, names, (event, workflow, change))
-        for event, workflow in (('schedule', 'Release candidate'), ('push', 'Desktop full validation'),
-                                ('pull_request', 'Desktop full validation'), ('push', 'Main build'),
-                                ('workflow_dispatch', 'Desktop platform validation')):
+                self.assertNotIn(stage, names, (event, change))
+                self.assertNotIn(upload, names, (event, change))
+        for event in ('push', 'pull_request'):
             names = [step.get('name') for step in self.native_steps(
-                event=event, full=True, workflow=workflow, seed_runtime_cache=True, source_ref=SHA)]
-            self.assertNotIn(upload, names, (event, workflow))
+                event=event, full=True, seed_runtime_cache=True, source_ref=SHA)]
+            self.assertNotIn(upload, names, event)
+        # Only the release candidate and the nightly validation ask to stage a runtime.
+        seeding = {path.name for path in (release.ROOT / '.github/workflows').glob('*.yml')
+                   for job in yaml.safe_load(path.read_text(encoding='utf8'))['jobs'].values()
+                   if (job.get('with') or {}).get('seed_windows_runtime_cache')}
+        self.assertEqual(seeding, {'release-build.yml', 'desktop-daily.yml'})
 
     def test_publish_finds_the_runtime_from_any_attempt_of_the_same_run(self):
         """A re-run of failed jobs publishes under a later attempt than the one that built the runtime."""
@@ -575,21 +616,33 @@ class DesktopWorkflowTests(unittest.TestCase):
         mac_steps = self.native_steps(event='push', full=True, build_release=True, workflow='Main build', operating_system='macOS')
         self.assertTrue(any('mon_macos_release.py --prepare' in step.get('run', '') for step in mac_steps))
 
-    def test_installer_dpi_uses_the_selected_build_output_and_store_keeps_its_own(self):
+    def test_packaging_dpi_checks_read_the_folder_that_was_built(self):
         for build_release, target in ((False, 'target'), (True, 'target-unsigned')):
             with self.subTest(build_release=build_release):
                 steps = self.native_steps(full=True, build_release=build_release, package_qa=not build_release)
-                installer = next(s for s in steps if s.get('name') == 'Verify DPI declarations in the linked Windows installer executable')
-                selected = self.expression(installer['env']['MON_WINDOWS_DPI_TARGET'], {
-                    'env.MON_BUILD_RELEASE': str(build_release).lower(),
-                })
-                self.assertEqual(selected, target)
+                named = {s.get('name'): s for s in steps}
+                selection = {'env.MON_BUILD_RELEASE': str(build_release).lower()}
+                installer = named['Verify DPI declarations in the linked Windows installer executable']
+                self.assertEqual(self.expression(installer['env']['MON_WINDOWS_DPI_TARGET'], selection), target)
                 self.assertIn('app/src-tauri/$env:MON_WINDOWS_DPI_TARGET/', installer['run'])
-                self.assertIn('MON_WINDOWS_DPI_BINARY', installer['run'])
-                self.assertIn('test_mon_windows_dpi.py', installer['run'])
-                store = next(s for s in steps if s.get('name') == 'Verify DPI declarations in the linked Windows Store executable')
-                self.assertIn('app/src-tauri/target/x86_64-pc-windows-msvc/release/mon-desktop.exe', store['run'])
-                self.assertNotIn('MON_WINDOWS_DPI_TARGET', store.get('env', {}))
+                # The candidate's Store build shares the folder of its unsigned installer.
+                store_build = named['Build and verify Microsoft Store MSIX']
+                store = named['Verify DPI declarations in the linked Windows Store executable']
+                for step in (store_build, store):
+                    self.assertEqual(self.expression(step['env']['MON_WINDOWS_STORE_TARGET'], selection), target)
+                self.assertIn('app/src-tauri/$env:MON_WINDOWS_STORE_TARGET/', store['run'])
+                for step in (installer, store):
+                    self.assertIn('MON_WINDOWS_DPI_BINARY', step['run'])
+                    self.assertIn('test_mon_windows_dpi.py', step['run'])
+
+    def test_every_packaging_path_runs_capture_tests_through_the_job_record(self):
+        steps = self.native_steps(full=True, build_release=True)
+        native = next(s for s in steps if s.get('name') == 'Validate Windows capture and model catalog')
+        self.assertIn('mon_windows_preparation.py capture-tests --ctest ctest', native['run'])
+        self.assertNotIn('ctest --test-dir', native['run'])
+        script = (release.ROOT / 'app/build-windows.ps1').read_text(encoding='utf-8')
+        self.assertIn('capture-tests --ctest $ctest.Source', script)
+        self.assertNotIn('--test-dir', script)
 
     def test_final_packaging_requires_main_and_full_validation(self):
         step = next(s for s in self.workflow['jobs']['changes']['steps'] if s.get('name') == 'Validate main packaging request')
@@ -610,12 +663,12 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assertEqual(cache['if'], "matrix.language == 'swift'")
         self.assertEqual(cache['with']['workspaces'], '. -> probes/macos-capture/.build/capture-core')
         self.assertEqual(cache['with']['save-if'], "${{ env.MON_SAVE_CI_CACHE == 'true' }}")
-        context = {'github.ref': 'refs/heads/main', 'github.workflow': 'Security validation',
+        context = {'github.ref': 'refs/heads/main', 'inputs.restore_cache_only': None,
                    'github.event_name': 'push', 'inputs.source_ref': '', 'github.sha': SHA}
         expression = job['env']['MON_SAVE_CI_CACHE']
         self.assertTrue(self.expression(expression, context))
         for change in ({'github.event_name': 'pull_request'}, {'inputs.source_ref': '2' * 40},
-                       {'github.workflow': 'Release build'}, {'github.ref': 'refs/heads/topic'}):
+                       {'inputs.restore_cache_only': True}, {'github.ref': 'refs/heads/topic'}):
             self.assertFalse(self.expression(expression, {**context, **change}), change)
         extraction = next(step for step in job['steps'] if step.get('name') == 'Swift extraction build')
         self.assertEqual(extraction['if'], "matrix.language == 'swift'")
@@ -731,7 +784,7 @@ class DesktopWorkflowTests(unittest.TestCase):
             windows = self.native_commands(event, full, suite, "Windows")
             self.assertIn("tauri:windows:qa:build", windows)
             self.assertIn("tauri:windows:store:build", windows)
-            self.assertIn("ctest --test-dir", windows)
+            self.assertIn("mon_windows_preparation.py capture-tests", windows)
             self.assertIn("test_mon_windows_dpi.py", windows)
             self.assertIn("--suite full", windows)
             macos = self.native_commands(event, full, suite, "macOS")
@@ -860,7 +913,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                 scope.main()
                 diff.assert_not_called()
             values = dict(line.split('=', 1) for line in output.read_text().splitlines())
-            self.assertTrue(all(values[key] == 'true' for key in scope.CHECKS))
+            self.assertEqual({key for key in scope.CHECKS if values[key] == 'true'}, EVERY_CHECK)
 
 
 class SecurityPolicyTests(unittest.TestCase):
@@ -929,12 +982,13 @@ class SecurityPolicyTests(unittest.TestCase):
                  (['app/src/main.ts'], {'browser'}), (['tools/mon_release.py'], {'python'}),
                  (['app/src-tauri/src/storage.rs'], {'frontend', 'native'}),
                  (['crates/mon-contracts/src/model.rs'], {'browser', 'native'}),
-                 (['.github/workflows/security.yml'], set(scope.CHECKS)),
-                 (['new-directory/file.md'], set(scope.CHECKS)),
-                 (['third-party/notice.md'], set(scope.CHECKS))]
+                 (['.github/workflows/security.yml'], EVERY_CHECK),
+                 (['new-directory/file.md'], EVERY_CHECK),
+                 (['third-party/notice.md'], EVERY_CHECK)]
         for paths, expected in cases:
             self.assertEqual({key for key in scope.CHECKS if scope.select(paths)[key]}, expected, paths)
-        self.assertTrue(all(scope.select(['app/src/main.ts'], main=True)[key] for key in scope.CHECKS))
+        result = scope.select(['app/src/main.ts'], main=True)
+        self.assertEqual({key for key in scope.CHECKS if result[key]}, EVERY_CHECK)
 
     def test_recording_inputs_select_the_helper_only_integration_tests(self):
         for path in ('probes/windows-capture/main.cpp', 'probes/windows-capture/CMakeLists.txt',
@@ -1015,6 +1069,14 @@ class SecurityPolicyTests(unittest.TestCase):
     def test_browser_covers_frontend_tests_for_mixed_pr_changes(self):
         result = scope.select(['app/src-tauri/src/generation.rs', 'app/src/main.tsx'])
         self.assertEqual({key for key in scope.CHECKS if result[key]}, {'browser', 'native'})
+
+    def test_full_and_main_plans_run_the_frontend_unit_tests_only_in_the_browser_job(self):
+        for result in (scope.select([], full=True), scope.select(['app/src/main.ts'], main=True),
+                       scope.select(['.github/workflows/security.yml'])):
+            self.assertEqual((result['browser'], result['frontend']), (True, False))
+        workflow = yaml.safe_load((release.ROOT / '.github/workflows/desktop-platform-build.yml').read_text(encoding='utf8'))
+        browser = {step.get('name'): step for step in workflow['jobs']['browser']['steps']}
+        self.assertIn('npm test', browser['Frontend lint, tests and build']['run'])
 
     def test_desktop_pr_selects_only_reviewed_subsets(self):
         css = 'app/src/transcript-groups.css'
@@ -1238,7 +1300,7 @@ class SecurityPolicyTests(unittest.TestCase):
             }):
                 scope.main()
             values = dict(line.split("=", 1) for line in output.read_text().splitlines())
-            self.assertTrue(all(values[key] == "true" for key in scope.CHECKS))
+            self.assertEqual({key for key in scope.CHECKS if values[key] == "true"}, EVERY_CHECK)
             self.assertEqual(json.loads(values["native_matrix"])["include"],
                              [{"os": os, "scope": "desktop"} for os in scope.NATIVE_OS])
             self.assertEqual(json.loads(values["browser_suites"]), [])
@@ -1296,7 +1358,7 @@ class RustSelectionScopeTests(unittest.TestCase):
 
     def test_unavailable_diff_and_planner_errors_leave_the_planned_jobs_alone(self):
         outputs, _ = self.run_scope(None)
-        self.assertTrue(all(outputs[key] for key in scope.CHECKS))
+        self.assertEqual({key for key in scope.CHECKS if outputs[key]}, EVERY_CHECK)
         self.assertEqual(outputs["rust_selection"]["selection"], "all")
         change = [("M", "crates/mon-processing/src/lib.rs")]
         with patch.object(rust_scope, "plan", side_effect=RecursionError("unexpected")):

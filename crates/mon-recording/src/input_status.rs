@@ -14,6 +14,8 @@ mod history_tests;
 pub mod journal;
 pub mod persistence;
 pub mod queue;
+#[cfg(test)]
+mod reason_tests;
 use history::History;
 const LIMIT: u64 = 64 * 1024;
 const SAFE: u64 = 9_007_199_254_740_991;
@@ -166,37 +168,40 @@ fn parse(bytes: &[u8], owner: &str) -> Result<Publication, String> {
     }
     Ok(p)
 }
+/// 入力が途切れた理由。録音と画面の一覧は input-reasons.json とテストで照合する。
+const MICROPHONE_REASONS: [&str; 11] = [
+    "identity_changed",
+    "device_changed",
+    "engine_changed",
+    "device_disconnected",
+    "identity_ambiguous",
+    "metadata_unavailable",
+    "permission_unavailable",
+    "restart_failed",
+    "format_changed",
+    "clock_changed",
+    "invalid_audio_data",
+];
+const SYSTEM_REASONS: [&str; 8] = [
+    "stream_stopped",
+    "application_unavailable",
+    "acquisition_timeout",
+    "permission_unavailable",
+    "restart_failed",
+    "format_changed",
+    "clock_changed",
+    "invalid_audio_data",
+];
 fn valid_input(m: &Input, input: &str) -> bool {
-    let reason_valid = m.reason.as_deref().is_none_or(|reason| {
-        if input == "microphone" {
-            matches!(
-                reason,
-                "identity_changed"
-                    | "device_changed"
-                    | "engine_changed"
-                    | "device_disconnected"
-                    | "identity_ambiguous"
-                    | "metadata_unavailable"
-                    | "permission_unavailable"
-                    | "restart_failed"
-                    | "format_changed"
-                    | "clock_changed"
-                    | "invalid_audio_data"
-            )
-        } else {
-            matches!(
-                reason,
-                "stream_stopped"
-                    | "application_unavailable"
-                    | "acquisition_timeout"
-                    | "permission_unavailable"
-                    | "restart_failed"
-                    | "format_changed"
-                    | "clock_changed"
-                    | "invalid_audio_data"
-            )
-        }
-    });
+    let reasons: &[&str] = if input == "microphone" {
+        &MICROPHONE_REASONS
+    } else {
+        &SYSTEM_REASONS
+    };
+    let reason_valid = m
+        .reason
+        .as_deref()
+        .is_none_or(|reason| reasons.contains(&reason));
     !(m.source_epoch > SAFE
         || m.interruptions > SAFE
         || !reason_valid
@@ -273,7 +278,13 @@ pub struct StatusReader {
     persistence: persistence::Reader,
     shared_telemetry: Option<(Instant, Snapshot)>,
     shared_persistence: Option<(Instant, persistence::Snapshot)>,
+    /// 最後に解析した `input-status.json`。実体・サイズ・更新日時が同じ間は読み直さない。
+    parsed: Option<(FileKey, Publication)>,
+    #[cfg(test)]
+    content_reads: u64,
 }
+/// 装置・ファイルID・サイズ・更新日時。
+type FileKey = (u64, u64, u64, std::time::SystemTime);
 impl StatusReader {
     pub fn pin(directory: &Path) -> Result<Self, String> {
         Ok(Self {
@@ -285,6 +296,9 @@ impl StatusReader {
             persistence: Default::default(),
             shared_telemetry: None,
             shared_persistence: None,
+            parsed: None,
+            #[cfg(test)]
+            content_reads: 0,
         })
     }
     pub fn persistence(&mut self, owner: &str) -> Result<persistence::Snapshot, String> {
@@ -331,7 +345,7 @@ impl StatusReader {
         let started = self.clock.instant();
         let file =
             mon_media::input_levels::open_capture_file_at(&self.directory, "input-status.json")?;
-        let before = mon_native::fs::metadata(&file).map_err(|e| e.to_string())?;
+        let before = mon_native::fs::state(&file).map_err(|e| e.to_string())?;
         if !before.is_file() || before.len() > LIMIT {
             return Err("入力状態のファイルが不正です".into());
         }
@@ -340,25 +354,45 @@ impl StatusReader {
         let age = now
             .duration_since(modified)
             .map_err(|_| "入力状態の時計が逆行しました")?;
-        let mut bytes = Vec::new();
-        (&file)
-            .take(LIMIT + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?;
-        let after = mon_native::fs::metadata(&file).map_err(|e| e.to_string())?;
-        if before.len() != after.len() || modified != after.modified().map_err(|e| e.to_string())? {
-            return Err("入力状態が読込み中に変更されました".into());
-        }
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
-        if before.nlink() != 1
-            || after.nlink() != 1
-            || before.dev() != after.dev()
-            || before.ino() != after.ino()
-        {
+        if before.nlink() != 1 {
             return Err("入力状態の実体が不正です".into());
         }
-        let p = parse(&bytes, owner)?;
+        let key = (before.dev(), before.ino(), before.len(), modified);
+        // 書く側は置き換えで公開するため、内容が変われば実体が変わる。
+        let unchanged = self
+            .parsed
+            .as_ref()
+            .filter(|(seen, p)| *seen == key && p.owner_id == owner)
+            .map(|(_, p)| p.clone());
+        let p = match unchanged {
+            Some(p) => p,
+            None => {
+                #[cfg(test)]
+                {
+                    self.content_reads += 1;
+                }
+                let mut bytes = Vec::new();
+                (&file)
+                    .take(LIMIT + 1)
+                    .read_to_end(&mut bytes)
+                    .map_err(|e| e.to_string())?;
+                let after = mon_native::fs::state(&file).map_err(|e| e.to_string())?;
+                if before.len() != after.len()
+                    || modified != after.modified().map_err(|e| e.to_string())?
+                {
+                    return Err("入力状態が読込み中に変更されました".into());
+                }
+                if after.nlink() != 1 || before.dev() != after.dev() || before.ino() != after.ino()
+                {
+                    return Err("入力状態の実体が不正です".into());
+                }
+                let p = parse(&bytes, owner)?;
+                self.parsed = Some((key, p.clone()));
+                p
+            }
+        };
         let mut age_ms = millis(age)?.saturating_add(millis(self.clock.elapsed(started))?);
         if let Some((previous, first_age, first_read, first_wall)) = &self.previous {
             if now < *first_wall {

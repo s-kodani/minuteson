@@ -278,7 +278,7 @@ pub fn reread_copied_analysis(
 ) -> AnalysisView {
     let mut db = storage.connection.lock().unwrap();
     let tx = db.transaction().unwrap();
-    let copied = minutes_input::copy_snapshot_with_update(
+    let copied = minutes_input::copy_snapshot(
         &tx,
         projected,
         payload,
@@ -287,11 +287,9 @@ pub fn reread_copied_analysis(
         None,
         &"c".repeat(64),
         None,
-        None,
-        None,
     )
     .unwrap();
-    analysis::read_analysis_content(&tx, meeting, &copied, "hash").unwrap()
+    analysis::read_analysis_content(&tx, meeting, copied.id(), "hash").unwrap()
 }
 
 #[cfg(any(unix, windows))]

@@ -205,9 +205,6 @@ fn retry_recording_recovery_blocking(
     // work. Acquire it only on a blocking worker so retry cannot stop the UI
     // thread that must finish that creation.
     crate::recorder::RecorderController::with_transition(window.app_handle(), || {
-        if window.label() != "main" {
-            return Err("音声の保存はメイン画面だけで再試行できます".into());
-        }
         if !window
             .state::<crate::startup_attention::Startup>()
             .ready_for_work()
@@ -260,12 +257,7 @@ fn retry_recording_recovery_blocking(
 pub(crate) fn get_recording_recovery(
     window: WebviewWindow,
 ) -> Result<Snapshot, mon_contracts::AppError> {
-    let result: Result<Snapshot, String> = (|| {
-        if window.label() != "main" {
-            return Err("録音の保存状態はメイン画面だけで確認できます".into());
-        }
-        Ok(window.state::<Recovery>().snapshot())
-    })();
+    let result: Result<Snapshot, String> = Ok(window.state::<Recovery>().snapshot());
     result
         .map_err(|message| mon_contracts::AppError::from_command("get_recording_recovery", message))
 }

@@ -6,11 +6,22 @@ use mon_models::engine::{embedding::ExtractorConfig, resident::Snapshot, sherpa:
 use rusqlite::{Transaction, TransactionBehavior};
 use std::collections::BTreeMap;
 
-fn working(
-    tx: &Transaction<'_>,
-    meeting: &str,
-) -> Result<(AnalysisView, Option<TranscriptDraft>, String), String> {
-    let (mut view, draft, title, created, started) = minutes_input::current_working(tx, meeting)?;
+type Working = (AnalysisView, Option<TranscriptDraft>, String);
+
+/// 中身を照合した現在版と、その編集状態のハッシュ。固定条件の作成と照合に使う。
+fn working(tx: &Transaction<'_>, meeting: &str) -> Result<Working, String> {
+    with_hash(minutes_input::current_working(tx, meeting)?)
+}
+
+fn with_hash(
+    (mut view, draft, title, created, started): (
+        AnalysisView,
+        Option<TranscriptDraft>,
+        String,
+        i64,
+        Option<i64>,
+    ),
+) -> Result<Working, String> {
     // Include the complete saved editor state, including its ID/version. A text
     // edit or an edit-and-undo must not authorize publication of an older job.
     let hash = jobs::hash_bytes(
@@ -366,7 +377,7 @@ impl Storage {
                 .as_u64()
                 .ok_or("更新件数がありません")? as usize
         };
-        let (view, draft, _, _, _) = minutes_input::current_working(&tx, &request.meeting_id)?;
+        let (view, draft, _, _, _) = minutes_input::stored_working(&tx, &request.meeting_id)?;
         Ok(Some(super::speaker_assignment_update::Reply {
             analysis: view,
             draft,
@@ -421,7 +432,8 @@ impl Storage {
                 .lock()
                 .map_err(|_| "DBロックを取得できません")?;
             let tx = db.transaction().map_err(|e| e.to_string())?;
-            let (view, _, _) = working(&tx, meeting)?;
+            // 対象の有無の下調べ。受付では中身を照合して読み直す。
+            let (view, _, _) = with_hash(minutes_input::stored_working(&tx, meeting)?)?;
             let known = transcription::known::read(&tx, meeting, &source)?;
             let (references, targets, excluded) = evidence(&tx, &view, &known, &source)?;
             mon_core::observation::detail(
@@ -454,7 +466,7 @@ impl Storage {
         if let Some(intent) = intent {
             // The completion plan and intent bind different hash domains.
             // Preserve both guards without comparing their SHA values directly.
-            let (_, _, intent_working_hash) = super::voice::working(&tx, meeting)?;
+            let (_, _, intent_working_hash) = super::voice::stored_working(&tx, meeting)?;
             intent.check(&tx, &view.id, &intent_working_hash)?;
         }
         let options = if let Some(intent) = intent {
@@ -575,8 +587,9 @@ impl Storage {
             return Err("話者補完の結果が固定条件と一致しません".into());
         }
         let updated = decisions.iter().filter(|d| d.speaker_id.is_some()).count();
+        // 現在版の中身は、上の check が同じトランザクションで照合している。
         let (mut source, draft, title, created, started) =
-            minutes_input::current_working(&tx, &spec.meeting_id)?;
+            minutes_input::stored_working(&tx, &spec.meeting_id)?;
         let payload = draft
             .as_ref()
             .map(|d| d.payload.clone())
@@ -663,7 +676,7 @@ impl Storage {
                 .map_err(|e| e.to_string())?;
                 Ok(())
             };
-            let id = minutes_input::copy_snapshot_with_update(
+            let copied = minutes_input::copy_snapshot_as(
                 &tx,
                 &source,
                 &payload,
@@ -672,9 +685,9 @@ impl Storage {
                 started,
                 &plan.working_hash,
                 None,
-                None,
-                Some(&update),
+                minutes_input::SnapshotUse::Published(&update),
             )?;
+            let id = copied.id().to_owned();
             transcript_consolidation::copy_voice_matches(&tx, &source, &id)?;
             tx.execute(
                 "DELETE FROM working_drafts WHERE meeting_id=?1 AND target_kind='transcript'",
@@ -700,7 +713,8 @@ impl Storage {
             .map_err(|e| e.to_string())?;
         tx.execute("INSERT INTO job_checkpoints(id,job_id,sequence,completed_units,checkpoint_json,checkpoint_hash,created_at) VALUES(?1,?2,?3,1,?4,?5,?6)",params![Uuid::new_v4().to_string(),job_id,sequence,text,jobs::checkpoint_hash(&job.spec_hash,1,&text),now_ms()?]).map_err(|e|e.to_string())?;
         tx.execute("UPDATE processing_jobs SET state='succeeded',completed_units=1,finished_at=?1,updated_at=?1 WHERE id=?2 AND state='running'",params![now_ms()?,job_id]).map_err(|e|e.to_string())?;
-        let (followup_view, _, followup_hash) = super::voice::working(&tx, &spec.meeting_id)?;
+        let (followup_view, _, followup_hash) =
+            super::voice::stored_working(&tx, &spec.meeting_id)?;
         let advanced=tx.execute("UPDATE post_analysis_intents SET phase='matching_pending',current_analysis_id=?1,working_hash=?2,updated_at=?3 WHERE completion_job_id=?4 AND phase='completion_enqueued'",params![followup_view.id,followup_hash,now_ms()?,job_id]).map_err(|e|e.to_string())?;
         if advanced == 0 {
             super::post_analysis::record_after_completion(&tx, spec, plan, &followup_view.id)?;

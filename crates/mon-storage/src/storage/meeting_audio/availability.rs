@@ -59,12 +59,8 @@ impl Source {
         let mut query = db
             .prepare(&format!(
                 "SELECT a.meeting_id,f.id,f.relative_path,f.size_bytes,f.content_hash
-             FROM meeting_audio_commits a
-             JOIN audio_tracks t ON t.id=a.track_id AND t.meeting_id=a.meeting_id
-             JOIN audio_chunks c ON c.track_id=t.id AND c.meeting_id=t.meeting_id
-             JOIN file_assets f ON f.id=c.file_asset_id AND f.meeting_id=c.meeting_id
-             WHERE a.phase IN ('committed','cleaned') AND t.kind='processed' AND t.format='wav'
-             AND t.state='ready' AND c.state='ready' AND f.state='ready'{unreserved}"
+             FROM {CANONICAL_ROWS}
+             WHERE {PUBLISHED} AND {READY}{unreserved}"
             ))
             .map_err(|error| error.to_string())?;
         let rows = query
@@ -101,14 +97,12 @@ impl Source {
             return Ok(false);
         }
         db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM meeting_audio_commits a
-             JOIN audio_tracks t ON t.id=a.track_id AND t.meeting_id=a.meeting_id
-             JOIN audio_chunks c ON c.track_id=t.id AND c.meeting_id=t.meeting_id
-             JOIN file_assets f ON f.id=c.file_asset_id AND f.meeting_id=c.meeting_id
+            &format!(
+                "SELECT EXISTS(SELECT 1 FROM {CANONICAL_ROWS}
              WHERE f.id=?1 AND a.meeting_id=?2 AND f.relative_path=?3
              AND f.size_bytes=?4 AND f.content_hash=?5
-             AND a.phase IN ('committed','cleaned') AND t.kind='processed' AND t.format='wav'
-             AND t.state='ready' AND c.state='ready' AND f.state='ready')",
+             AND {PUBLISHED} AND {READY})"
+            ),
             params![
                 self.asset,
                 self.meeting,

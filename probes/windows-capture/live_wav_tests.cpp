@@ -122,7 +122,7 @@ static void storage_time_pressure_keeps_the_generation_open(const fs::path& fixt
   });
   feed(recording,pending,4);recording.wait();
   std::array<product::PacketQueue,2> queues;
-  for(unsigned lane=0;lane<2;++lane)queues[lane].attach_storage(pending,lane,true);
+  for(unsigned lane=0;lane<2;++lane)queues[lane].attach_storage(pending,lane);
   constexpr std::int64_t base=5000000000LL,step=10000000LL;
   std::vector<std::int16_t> pcm(160,3000);
   auto enqueue=[&](unsigned lane,std::int64_t start){
@@ -345,6 +345,79 @@ static void slow_storage_keeps_dsp_independent(){
   {std::lock_guard lock(mutex);released=true;changed.notify_all();}
   recording.finish();
   const auto done=pending->snapshot();require(!done.frames[0]&&!done.frames[1]&&!done.bytes&&!done.jobs,"durable WAV did not release storage credits");
+}
+
+// The session's two lanes and native ingress with a blocked disk: acquisition
+// keeps draining, stop is not held back, and nothing is advertised or released
+// until the disk has saved it.
+static void gated_disk_keeps_lanes_draining(unsigned seconds){
+  struct Reader final:product::CaptureReader{void stop()override{}};
+  Directory directory;auto pending=std::make_shared<product::StoragePending>();
+  std::mutex mutex;std::condition_variable changed;bool entered=false,released=false;
+  auto recording=std::make_shared<product::LiveWav>(directory.path,recording_owner,pending,[&](const char* stage,std::uint64_t){
+    if(std::string_view(stage)!="pcm_write")return;
+    std::unique_lock lock(mutex);if(released)return;entered=true;changed.notify_all();
+    if(!changed.wait_for(lock,std::chrono::seconds(30),[&]{return released;}))throw std::runtime_error("test disk gate timed out");
+  });
+  product::Lane microphone(directory.path/L"microphone.wav",1),system(directory.path/L"system.wav",2);
+  microphone.wav=std::make_unique<product::WavInput>(microphone.path,0,1,recording);
+  system.wav=std::make_unique<product::WavInput>(system.path,1,2,recording);
+  auto adopt=[](product::Lane& lane){product::PreparedInput input;input.reader=std::make_unique<Reader>();input.matching_position_rate=true;lane.adopt(std::move(input));};
+  adopt(microphone);adopt(system);
+  std::vector<std::int16_t> expected;VoicePCM reference(48000,1);
+  std::uint64_t source=0;constexpr std::uint64_t origin=100000000ULL;
+  for(unsigned packet=0;packet<seconds*100;++packet){
+    const UINT32 count=packet%2?481:479;
+    std::vector<float> mono(count),stereo(count*2);
+    for(unsigned i=0;i<count;++i){mono[i]=float(std::sin(double(source+i)*0.017)*0.5);stereo[i*2]=stereo[i*2+1]=mono[i];}
+    const auto start=origin+source*10000000/48000,end=origin+(source+count)*10000000/48000;
+    reference.push(mono.data(),mono.size(),start*100,end*100,[&](const auto* pcm,auto n,auto,auto){expected.insert(expected.end(),pcm,pcm+n);});
+    for(auto* lane:{&microphone,&system}){
+      product::CapturePacket input;input.frames=count;input.time=start;input.arrival=end;input.position=source;
+      input.samples=lane==&microphone?mono:stereo;lane->reader->queue.push(std::move(input));lane->pump();
+    }
+    const auto through=std::min(microphone.wav->normalized_through(),system.wav->normalized_through());
+    recording->advance(0,through);recording->advance(1,through);recording->drain(through);
+    source+=count;
+  }
+  reference.finish([&](const auto* pcm,auto n,auto,auto){expected.insert(expected.end(),pcm,pcm+n);});
+  const auto snapshot=pending->snapshot();
+  require(snapshot.frames[0]==source&&snapshot.frames[1]==source,"blocked disk released unsaved source audio");
+  require(snapshot.bytes<mon_capture_limit(11)&&snapshot.jobs<=seconds/4+1,"compact jobs or active buffers escaped their memory budget");
+  require(microphone.reader->queue.peak()<=481&&system.reader->queue.peak()<=481,"slow disk stopped draining native ingress");
+  require(microphone.level()["state"]=="measured"&&system.level()["state"]=="measured","slow disk blocked input observations");
+  require(recording->status()["frames"]==0,"unsaved audio advertised as durable");
+  const auto before=GetTickCount64();microphone.close();system.close();
+  const auto closed=static_cast<std::int64_t>((origin+source*10000000/48000)*100);
+  recording->advance(0,closed);recording->advance(1,closed);recording->drain(closed);
+  require(GetTickCount64()-before<1000,"disk gate blocked native stop or converter tail drain");
+  // Finishing queues the tail and waits for the disk.
+  std::exception_ptr failure;
+  std::thread finisher([&]{try{recording->finish();}catch(...){failure=std::current_exception();}});
+  bool reached=false;
+  {std::unique_lock lock(mutex);reached=changed.wait_for(lock,std::chrono::seconds(5),[&]{return entered;});}
+  const auto open=recording->status()["producerClosed"]==false;
+  {std::lock_guard lock(mutex);released=true;changed.notify_all();}
+  finisher.join();if(failure)std::rethrow_exception(failure);
+  require(reached,"disk worker never entered gate");
+  require(open,"producer closed before queued PCM persisted");
+  const auto done=pending->snapshot();require(!done.frames[0]&&!done.frames[1]&&!done.bytes&&!done.jobs,"durable commit failed to release all reservations");
+  const auto last=verify_pressure_prefix(directory,expected.size());
+  require(last["coverageFrames"].size()==2,"final checkpoint lost per-input coverage");
+  std::array<std::uint64_t,2> covered{};
+  for(unsigned i=1;i<=recording->published_checkpoints();++i){
+    std::ostringstream name;name<<"wav-"<<std::setw(8)<<std::setfill('0')<<i<<".json";
+    const auto receipt=json(directory.path/product::wide(name.str()));
+    for(unsigned lane=0;lane<2;++lane)covered[lane]+=receipt["coverageFrames"][lane].get<std::uint64_t>();
+  }
+  require(covered[0]==expected.size()&&covered[1]==expected.size(),"converter output frame count changed");
+  // The mixer's alignment filter differs from the converter alone only at the
+  // two ends of the recording; every other frame must be the accepted audio.
+  constexpr std::size_t edge=32*2;
+  const auto saved=bytes(directory.path/L"recording.wav");
+  require(saved.size()==80+expected.size()*2
+    &&std::equal(saved.begin()+80+edge,saved.end()-edge,reinterpret_cast<const BYTE*>(expected.data())+edge),"queued storage changed accepted PCM");
+  require(!fs::exists(microphone.path)&&!fs::exists(system.path),"product recording still writes duplicate per-input audio");
 }
 
 static void failed_checkpoint_preserves_prior_prefix(const char* fault){
@@ -1700,6 +1773,7 @@ int wmain(int argc,wchar_t** argv){try{
   WavInput test(test_directory.path/L"microphone.wav",0,1);test.append(microphone.data(),480,origin,origin+100000,false,0);test.finish();
   const auto test_audio=bytes(test_directory.path/L"microphone.wav");require(test_audio.size()==80+160*2&&test_audio[0]=='R',"five-second lane did not write compact WAV");
   slow_storage_keeps_dsp_independent();
+  for(unsigned seconds:{4,20,100})gated_disk_keeps_lanes_draining(seconds);
   unproven_stop_commits_the_accepted_tail();
   auxiliary_clock_capacity_does_not_reject_shared_pcm();
   endpoint_pressure_preserves_live_wav_checkpoint();

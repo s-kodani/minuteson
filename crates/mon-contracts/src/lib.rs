@@ -2,6 +2,26 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+mod command_table;
+pub use command_table::command_policy;
+
+/// command_registry.json の分類。画面ごとの受付と失敗の分類は、ここだけを見る。
+#[derive(Clone, Copy, Debug)]
+pub struct CommandPolicy {
+    pub roles: &'static [&'static str],
+    /// 保存データを変えない呼び出し。失敗は画面がそのまま再試行できる。
+    pub read: bool,
+    /// 保存先の確認が必要で、閲覧だけを許している間も受け付ける。
+    pub while_read_only: bool,
+    pub during_reset: bool,
+    pub during_salvage: bool,
+}
+impl CommandPolicy {
+    pub fn permits(&self, role: &str) -> bool {
+        self.roles.contains(&role)
+    }
+}
+
 macro_rules! wire_enum {
     ($name:ident { $($variant:ident => $wire:literal),+ $(,)? }) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -30,12 +50,74 @@ wire_enum!(JobKind {
     Transcription => "transcription", Diarization => "diarization", MinutesGeneration => "minutes_generation",
     VoiceRegistration => "voice_registration", VoiceMatching => "voice_matching", SpeakerCompletion => "speaker_completion"
 });
+// Each property matches every kind, so that a kind that is added does not
+// compile until it answers all of them. SQL builds its lists from these.
 impl JobKind {
     pub const fn needs_audio(self) -> bool {
-        !matches!(self, Self::MinutesGeneration)
+        match self {
+            Self::MinutesGeneration => false,
+            Self::Transcription
+            | Self::Diarization
+            | Self::VoiceRegistration
+            | Self::VoiceMatching
+            | Self::SpeakerCompletion => true,
+        }
     }
     pub const fn needs_analysis(self) -> bool {
-        !matches!(self, Self::Transcription)
+        match self {
+            Self::Transcription => false,
+            Self::Diarization
+            | Self::MinutesGeneration
+            | Self::VoiceRegistration
+            | Self::VoiceMatching
+            | Self::SpeakerCompletion => true,
+        }
+    }
+    /// Its result is a new revision of the transcript.
+    pub const fn revises_transcript(self) -> bool {
+        match self {
+            Self::Transcription | Self::Diarization => true,
+            Self::MinutesGeneration
+            | Self::VoiceRegistration
+            | Self::VoiceMatching
+            | Self::SpeakerCompletion => false,
+        }
+    }
+    /// It reads or applies voice features.
+    pub const fn uses_voices(self) -> bool {
+        match self {
+            Self::VoiceRegistration | Self::VoiceMatching | Self::SpeakerCompletion => true,
+            Self::Transcription | Self::Diarization | Self::MinutesGeneration => false,
+        }
+    }
+    /// The files that it worked with are removed once it has ended.
+    pub const fn cleans_up_work_files(self) -> bool {
+        match self {
+            Self::Transcription | Self::Diarization | Self::MinutesGeneration => true,
+            Self::VoiceRegistration | Self::VoiceMatching | Self::SpeakerCompletion => false,
+        }
+    }
+    /// The app queues it by itself after a speaker separation.
+    pub const fn follows_diarization(self) -> bool {
+        match self {
+            Self::VoiceMatching | Self::SpeakerCompletion => true,
+            Self::Transcription
+            | Self::Diarization
+            | Self::MinutesGeneration
+            | Self::VoiceRegistration => false,
+        }
+    }
+    /// While it runs, it reports finer progress than its completed units.
+    pub const fn reports_execution_progress(self) -> bool {
+        match self {
+            // Text generation reports through its own runtime events.
+            Self::MinutesGeneration => false,
+            Self::Transcription
+            | Self::Diarization
+            | Self::VoiceRegistration
+            | Self::VoiceMatching
+            | Self::SpeakerCompletion => true,
+        }
     }
     pub const fn parameter_path(self) -> &'static [&'static str] {
         match self {
@@ -65,6 +147,37 @@ impl JobKind {
     }
 }
 wire_enum!(JobState { Queued => "queued", Running => "running", Pausing => "pausing", Paused => "paused", Succeeded => "succeeded", Failed => "failed", Cancelled => "cancelled", Interrupted => "interrupted" });
+// A job that has not `ended` is unfinished: it is queued, running or can resume.
+impl JobState {
+    /// A worker runs it, or has yet to stop.
+    pub const fn executing(self) -> bool {
+        match self {
+            Self::Running | Self::Pausing => true,
+            Self::Queued
+            | Self::Paused
+            | Self::Succeeded
+            | Self::Failed
+            | Self::Cancelled
+            | Self::Interrupted => false,
+        }
+    }
+    /// It is waiting for a worker, running or paused.
+    pub const fn going(self) -> bool {
+        match self {
+            Self::Queued | Self::Running | Self::Pausing | Self::Paused => true,
+            Self::Succeeded | Self::Failed | Self::Cancelled | Self::Interrupted => false,
+        }
+    }
+    /// It will not run again. A retry is a new job.
+    pub const fn ended(self) -> bool {
+        match self {
+            Self::Succeeded | Self::Failed | Self::Cancelled => true,
+            Self::Queued | Self::Running | Self::Pausing | Self::Paused | Self::Interrupted => {
+                false
+            }
+        }
+    }
+}
 wire_enum!(PauseReason { User => "user", Recording => "recording", Exit => "exit" });
 wire_enum!(WindowRole { Main => "main", Recorder => "recorder", RecordingConfirmation => "recording-confirmation", StartupAttention => "startup-attention" });
 wire_enum!(Platform { Macos => "macos", Windows => "windows", Other => "other" });
@@ -179,9 +292,7 @@ impl AppError {
         }
     }
     pub fn from_command(command: &str, message: String) -> Self {
-        let read = command.starts_with("get_")
-            || command.starts_with("list_")
-            || command == "capture_available";
+        let read = command_policy(command).is_some_and(|policy| policy.read);
         Self {
             code: if read {
                 "read_failed"
@@ -320,6 +431,74 @@ mod tests {
             assert_eq!(unknown.code, "operation_result_unknown");
             assert_eq!(unknown.message, engine.to_string());
         }
+    }
+    #[test]
+    fn a_failed_read_is_retryable_whatever_the_command_is_called() {
+        for (command, disposition) in [
+            ("read_playback_chunk", RetryDisposition::Retry),
+            ("list_meetings", RetryDisposition::Retry),
+            ("save_ui_preferences", RetryDisposition::Reconcile),
+            ("get_something_unregistered", RetryDisposition::Reconcile),
+        ] {
+            let error = AppError::from_command(command, "失敗".into());
+            assert_eq!(error.retry_disposition, disposition, "{command}");
+        }
+    }
+    /// The lists that SQL and the screens are built from.
+    #[test]
+    fn each_property_of_a_job_holds_for_these_kinds_and_states() {
+        use JobKind::*;
+        let kinds = |keep: fn(JobKind) -> bool| -> Vec<JobKind> {
+            JobKind::ALL
+                .iter()
+                .copied()
+                .filter(|kind| keep(*kind))
+                .collect()
+        };
+        let all_but_minutes = [
+            Transcription,
+            Diarization,
+            VoiceRegistration,
+            VoiceMatching,
+            SpeakerCompletion,
+        ];
+        assert_eq!(kinds(JobKind::needs_audio), all_but_minutes);
+        assert_eq!(kinds(JobKind::needs_analysis), JobKind::ALL[1..]);
+        assert_eq!(
+            kinds(JobKind::revises_transcript),
+            [Transcription, Diarization]
+        );
+        assert_eq!(
+            kinds(JobKind::uses_voices),
+            [VoiceRegistration, VoiceMatching, SpeakerCompletion]
+        );
+        assert_eq!(
+            kinds(JobKind::cleans_up_work_files),
+            [Transcription, Diarization, MinutesGeneration]
+        );
+        assert_eq!(
+            kinds(JobKind::follows_diarization),
+            [VoiceMatching, SpeakerCompletion]
+        );
+        assert_eq!(kinds(JobKind::reports_execution_progress), all_but_minutes);
+
+        let states = |keep: fn(JobState) -> bool| -> Vec<JobState> {
+            JobState::ALL
+                .iter()
+                .copied()
+                .filter(|state| keep(*state))
+                .collect()
+        };
+        use JobState as S;
+        assert_eq!(states(JobState::executing), [S::Running, S::Pausing]);
+        assert_eq!(
+            states(JobState::going),
+            [S::Queued, S::Running, S::Pausing, S::Paused]
+        );
+        assert_eq!(
+            states(JobState::ended),
+            [S::Succeeded, S::Failed, S::Cancelled]
+        );
     }
     #[test]
     fn wire_values_roundtrip_and_unknown_values_fail() {

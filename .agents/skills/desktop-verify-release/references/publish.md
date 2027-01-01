@@ -6,6 +6,12 @@
 
 正式配布物を作るときは、許可された対象コミットの40桁の完全SHAを控え、Actionsの**Release candidate → Run workflow**でブランチに`main`を選んで`source_sha`に入力する。開始時のmainと入力が一致した実行の成功を確認し、サマリーから同じ成果物を取得して検証する。既存のMain build由来の候補や進行中の下書きは、記録済みのSHAと実行・成果物の識別子を維持して扱う。
 
+候補は、同じコミットのmainへのpushで始まるMain buildとMain security validationが終わってから起動する。候補の実行は、そのコミットの全件の検証と全セキュリティ検査を含むため、候補を作るコミットには手動のDesktop full validationを起動しない（1回で全ジョブ合計約130分かかり、macOSのrunnerも取り合う。#532）。手動の全件の検証が要るのは、次の場合だけ。
+
+- 候補を作らないコミットを確かめる（夜間の失敗を直した後など）。
+- QA版のインストーラーとMSIXを作れることを確かめる（候補はQAの構成を作らない）。
+- PRのブランチを全件で確かめる（`gh workflow run desktop-platform-build.yml --ref <ブランチ> -f suite=full`）。
+
 ## 下書きの前に確かめる
 
 リリースの下書きの前に、対象に近いコミットの夜間の full（Desktop full validation）が通っているかを確かめる。失敗していれば、原因を直してから候補を作る（#371）。

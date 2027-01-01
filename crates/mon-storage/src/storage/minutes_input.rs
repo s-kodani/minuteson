@@ -1,5 +1,6 @@
 use super::analysis::{AnalysisSpeaker, AnalysisUtterance, AnalysisView};
 use super::drafts::{draft_for_verified_body, merged_assignments, TranscriptDraftPayload};
+use super::revisions::VerifiedRevision;
 use super::*;
 use rusqlite::{Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -54,7 +55,8 @@ impl Storage {
             .lock()
             .map_err(|_| "DBロックを取得できません")?;
         let tx = db.transaction().map_err(|e| e.to_string())?;
-        let (mut analysis, draft, title, created, started) = current_working(&tx, meeting)?;
+        // 受付で照合して読み直し、作業内容のハッシュが同じことを確かめる。
+        let (mut analysis, draft, title, created, started) = stored_working(&tx, meeting)?;
         let payload = draft.map(|d| d.payload).unwrap_or_default();
         apply_edits(&mut analysis, &payload);
         let hash = working_hash(&tx, &analysis, &title, created, started, Some(&payload))?;
@@ -236,7 +238,7 @@ impl Storage {
         let provenance = draft
             .as_ref()
             .map(|d| json!({"id":d.id,"lockVersion":d.lock_version,"contentHash":d.content_hash}));
-        let id = copy_snapshot(
+        let copied = copy_snapshot(
             &tx,
             &source,
             &payload,
@@ -246,14 +248,9 @@ impl Storage {
             &working_hash,
             provenance,
         )?;
-        let hash: String = tx
-            .query_row(
-                "SELECT content_hash FROM analysis_revisions WHERE id = ?1",
-                params![id],
-                |r| r.get(0),
-            )
-            .map_err(|e| e.to_string())?;
-        let fixed = read_snapshot(&tx, &request.meeting_id, &id, &hash)?;
+        let id = copied.id().to_owned();
+        let hash = copied.hash().to_owned();
+        let fixed = read_snapshot(&tx, &request.meeting_id, &id, &hash, Some(&copied))?;
         let (generation_parameters, total_units) = make_generation(&fixed, &tx, None)?;
         let generation_parameters = bind_target(generation_parameters)?;
         if !generation_parameters.is_object() {
@@ -272,7 +269,6 @@ impl Storage {
             total_units,
         };
         let job = super::jobs::enqueue_in_transaction(&tx, &spec)?;
-        read_input(&tx, &spec)?;
         tx.commit().map_err(|e| e.to_string())?;
         mon_core::observation::job(&job);
         Ok(job)
@@ -329,26 +325,40 @@ pub(super) fn input_updated(
     )? != fixed.working_content_hash)
 }
 
-pub(super) fn current_working(
-    tx: &Transaction<'_>,
-    meeting: &str,
-) -> Result<
-    (
-        AnalysisView,
-        Option<TranscriptDraft>,
-        String,
-        i64,
-        Option<i64>,
-    ),
+/// 現在の確定版、下書き、会議名、作成日時、開始日時。
+type Working = (
+    AnalysisView,
+    Option<TranscriptDraft>,
     String,
-> {
-    let (id, hash, title, created_at, started_at): (String, String, String, i64, Option<i64>) = tx.query_row(
+    i64,
+    Option<i64>,
+);
+type Head = (String, String, String, i64, Option<i64>);
+
+fn working_head(tx: &Transaction<'_>, meeting: &str) -> Result<Head, String> {
+    Ok(tx.query_row(
         "SELECT a.id, a.content_hash, m.title, m.created_at, m.started_at_utc_ms FROM meetings m JOIN analysis_revisions a ON a.id = m.current_analysis_id AND a.meeting_id = m.id WHERE m.id = ?1 AND a.publication_state = 'committed'",
         params![meeting], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)),
-    ).optional().map_err(|e| e.to_string())?.ok_or("議事録には現在の確定済み文字起こしが必要です")?;
-    if super::revisions::analysis_content_hash(tx, &id)? != hash {
-        return Err("現在版の内容が変更されています".into());
-    }
+    ).optional().map_err(|e| e.to_string())?.ok_or("議事録には現在の確定済み文字起こしが必要です")?)
+}
+
+/// 中身を照合してから現在の確定版を読む。版を写す・固定する・確定する処理が使う。
+pub(super) fn current_working(tx: &Transaction<'_>, meeting: &str) -> Result<Working, String> {
+    let head = working_head(tx, meeting)?;
+    super::revisions::verify_revision(tx, &head.0, &head.1, "現在版の内容が変更されています")?;
+    read_working(tx, meeting, head)
+}
+
+/// 中身のハッシュを計算せずに現在の確定版を読む。表示と、確定の前の下調べに使う。
+pub(super) fn stored_working(tx: &Transaction<'_>, meeting: &str) -> Result<Working, String> {
+    read_working(tx, meeting, working_head(tx, meeting)?)
+}
+
+fn read_working(
+    tx: &Transaction<'_>,
+    meeting: &str,
+    (id, hash, title, created_at, started_at): Head,
+) -> Result<Working, String> {
     // A playback projection can remap a retired source track to the canonical
     // WAV. Generation hashes must retain the immutable stored track identity,
     // exactly as copy_snapshot and read_input do.
@@ -523,6 +533,15 @@ pub(super) fn lineage_map(
     rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
 }
 
+/// 版の写しの使い道。
+pub(super) enum SnapshotUse<'a> {
+    /// 処理の固定入力。利用者には見せず、由来を `analysis_input_snapshots` に残す。
+    Input,
+    /// 利用者に見える確定版。渡した処理で、写した行を書き換えてから確定する。
+    Published(&'a dyn Fn(&Transaction<'_>, &str) -> Result<(), String>),
+}
+
+/// 処理の固定入力にする写しを作る。
 pub(super) fn copy_snapshot(
     tx: &Transaction<'_>,
     source: &AnalysisView,
@@ -532,8 +551,8 @@ pub(super) fn copy_snapshot(
     started_at: Option<i64>,
     working_hash: &str,
     draft: Option<Value>,
-) -> Result<String, String> {
-    copy_snapshot_with_consolidation(
+) -> Result<VerifiedRevision, String> {
+    copy_snapshot_as(
         tx,
         source,
         payload,
@@ -542,11 +561,12 @@ pub(super) fn copy_snapshot(
         started_at,
         working_hash,
         draft,
-        None,
+        SnapshotUse::Input,
     )
 }
 
-pub(super) fn copy_snapshot_with_consolidation(
+/// `source` を照合して読んだ呼び出し元が、同じトランザクションで版を写す。
+pub(super) fn copy_snapshot_as(
     tx: &Transaction<'_>,
     source: &AnalysisView,
     payload: &TranscriptDraftPayload,
@@ -555,40 +575,8 @@ pub(super) fn copy_snapshot_with_consolidation(
     started_at: Option<i64>,
     working_hash: &str,
     draft: Option<Value>,
-    consolidation: Option<(
-        &super::transcript_consolidation::Request,
-        &[Vec<AnalysisUtterance>],
-    )>,
-) -> Result<String, String> {
-    copy_snapshot_with_update(
-        tx,
-        source,
-        payload,
-        title,
-        created_at,
-        started_at,
-        working_hash,
-        draft,
-        consolidation,
-        None,
-    )
-}
-
-pub(super) fn copy_snapshot_with_update(
-    tx: &Transaction<'_>,
-    source: &AnalysisView,
-    payload: &TranscriptDraftPayload,
-    title: &str,
-    created_at: i64,
-    started_at: Option<i64>,
-    working_hash: &str,
-    draft: Option<Value>,
-    consolidation: Option<(
-        &super::transcript_consolidation::Request,
-        &[Vec<AnalysisUtterance>],
-    )>,
-    update: Option<&dyn Fn(&Transaction<'_>, &str) -> Result<(), String>>,
-) -> Result<String, String> {
+    usage: SnapshotUse<'_>,
+) -> Result<VerifiedRevision, String> {
     let id = Uuid::new_v4().to_string();
     let now = now_ms()?;
     let (audio_hash, profile, config): (String,String,String) = tx.query_row("SELECT audio_manifest_hash, profile_snapshot_json, config_json FROM analysis_revisions WHERE id = ?1", params![source.id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|e| e.to_string())?;
@@ -752,25 +740,18 @@ pub(super) fn copy_snapshot_with_update(
             ])
             .map_err(|e| e.to_string())?;
     }
-    if let Some((request, groups)) = consolidation {
-        super::transcript_consolidation::consolidate_copied_rows(
-            tx, source, payload, &id, request, groups,
-        )?;
-    }
-    if let Some(update) = update {
-        update(tx, &id)?;
-    }
-    let hash = super::revisions::analysis_content_hash(tx, &id)?;
-    let state = if consolidation.is_some() || update.is_some() {
-        "committed"
-    } else {
-        "internal_snapshot"
+    let sealed = match usage {
+        SnapshotUse::Published(update) => {
+            update(tx, &id)?;
+            super::revisions::seal_revision(tx, &id, "committed")?
+        }
+        SnapshotUse::Input => {
+            let sealed = super::revisions::seal_revision(tx, &id, "internal_snapshot")?;
+            tx.execute("INSERT INTO analysis_input_snapshots (analysis_id,meeting_id,source_analysis_id,source_content_hash,source_draft_json,working_content_hash,meeting_title,meeting_created_at,meeting_started_at_utc_ms) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)", params![id,source.meeting_id,source.id,source.content_hash,draft.map(|d| d.to_string()),working_hash,title,created_at,started_at]).map_err(|e| e.to_string())?;
+            sealed
+        }
     };
-    tx.execute("UPDATE analysis_revisions SET content_hash = ?1, publication_state = ?3 WHERE id = ?2 AND publication_state = 'building'", params![hash,id,state]).map_err(|e| e.to_string())?;
-    if consolidation.is_none() && update.is_none() {
-        tx.execute("INSERT INTO analysis_input_snapshots (analysis_id,meeting_id,source_analysis_id,source_content_hash,source_draft_json,working_content_hash,meeting_title,meeting_created_at,meeting_started_at_utc_ms) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)", params![id,source.meeting_id,source.id,source.content_hash,draft.map(|d| d.to_string()),working_hash,title,created_at,started_at]).map_err(|e| e.to_string())?;
-    }
-    Ok(id)
+    Ok(sealed)
 }
 
 pub(super) fn read_input(tx: &Transaction<'_>, spec: &JobSpec) -> Result<MinutesInput, String> {
@@ -781,7 +762,7 @@ pub(super) fn read_input(tx: &Transaction<'_>, spec: &JobSpec) -> Result<Minutes
         .input_analysis_id
         .as_deref()
         .ok_or("固定入力版がありません")?;
-    read_snapshot(tx, &spec.meeting_id, id, &spec.input_hash)
+    read_snapshot(tx, &spec.meeting_id, id, &spec.input_hash, None)
 }
 
 pub(super) fn read_snapshot(
@@ -789,12 +770,15 @@ pub(super) fn read_snapshot(
     meeting_id: &str,
     id: &str,
     input_hash: &str,
+    copied: Option<&VerifiedRevision>,
 ) -> Result<MinutesInput, String> {
     let (hash,source,source_hash,draft,working,title,created_at,started_at,config): (String,String,String,Option<String>,String,String,i64,Option<i64>,String) = tx.query_row("SELECT a.content_hash,s.source_analysis_id,s.source_content_hash,s.source_draft_json,s.working_content_hash,s.meeting_title,s.meeting_created_at,s.meeting_started_at_utc_ms,a.config_json FROM analysis_input_snapshots s JOIN analysis_revisions a ON a.id = s.analysis_id AND a.meeting_id = s.meeting_id WHERE a.id = ?1 AND a.meeting_id = ?2 AND a.publication_state = 'internal_snapshot'", params![id,meeting_id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?))).optional().map_err(|e| e.to_string())?.ok_or("議事録の固定入力スナップショットがありません")?;
     if super::superseded_transcripts::removed(tx, id)? {
         return Err("この処理で使った文字起こしは、新しい文字起こしに置き換わったため残っていません。もう一度実行してください".into());
     }
-    if hash != input_hash || super::revisions::analysis_content_hash(tx, id)? != hash {
+    // 同じトランザクションで作った写しは、作るときに中身を読んでいる。
+    let verified = copied.is_some_and(|copied| copied.id() == id && copied.hash() == hash);
+    if hash != input_hash || !verified && super::revisions::analysis_content_hash(tx, id)? != hash {
         return Err("生成入力スナップショットが変更されています".into());
     }
     let config: Value = serde_json::from_str(&config).map_err(|e| e.to_string())?;

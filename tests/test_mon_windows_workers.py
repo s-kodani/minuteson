@@ -6,7 +6,9 @@ from pathlib import Path
 import sys
 import tarfile
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -175,6 +177,16 @@ class WorkerExtractionTests(unittest.TestCase):
             self.assertFalse((tree / 'tools/ui').exists())
             self.assertFalse((tree / 'ui').exists())
             self.assertTrue((target / '.complete').is_file())
+
+    def test_windows_and_macos_build_llama_with_the_same_settings(self):
+        with patch.object(workers.shared, 'native', SimpleNamespace(OPTIONS=[])):
+            macos = workers.shared.build_options('llama')
+        for windows in (workers.cmake_options(vulkan=False), workers.cmake_options(vulkan=True)):
+            self.assertEqual([option for option in windows if option.startswith('-DLLAMA_')],
+                             [option for option in macos if option.startswith('-DLLAMA_')])
+        self.assertIn('-DLLAMA_OPENSSL=OFF', macos)
+        # The settings are written in one place, so neither side can change them alone.
+        self.assertNotIn('-DLLAMA_', (ROOT / 'tools/mon_windows_workers.py').read_text(encoding='utf8'))
 
 
 if __name__ == '__main__':

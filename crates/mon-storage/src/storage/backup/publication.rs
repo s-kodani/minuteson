@@ -273,7 +273,8 @@ impl Storage {
         {
             return Err("保存先DBの表・索引・トリガーが信頼済み定義と一致しません".into());
         }
-        validate_database(&mut db, check)?;
+        // 復元は追加だけなので、既存のDB全体は検査しない。追加した後の参照・所有は
+        // 確定のトランザクションで確かめる。
         if let Some(registry) = &self.scratch {
             let operation: Option<String> = db
                 .query_row(
@@ -307,7 +308,6 @@ impl Storage {
         } else {
             Some(super::restored_audio::Seed::prepare(sealed, ids, check)?)
         };
-        ids.check_publication_destination(&tx, sealed.connection(), check)?;
         operations::validate_registry_addition(&tx, sealed.connection())?;
         let required = required_bytes(&tx, sealed, ids)?;
         if let Some((maximum_bytes, registry)) = confirmation {

@@ -288,11 +288,11 @@ pub(super) fn counts() -> BTreeMap<String, u32> {
             .unwrap_or_default()
     })
 }
-pub(super) fn kind() -> &'static str {
+pub(super) fn kind() -> resident::RequestKind {
     if PREFIX.with(|p| p.get()) {
-        "llama_prefix"
+        resident::RequestKind::LlamaPrefix
     } else {
-        "llama"
+        resident::RequestKind::Llama
     }
 }
 pub(super) fn packing() -> bool {
@@ -335,12 +335,6 @@ impl Counter {
             self.hits += 1;
             return Ok(*n);
         }
-        #[cfg(test)]
-        if self.synthetic {
-            let n = (system.chars().count() + prompt.chars().count() + 20) as u32;
-            self.cache.insert(key, n);
-            return Ok(n);
-        }
         if self.read_only {
             return Err("復元に必要なトークン算定記録がありません".into());
         }
@@ -349,6 +343,13 @@ impl Counter {
         }
         if system.len() + prompt.len() > super::llama::MAX_PROMPT_BYTES {
             return Err("トークン算定の入力上限です".into());
+        }
+        // 試験の数え方はワーカーの呼び出しだけを置き換え、上の上限は製品と同じく通す。
+        #[cfg(test)]
+        if self.synthetic {
+            let n = (system.chars().count() + prompt.chars().count() + 20) as u32;
+            self.cache.insert(key, n);
+            return Ok(n);
         }
         let dir = self.directory.path().join(self.calls.to_string());
         std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
@@ -379,8 +380,13 @@ impl Counter {
                 "--offline",
             ])
             .args(super::llama::model_arguments(&self.engine.model));
-        let mut run =
-            resident::Run::spawn(&mut cmd, "llama_tokenize", &dir, "count.json", "count.log")?;
+        let mut run = resident::Run::spawn(
+            &mut cmd,
+            resident::RequestKind::LlamaTokenize,
+            &dir,
+            "count.json",
+            "count.log",
+        )?;
         let started = Instant::now();
         loop {
             if let Some(status) = run.try_wait()? {

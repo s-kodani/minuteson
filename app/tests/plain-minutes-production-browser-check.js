@@ -161,7 +161,7 @@ async (page,capturePath) => {
     await modelNotice.getByRole("button", { name: "エラー通知を閉じる", exact: true }).click();
     await modelNotice.waitFor({ state: "detached" });
   }
-  await page.evaluate(() => { window.__mon.minutesInputsReadFailure = true; window.__mon.emitPlain("analysis-version-changed"); });
+  await page.evaluate(() => { window.__mon.minutesInputsReadFailure = true; window.__mon.emitPlain("analysis-version-changed"); window.__mon.emitPlain("analysis-records-changed"); });
   await panel().getByText(/文字起こし、生成設定、生成の進み具合を確認できませんでした/).waitFor();
   await page.screenshot({ path: capturePath("minutes-generation-inputs-unavailable.png") });
   await page.evaluate(() => {

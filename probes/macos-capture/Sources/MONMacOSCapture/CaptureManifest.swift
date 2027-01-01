@@ -28,7 +28,6 @@ struct TrackStats: Encodable {
   // Snapshot under the same policy lock. Never mix a newer event suffix with
   // an older current state, and do not add telemetry to the audio manifest.
   var inputEventHistory: InputEventHistory?
-  var rawSegments: RawSegmentStatus?
   var microphoneFlowTimeouts: Int?
   var clockAlignment: CapturePCMAlignment.Diagnostics?
 
@@ -36,7 +35,6 @@ struct TrackStats: Encodable {
     case callbackCount, frames, firstPresentationTimeSeconds, lastPresentationTimeSeconds
     case appendFailures, sampleRate, channels, clockSegments, clockFailure, auxiliaryClockFailure
     case microphoneRecovery, systemRecovery
-    case rawSegments
     case microphoneFlowTimeouts, clockAlignment
   }
 
@@ -45,14 +43,14 @@ struct TrackStats: Encodable {
   // Input loss may be recoverable, but a broken storage/clock contract is not.
   // This is derived from existing evidence, not a successful capture closure.
   var captureFailure: String? {
-    if let failure = rawSegments?.failure { return failure }
     if clockFailure != nil { return "capture_clock_failed" }
     if appendFailures > 0 { return "capture_audio_write_failed" }
     return nil
   }
 
-  func requireWritable(raw: RawSegmentStatus? = nil) throws {
-    if let failure = raw?.failure ?? captureFailure {
+  /// `storageFailure` は保存先だけが知る失敗（`RawRecordingSegments.failureDetail`）。
+  func requireWritable(storageFailure: String? = nil) throws {
+    if let failure = storageFailure ?? captureFailure {
       let detail = captureFailureDetail.map { " 原因: \($0)" } ?? ""
       throw ProbeError.capture(CaptureFailureGuide.message(failure) + detail)
     }
@@ -150,17 +148,6 @@ struct Manifest: Encodable {
   var observedCaptureEnd: CaptureEndMetadata? = nil
   var singleWav: SingleWavStatus? = nil
 
-  mutating func finalizeClock(_ clock: CaptureClockDomain) throws {
-    guard schemaVersion == 4 || schemaVersion == 5,
-      let micStart = microphone.firstCaptureNanoseconds,
-      let systemStart = system.firstCaptureNanoseconds
-    else { throw ProbeError.capture("both capture clocks are required for schema 2") }
-    let origin = min(micStart, systemStart)
-    try microphone.finishClock(originNanoseconds: origin)
-    try system.finishClock(originNanoseconds: origin)
-    captureClock = try clock.metadata(originNanoseconds: origin)
-  }
-
   mutating func finalizeTestClock(_ clock: CaptureClockDomain, window: CaptureTestWindow) throws {
     // The manifest still contains the snapshot published when the window
     // opened. Finalize against this same owned window's completion snapshot,
@@ -178,9 +165,8 @@ struct Manifest: Encodable {
     captureClock = try clock.metadata(originNanoseconds: origin)
   }
 
-  // A missing lane is explicit evidence, never a silent placeholder. The
-  // normal recording additionally requires its closed, empty raw producer.
-  private mutating func finishAvailableClocks(owner: String? = nil) throws -> Int64 {
+  // A missing lane is explicit evidence, never a silent placeholder.
+  mutating func finishAvailableClocks() throws -> Int64 {
     guard microphone.frames > 0 || system.frames > 0 else {
       throw ProbeError.capture("both audio inputs are empty")
     }
@@ -190,16 +176,6 @@ struct Manifest: Encodable {
         track.channels == nil, track.firstCaptureNanoseconds == nil,
         track.captureFailureDetail == nil
       else { throw ProbeError.capture("empty \(lane) track has inconsistent capture evidence") }
-      if let owner {
-        guard let raw = track.rawSegments, raw.ownerId == owner, raw.lane == lane,
-          raw.producerClosed, raw.sealedSegments == 0, raw.sealedFrames == 0,
-          raw.lastEntrySHA256 == nil, raw.failure == nil,
-          (lane == "system" ? track.systemRecovery?.state : track.microphoneRecovery?.state)
-            == "stopped"
-        else {
-          throw ProbeError.capture("unreceived \(lane) track has inconsistent closure evidence")
-        }
-      }
     }
     let starts = [microphone.firstCaptureNanoseconds, system.firstCaptureNanoseconds].compactMap {
       $0
@@ -222,59 +198,8 @@ struct Manifest: Encodable {
     return origin
   }
 
-  mutating func finalizeStoppedClock(
-    _ clock: CaptureClockDomain, microphoneClosure: CaptureClosure?, systemClosure: CaptureClosure?
-  ) throws {
-    guard schemaVersion == 4 || schemaVersion == 5, captureTest == nil,
-      let owner = recordingOwnerId, InputLevelReport.validOwner(owner),
-      let microphoneClosure, let systemClosure
-    else { throw ProbeError.capture("recording owner and both acquisition closures are required") }
-    let origin = try finishAvailableClocks(owner: schemaVersion == 4 ? owner : nil)
-    let (metadata, ending) = try clock.ending(
-      originNanoseconds: origin, microphone: microphoneClosure, system: systemClosure)
-    guard let micEnd = microphone.frames == 0 ? 0 : microphone.clockSegments?.last?.timelineEndUs,
-      let pcEnd = system.frames == 0 ? 0 : system.clockSegments?.last?.timelineEndUs
-    else { throw ProbeError.capture("saved PCM extends beyond its acquisition closure") }
-    // Like the Windows producer, a rebased lane has an estimated timeline.
-    // Native closure receipts remain mandatory; extend only that lane's logical
-    // endpoint to cover retained PCM, and disclose a conservative uncertainty.
-    let micClosed =
-      microphone.clockAlignment == nil
-      ? ending.microphoneClosedUs
-      : max(
-        micEnd, ending.microphoneClosedUs)
-    let pcClosed =
-      system.clockAlignment == nil
-      ? ending.systemClosedUs
-      : max(
-        pcEnd, ending.systemClosedUs)
-    guard micEnd <= micClosed, pcEnd <= pcClosed else {
-      throw ProbeError.capture("saved PCM extends beyond its acquisition closure")
-    }
-    let estimated = microphone.clockAlignment != nil || system.clockAlignment != nil
-    let end = max(micClosed, pcClosed)
-    guard end <= (9_007_199_254_740_991 - 1_000_000) / 1000 else {
-      throw ProbeError.capture("estimated capture timeline is outside precision bounds")
-    }
-    timingEstimated = estimated ? true : nil
-    observedCaptureEnd = estimated ? ending : nil
-    captureClock = CaptureClockMetadata(
-      originUtcMs: metadata.originUtcMs,
-      uncertaintyNs: estimated
-        ? max(metadata.uncertaintyNs, end * 1000 + 1_000_000) : metadata.uncertaintyNs)
-    captureEnd = CaptureEndMetadata(
-      microphoneClosedUs: micClosed, systemClosedUs: pcClosed, endUs: end)
-  }
-
   func encodedData() throws -> Data {
-    let segmented =
-      recordingOwnerId.map { owner in
-        InputLevelReport.validOwner(owner)
-          && microphone.rawSegments?.ownerId == owner
-          && microphone.rawSegments?.lane == "microphone"
-          && system.rawSegments?.ownerId == owner && system.rawSegments?.lane == "system"
-      } ?? false
-    let extended = (segmented && schemaVersion == 4) || schemaVersion == 5
+    let extended = schemaVersion == 5
     let encoder = JSONEncoder()
     encoder.outputFormatting = extended ? [.sortedKeys] : [.prettyPrinted, .sortedKeys]
     let original = try encoder.encode(self)

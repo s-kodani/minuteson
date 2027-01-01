@@ -1,6 +1,7 @@
 import { invoke, isTauri } from "./ipc.ts";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { isExecutingJobState } from "./job-states.ts";
 
 export interface MeetingDeletionBlocker { kind: string; reason: string; jobId: string | null }
 export interface MeetingDeletionAvailability { meetingId: string; available: boolean; audioDeleted: boolean | null; blockers: MeetingDeletionBlocker[] }
@@ -76,7 +77,7 @@ export function useMeetingDeletionAvailability(detailId: string | null, menuId: 
     if (menuId || confirmationMeetingId) {
       void listen<{ meetingId?: string; state?: string }>("analysis-job-changed", ({ payload }) => {
         if (disposed || !payload?.meetingId || !interactive.has(payload.meetingId) || !payload.state) return;
-        const running = ["running", "pausing"].includes(payload.state);
+        const running = isExecutingJobState(payload.state);
         if (jobStates.get(payload.meetingId) === running) return;
         jobStates.set(payload.meetingId, running);
         void read();

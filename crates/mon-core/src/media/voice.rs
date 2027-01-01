@@ -1,6 +1,7 @@
 //! Bounded, packet-independent speech PCM conversion. Native callers own IO;
 //! neither source files nor full decoded recordings are retained here.
 use super::resampling::Filter;
+use crate::capture::limits;
 use std::collections::VecDeque;
 
 pub const RATE: u32 = 16_000;
@@ -14,10 +15,6 @@ pub fn frames(input: u64, rate: u32) -> Option<u64> {
         .checked_add(u64::from(rate).checked_sub(1)?)?
         .checked_div(u64::from(rate))
 }
-
-/// Longest single silent run, in input frames (16 s at 48 kHz). Native callers
-/// fill longer capture gaps by finishing the converter and starting a new one.
-pub const MAX_SILENCE_FRAMES: usize = MAX_INPUT_FRAMES * 8;
 
 struct Span {
     // Rational source position in units of 1 / RATE input frames. After a
@@ -129,6 +126,9 @@ impl VoiceConverter {
     /// represents that time as missing or quiet. Real audio before the gap
     /// still ends with its exact filter tail, and real audio after it starts
     /// from the same filter state, as if the zeros had been captured.
+    ///
+    /// One run is at most `limits::MAX_SILENCE_NANOSECONDS` at the input rate;
+    /// native callers finish the converter and start a new one for longer gaps.
     pub fn push_silence(
         &mut self,
         frames: usize,
@@ -139,7 +139,8 @@ impl VoiceConverter {
         if self.failed
             || self.finished
             || frames == 0
-            || frames > MAX_SILENCE_FRAMES
+            || frames as u128 * 1_000_000_000
+                > u128::from(limits::MAX_SILENCE_NANOSECONDS) * u128::from(self.rate)
             || start < 0
             || end <= start
         {
@@ -617,8 +618,27 @@ mod tests {
         assert!(converter.push_silence(0, 0, 1, &mut write).is_err());
         let mut failing = VoiceConverter::new(48_000, 1).unwrap();
         assert!(failing
-            .push_silence(MAX_SILENCE_FRAMES + 1, 0, 1_000_000_000, &mut write)
+            .push_silence(16 * 48_000 + 1, 0, 1_000_000_000, &mut write)
             .is_err());
+    }
+
+    #[test]
+    fn one_silent_run_is_limited_to_sixteen_seconds_at_every_input_rate() {
+        for rate in [16_000u32, 44_100, 48_000, 96_000] {
+            let limit = rate as usize * 16;
+            let mut write = |_: &[i16], _, _| Ok(());
+            let mut converter = VoiceConverter::new(rate, 1).unwrap();
+            converter
+                .push_silence(limit, 0, 16_000_000_000, &mut write)
+                .unwrap();
+            let mut converter = VoiceConverter::new(rate, 1).unwrap();
+            assert!(
+                converter
+                    .push_silence(limit + 1, 0, 16_000_000_000, &mut write)
+                    .is_err(),
+                "{rate} Hz"
+            );
+        }
     }
 
     #[test]

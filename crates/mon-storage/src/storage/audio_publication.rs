@@ -93,7 +93,10 @@ impl Storage {
             super::deletion::audio::require_source(&db, meeting)?;
             super::meeting_audio::read(&db, meeting)?
         };
-        if existing.is_none() && !self.adopt_import_wav(meeting, cancelled, progress, imported)? {
+        let mut read_back = None;
+        if existing.is_none()
+            && !self.adopt_import_wav(meeting, cancelled, progress, imported, &mut read_back)?
+        {
             let plan = self.build_pending_meeting_wav(meeting, cancelled, progress)?;
             let source = {
                 let db = self
@@ -130,11 +133,17 @@ impl Storage {
         }
         mon_core::observation::stage_for("import", "import_cleaning_intermediates", None, "files");
         mon_core::observation::stage_for("recording_save", "cleaning_intermediates", None, "files");
+        let read_back = read_back.map(|audio| {
+            move || {
+                audio.require_unchanged(self, meeting)?;
+                self.canonical_audio_plan(meeting)
+            }
+        });
         cleanup::finish(
             self,
             meeting,
             resume && existing.is_some(),
-            verified,
+            verified.or(read_back.as_ref().map(|read_back| read_back as _)),
             cancelled,
         )?;
         self.clear_startup_diagnostic(meeting, "audio_recovery");

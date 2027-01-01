@@ -1,5 +1,6 @@
 #[cfg(test)]
 use crate::storage::now_ms;
+use crate::storage::work_states::work_in_progress;
 use rusqlite::{config::DbConfig, params, types::ValueRef, Connection};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -270,7 +271,7 @@ fn inspect_database(db: &Connection) -> Result<&'static KnownSchema, String> {
 }
 
 pub(super) fn stopped(db: &Connection) -> Result<(), String> {
-    let active: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE state IN ('running','pausing')) OR EXISTS(SELECT 1 FROM recording_sessions WHERE state IN ('preparing','recording','stopping')) OR EXISTS(SELECT 1 FROM audio_imports WHERE state IN ('copying','converting')) OR EXISTS(SELECT 1 FROM export_records WHERE state='writing') OR EXISTS(SELECT 1 FROM audio_tracks WHERE state='writing') OR EXISTS(SELECT 1 FROM analysis_revisions WHERE publication_state='building') OR EXISTS(SELECT 1 FROM model_packages WHERE state='preparing')", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    let active = work_in_progress(db, "model_packages")?;
     if active {
         Err("録音・解析・取り込み・準備・書き出しの停止完了後に削除を確認してください".into())
     } else {
@@ -293,7 +294,7 @@ fn stopped_for_meeting(db: &Connection, meeting: &str) -> Result<(), String> {
 // workers); all other active SQL work and unfinished CPU checks still block.
 #[cfg(any(unix, windows))]
 pub(super) fn stopped_for_model_consent(db: &Connection) -> Result<(), String> {
-    let active: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE state IN ('running','pausing')) OR EXISTS(SELECT 1 FROM recording_sessions WHERE state IN ('preparing','recording','stopping')) OR EXISTS(SELECT 1 FROM audio_imports WHERE state IN ('copying','converting')) OR EXISTS(SELECT 1 FROM export_records WHERE state='writing') OR EXISTS(SELECT 1 FROM audio_tracks WHERE state='writing') OR EXISTS(SELECT 1 FROM analysis_revisions WHERE publication_state='building') OR EXISTS(SELECT 1 FROM model_compatibility_checks WHERE state='preparing')", [], |r|r.get(0)).map_err(|e|e.to_string())?;
+    let active = work_in_progress(db, "model_compatibility_checks")?;
     if active {
         Err(
             "録音・解析・取り込み・互換性確認・書き出しの停止完了後にモデル削除を確認してください"
@@ -958,3 +959,5 @@ pub(super) fn finish_database_purge(
 
 #[cfg(test)]
 mod history_tests;
+#[cfg(all(test, any(unix, windows)))]
+mod work_state_tests;

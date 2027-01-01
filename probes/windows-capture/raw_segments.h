@@ -1,15 +1,7 @@
 #pragma once
-// Included inside namespace product. Four-second, bounded raw PCM commits use
-// exactly the portable v3 PCM16 receipt contract consumed by recording_segments.rs.
-std::string sha256_bytes(const BYTE* bytes,std::size_t size){
-  BCRYPT_ALG_HANDLE algorithm=nullptr;BCRYPT_HASH_HANDLE hash=nullptr;
-  if(BCryptOpenAlgorithmProvider(&algorithm,BCRYPT_SHA256_ALGORITHM,nullptr,0)<0)throw std::runtime_error("SHA256 provider unavailable");
-  struct Cleanup{BCRYPT_ALG_HANDLE a;BCRYPT_HASH_HANDLE* h;~Cleanup(){if(*h)BCryptDestroyHash(*h);BCryptCloseAlgorithmProvider(a,0);}} cleanup{algorithm,&hash};
-  if(BCryptCreateHash(algorithm,&hash,nullptr,0,nullptr,0,0)<0)throw std::runtime_error("SHA256 creation failed");
-  while(size){auto count=ULONG(std::min<std::size_t>(size,1<<20));if(BCryptHashData(hash,const_cast<BYTE*>(bytes),count,0)<0)throw std::runtime_error("SHA256 failed");bytes+=count;size-=count;}
-  BYTE digest[32];if(BCryptFinishHash(hash,digest,32,0)<0)throw std::runtime_error("SHA256 finalization failed");
-  constexpr char hex[]="0123456789abcdef";std::string result;for(auto byte:digest){result+=hex[byte>>4];result+=hex[byte&15];}return result;
-}
+// Test and measurement only: the product records one WAV (live_wav.h). This writes
+// the earlier four-second segments which recording_segments.rs still reads, so the
+// reader can be tested and measured. Included inside namespace product.
 void verify_raw_pcm(HANDLE file,const std::vector<BYTE>& expected){
   BY_HANDLE_FILE_INFORMATION before{},after{};LARGE_INTEGER size{},zero{};
   if(!GetFileInformationByHandle(file,&before)||before.nNumberOfLinks!=1
@@ -30,6 +22,7 @@ void verify_raw_pcm(HANDLE file,const std::vector<BYTE>& expected){
 }
 #include "raw_commit_worker.h"
 struct RawSegments {
+  static inline const std::size_t checkpoint_frames=mon_capture_limit(19);
   fs::path directory;std::string owner,lane;UINT32 channels;unsigned lane_index;
   std::uint64_t frames=0,saved_frames=0;
   MonRawPrefix prefix=mon_capture_prefix_empty(); // Planned, never advertised.
@@ -41,7 +34,7 @@ struct RawSegments {
   RawSegments(fs::path path,std::string id,std::string input,UINT32 count,std::shared_ptr<RawCommitWorker> disk)
     :directory(std::move(path)),owner(std::move(id)),lane(std::move(input)),channels(count),
      lane_index(lane=="microphone"?0:1),writer(std::move(disk)){
-    writer->pending()->active();pcm.reserve(64000*2+68);pcm.resize(68);
+    writer->pending()->active();pcm.reserve(checkpoint_frames*2+68);pcm.resize(68);
     // The session constructs both initial tips before native acquisition starts.
     atomic_json(directory/wide("raw-"+lane+".json"),prefix_tip(prefix,false));
   }
@@ -73,7 +66,7 @@ struct RawSegments {
     RawCommitJob job;job.directory=directory;job.lane=lane;job.lane_index=lane_index;job.audio_name=audio;
     job.receipt_name=name(prefix.segments+1,"json");job.receipt=encoded;
     job.tip.assign(reinterpret_cast<char*>(next_tip),tip_bytes);job.before=prefix;job.after=next;
-    job.source_end=source_end;job.state=committed;job.clocks=clock.parts;
+    job.source_end=source_end;job.state=committed;
     // Keep the assembler intact if admission fails. Body ownership moves only
     // after all preflight checks, with no full recording copy or file access.
     job.body=pcm;
@@ -84,8 +77,8 @@ struct RawSegments {
   void converted(const std::int16_t* samples,std::size_t count,std::int64_t start_ns,std::int64_t end_ns){
     const auto total=count;std::size_t offset=0;
     while(count){
-      if(clock.parts.size()>=126||frames==64000)seal();
-      const auto n=std::min<std::size_t>(count,64000-frames);
+      if(clock.parts.size()>=126||frames==checkpoint_frames)seal();
+      const auto n=std::min<std::size_t>(count,checkpoint_frames-frames);
       const auto start=std::uint64_t(start_ns+(end_ns-start_ns)*offset/total)/100;
       const auto end=std::uint64_t(start_ns+(end_ns-start_ns)*(offset+n)/total)/100;
       clock.append(frames,static_cast<std::uint32_t>(n),start,output_boundary,end);output_boundary=false;
@@ -93,7 +86,7 @@ struct RawSegments {
       frames+=n;saved_frames+=n;offset+=n;count-=n;samples+=n;
       converter_output_frames+=n;
       source_end=std::max(source_end,std::min(submitted_source_end,converter_source_base+converter_output_frames*3));
-      if(frames==64000)seal();
+      if(frames==checkpoint_frames)seal();
     }
   }
   void drain(){
@@ -119,10 +112,5 @@ struct RawSegments {
     job.before=job.after=prefix;job.source_end=source_end;job.state=committed;
     job.final=true;job.tip=prefix_tip(prefix,true).dump();
     writer->enqueue(std::move(job),false);active=false;
-  }
-  Json timeline(std::uint64_t origin)const{
-    Json result=Json::array();std::lock_guard lock(committed->mutex);
-    for(const auto& part:committed->clocks)result.push_back(Json{{"sourceFrameStart",part.first},{"sourceFrameEnd",part.first+part.frames},{"timelineStartUs",(part.start-origin)/10},{"timelineEndUs",(part.last_end-origin)/10},{"mappingJson","{\"schema_version\":1,\"method\":\"linear\"}"}});
-    return result;
   }
 };

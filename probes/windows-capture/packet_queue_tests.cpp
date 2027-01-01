@@ -60,6 +60,21 @@ int main(){
     require(!progress.observed_through(1),"old observation overtook newly accepted PCM");
     progress.pop();require(!progress.observed_through(2),"old observation authorized an unobserved sequence");
     progress.observe(3000);require(progress.observed_through(2)==3000,"latest drained observation missing");
+    { // Unsaved audio is bounded to 120 s per input, and so are compact buffers and jobs.
+      auto unsaved=std::make_shared<product::StoragePending>();
+      product::PacketQueue queue;product::CapturePacket preparation;preparation.frames=480;preparation.flags=2;queue.push(std::move(preparation));queue.attach_storage(unsaved,0);
+      require(queue.pop()->storage_end==480,"adoption did not charge preparation ingress");
+      unsaved->acquire(0,48000*120-480);
+      product::CapturePacket extra;extra.frames=1;extra.flags=2;queue.push(std::move(extra));
+      require(!queue.pending_frames()&&!queue.pop()&&unsaved->snapshot().frames[0]==48000*120,"120-second guard mutated accepted ingress");
+      product::StoragePending bytes_budget;for(unsigned i=0;i<64;++i)bytes_budget.active();bool refused=false;
+      try{bytes_budget.active();}catch(const std::exception&){refused=true;}
+      require(refused&&bytes_budget.snapshot().bytes==mon_capture_limit(11),"compact active-buffer byte cap failed");
+      product::StoragePending jobs_budget;jobs_budget.active();
+      for(unsigned i=1;i<4096;++i)jobs_budget.replace_active(1,true);
+      refused=false;try{jobs_budget.replace_active(1,true);}catch(const std::exception&){refused=true;}
+      require(refused&&jobs_budget.snapshot().jobs==4096,"compact job cap mutated queued/in-flight reservations");
+    }
     { // A durable writer failure must interrupt mixed-output backpressure.
       product::PacketQueue output;auto storage=std::make_shared<product::StoragePending>();output.attach_storage(storage,1);
       for(unsigned i=0;i<10;++i){product::CapturePacket full;full.frames=96000;full.flags=2;output.push(std::move(full));}

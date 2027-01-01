@@ -11,12 +11,10 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
   typealias Factory =
     @Sendable (SystemAudioRecorder, SystemAudioRecovery.Binding) async throws ->
     any SystemCaptureStream
-  private let outputURL: URL
   private let queue = CaptureQueue.make(label: "app.mon.capture.system", qos: CaptureQueue.delivery)
   private let lock = NSLock()
-  private let pcm: SystemPCMWriter
+  private let pcm: any SystemTrackWriter
   private var inputRetry = CaptureInputRetry()
-  private let recoversInputData: Bool
   private var stream: (any SystemCaptureStream)?
   private var streamToken: SystemAudioRecovery.Binding?
   private var streamEnded = false
@@ -41,7 +39,6 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
   private let mayContinue: @Sendable () -> Bool
   private let inputEventObserver: InputEventJournal.Observer?
   private let processFamily: CaptureProcessFamily?
-  private let rawSegments: RawRecordingSegments?
   private var unreceivedObservationQueued = false
   /// PC 音声の時刻を最後に進めた時点（PCM を渡したとき、または時刻だけを進めたとき）に
   /// 接続中だったかと、その取得の世代。
@@ -50,7 +47,7 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
   private(set) var targetBundleIdentifier: String?
 
   init(
-    outputURL: URL, clock: CaptureClockDomain? = nil, levelsEnabled: Bool = false,
+    writer: any SystemTrackWriter, clock: CaptureClockDomain? = nil, levelsEnabled: Bool = false,
     testWindow: CaptureTestWindow? = nil, retries: Bool = false,
     backend: String = "screencapturekit",
     factory: Factory? = nil, now: @escaping @Sendable () -> Int64? = PCMInputLevel.nowNanoseconds,
@@ -58,12 +55,9 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
       CaptureApplications.current,
     mayContinue: @escaping @Sendable () -> Bool = { true },
     inputEventObserver: InputEventJournal.Observer? = nil,
-    rawSegments: RawRecordingSegments? = nil,
     processFamily: CaptureProcessFamily? = nil
   ) {
-    self.outputURL = outputURL
-    self.pcm = SystemPCMWriter(outputURL: outputURL, rawSegments: rawSegments)
-    self.recoversInputData = retries && testWindow == nil && rawSegments != nil
+    self.pcm = writer
     self.clock = clock
     self.levelsEnabled = levelsEnabled
     self.testWindow = testWindow
@@ -75,7 +69,6 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
     self.mayContinue = mayContinue
     self.inputEventObserver = inputEventObserver
     self.processFamily = processFamily
-    self.rawSegments = rawSegments
   }
 
   private var applicationIdentity: CaptureApplicationIdentity?
@@ -84,7 +77,7 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
   {
     let policy = try SystemAudioRecovery(
       targetPID: targetPID, applicationIdentity: applicationIdentity, retries: retries,
-      observe: inputEventObserver, recoverFormatChanges: recoversInputData)
+      observe: inputEventObserver, recoverFormatChanges: retries)
     let token = try lock.withLock {
       guard recovery == nil, !stopping else {
         throw ProbeError.capture("system start is already owned")
@@ -108,7 +101,7 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
 
   func cancelInitialPreparation() {
     lock.withLock {
-      recovery?.interrupt("acquisition_timeout", unavailable: true)
+      recovery?.interrupt(.acquisitionTimeout, unavailable: true)
       pcm.invalidateLevels()
     }
   }
@@ -124,10 +117,10 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
     do { try requireIdentity(identity) } catch { throw AcquisitionError.applicationUnavailable }
   }
 
-  private func failureReason(_ error: Error) -> String {
-    if error is AcquisitionError { return "application_unavailable" }
-    if case ProbeError.permission = error { return "permission_unavailable" }
-    return "restart_failed"
+  private func failureReason(_ error: Error) -> SystemInterruption {
+    if error is AcquisitionError { return .applicationUnavailable }
+    if case ProbeError.permission = error { return .permissionUnavailable }
+    return .restartFailed
   }
 
   private func acquire(_ token: SystemAudioRecovery.Binding) async throws {
@@ -287,8 +280,10 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
     }
   }
 
+  /// 対象アプリの終了と PID の再利用は、ここ（制御ループ）とタップの監視で確かめる。
+  /// 音声パケットの経路は、その結果の回復状態だけを読む。
   func maintain() {
-    guard retries, mayContinue(),
+    guard mayContinue(),
       lock.withLock({
         !stopping && clockRecoveryRequest == nil && pcm.stats.captureFailure == nil
       })
@@ -296,11 +291,15 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
     if let identity = lock.withLock({ applicationIdentity }) {
       do { try requireIdentity(identity) } catch {
         lock.withLock {
-          recovery?.interrupt("application_unavailable", unavailable: true)
+          recovery?.interrupt(.applicationUnavailable, unavailable: true)
           pcm.invalidateLevels()
+          if !retries, testWindow == nil || testWindow?.accepting == true {
+            pcm.recordFailure(error)
+          }
         }
       }
     }
+    guard retries else { return }
     guard let now = now() else { return }
     lock.withLock {
       guard !stopping, let policy = recovery else { return }
@@ -311,12 +310,9 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
       }
       // A timed-out request retains operation ownership. Do not accumulate
       // simultaneous SCStreams, tasks or permission prompts on every poll.
-      let retirementOnly =
-        !recoversInputData && policy.status.reason == "format_changed" && stream != nil
       guard policy.status.state != "connected", recovery?.operation == nil,
         inputRetry.permits(now),
-        let token = try?
-          (retirementOnly ? recovery?.beginRetirement(at: now) : recovery?.begin(at: now))
+        let token = try? recovery?.begin(at: now)
       else { return }
       operationTask = Task { [self] in
         defer {
@@ -327,7 +323,6 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
         }
         do {
           try await retireStream()
-          if retirementOnly { return }
           try requireOwned(token)
           if let identity = lock.withLock({ applicationIdentity }) { try verifyIdentity(identity) }
           try await acquire(token)
@@ -341,7 +336,7 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
           }
           // Also owns the cleanup of a late start. A hanging cleanup remains
           // single-flight and can never activate a replacement source.
-          if !retirementOnly, lock.withLock({ streamToken == token }) {
+          if lock.withLock({ streamToken == token }) {
             try? await retireStream()
           }
         }
@@ -365,7 +360,7 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
       } else {
         inputRetry.failedAttempt(at: now() ?? 0)
       }
-      recovery?.interrupt("stream_stopped")
+      recovery?.interrupt(.streamStopped)
       pcm.invalidateLevels()
       if !retries, testWindow == nil || testWindow?.accepting == true { pcm.recordFailure(error) }
     }
@@ -394,7 +389,7 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
       guard retries, !stopping, clockRecoveryRequest == nil
       else { throw ProbeError.capture("system clock recovery is not available") }
       clockRecoveryRequest = request
-      recovery?.interrupt("clock_changed")
+      recovery?.interrupt(.clockChanged)
       pcm.invalidateLevels()
       operationTask?.cancel()
     }
@@ -552,7 +547,6 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
   var readyForPCM: Bool { lock.withLock { pcm.ready } }
 
   func observeUnreceived(at now: Int64) {
-    guard rawSegments != nil else { return }
     let work: (source: (any SystemCaptureStream)?, token: SystemAudioRecovery.Binding?)? =
       lock.withLock {
         guard !finished, !stopping, recovery?.operation == nil,
@@ -579,7 +573,7 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
         let quiet = connected && self.frontierWasConnected(epoch: epoch)
         let evidence: UnreceivedEvidence =
           !quiet ? .absent : (source?.playingOutput == true ? .playing : .silent)
-        if self.rawSegments?.observeUnreceived(at: now, evidence: evidence) == true {
+        if self.pcm.observeUnreceived(at: now, evidence: evidence) {
           self.frontierConnection = (connected, epoch)
         }
       }
@@ -627,16 +621,6 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
         throw CaptureInputFault.invalidPCM
       }
       if let testWindow, !testWindow.accepting { return }
-      if let identity = applicationIdentity {
-        do { try requireIdentity(identity) } catch {
-          recovery?.interrupt("application_unavailable", unavailable: true)
-          pcm.invalidateLevels()
-          if !retries, testWindow == nil || testWindow?.accepting == true {
-            pcm.recordFailure(error)
-          }
-          return
-        }
-      }
       var sampleBuffer = sampleBuffer
       var testObservation: CaptureClockObservation?
       if let testWindow {
@@ -661,7 +645,7 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
           presentation: sampleBuffer.presentationTimeStamp,
           clock: stream.synchronizationClock)
       if case .suspended = observation {
-        recovery?.interrupt("clock_changed")
+        recovery?.interrupt(.clockChanged)
         pcm.invalidateLevels()
         return
       }
@@ -672,20 +656,20 @@ final class SystemAudioRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @un
         continuesQuiet: connected && frontierWasConnected(epoch: token.epoch))
       frontierConnection = (connected, token.epoch)
       inputRetry.valid(at: now() ?? 0)
-    } catch SystemPCMWriter.AppendError.formatChanged {
-      if recoversInputData {
+    } catch SystemAppendError.formatChanged {
+      if retries {
         inputRetry.fault(.invalidFormat, at: now() ?? 0, input: "system")
-        recovery?.interrupt("invalid_audio_data", unavailable: true)
+        recovery?.interrupt(.invalidAudioData, unavailable: true)
         pcm.invalidateLevels()
         return
       }
-      recovery?.interrupt("format_changed", unavailable: true)
+      recovery?.interrupt(.formatChanged, unavailable: true)
       pcm.invalidateLevels()
       if !retries { pcm.recordFailure(ProbeError.capture("PC音声の保存中に音声形式が変わりました")) }
     } catch let fault as CaptureInputFault {
-      if recoversInputData {
+      if retries {
         inputRetry.fault(fault, at: now() ?? 0, input: "system")
-        recovery?.interrupt("invalid_audio_data", unavailable: true)
+        recovery?.interrupt(.invalidAudioData, unavailable: true)
         pcm.invalidateLevels()
       } else {
         pcm.recordFailure(fault)

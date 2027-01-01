@@ -1,8 +1,6 @@
 use super::{PlaybackInfo, PlaybackPreparations, PlaybackStore};
 use crate::capture_test;
-use crate::generation::commands::minutes_app;
 use crate::storage::{self, Storage};
-use crate::window_environment::require_main_window;
 use tauri::{Manager, State, WebviewWindow};
 
 #[tauri::command]
@@ -10,12 +8,9 @@ pub(crate) fn register_playback_preparation(
     window: WebviewWindow,
     preparation_id: String,
 ) -> Result<(), mon_contracts::AppError> {
-    let result: Result<(), String> = (|| {
-        require_main_window(&window, "Only the main window can prepare playback")?;
-        window
-            .state::<PlaybackPreparations>()
-            .reserve(&preparation_id)
-    })();
+    let result: Result<(), String> = window
+        .state::<PlaybackPreparations>()
+        .reserve(&preparation_id);
     result.map_err(|message| {
         mon_contracts::AppError::from_command("register_playback_preparation", message)
     })
@@ -26,15 +21,9 @@ pub(crate) fn cancel_playback_preparation(
     window: WebviewWindow,
     preparation_id: String,
 ) -> Result<(), mon_contracts::AppError> {
-    let result: Result<(), String> = (|| {
-        require_main_window(
-            &window,
-            "Only the main window can cancel playback preparation",
-        )?;
-        window
-            .state::<PlaybackPreparations>()
-            .cancel(&preparation_id, &window.state::<PlaybackStore>())
-    })();
+    let result: Result<(), String> = window
+        .state::<PlaybackPreparations>()
+        .cancel(&preparation_id, &window.state::<PlaybackStore>());
     result.map_err(|message| {
         mon_contracts::AppError::from_command("cancel_playback_preparation", message)
     })
@@ -46,15 +35,9 @@ pub(crate) fn finish_playback_preparation(
     preparation_id: String,
     playback_token: String,
 ) -> Result<(), mon_contracts::AppError> {
-    let result: Result<(), String> = (|| {
-        require_main_window(
-            &window,
-            "Only the main window can acknowledge playback preparation",
-        )?;
-        window
-            .state::<PlaybackPreparations>()
-            .acknowledge(&preparation_id, &playback_token)
-    })();
+    let result: Result<(), String> = window
+        .state::<PlaybackPreparations>()
+        .acknowledge(&preparation_id, &playback_token);
     result.map_err(|message| {
         mon_contracts::AppError::from_command("finish_playback_preparation", message)
     })
@@ -67,7 +50,6 @@ pub(crate) async fn prepare_meeting_playback(
     preparation_id: String,
 ) -> Result<PlaybackInfo, mon_contracts::AppError> {
     let result: Result<PlaybackInfo, String> = async move {
-        require_main_window(&window, "Only the main window can play audio")?;
         let app = window.app_handle().clone();
         let guard = app.state::<PlaybackPreparations>().claim(&preparation_id)?;
         tauri::async_runtime::spawn_blocking(move || {
@@ -110,19 +92,12 @@ pub(crate) async fn get_meeting_audio_summary(
     window: WebviewWindow,
     meeting_id: String,
 ) -> Result<storage::MeetingAudioSummary, mon_contracts::AppError> {
-    let result: Result<storage::MeetingAudioSummary, String> = async move {
-        let app = minutes_app(&window)?;
-        tauri::async_runtime::spawn_blocking(move || {
-            let summary = app.state::<Storage>().meeting_audio_summary(&meeting_id)?;
-            Ok(summary)
-        })
-        .await
-        .map_err(|e| e.to_string())?
-    }
-    .await;
-    result.map_err(|message| {
-        mon_contracts::AppError::from_command("get_meeting_audio_summary", message)
+    let app = window.app_handle().clone();
+    crate::command::blocking("get_meeting_audio_summary", move || {
+        let summary = app.state::<Storage>().meeting_audio_summary(&meeting_id)?;
+        Ok(summary)
     })
+    .await
 }
 
 #[tauri::command]
@@ -132,7 +107,7 @@ pub(crate) async fn prepare_markdown_interval_playback(
     preparation_id: String,
 ) -> Result<PlaybackInfo, mon_contracts::AppError> {
     let result: Result<PlaybackInfo, String> = async move {
-        let app = minutes_app(&window)?;
+        let app = window.app_handle().clone();
         let guard = app.state::<PlaybackPreparations>().claim(&preparation_id)?;
         tauri::async_runtime::spawn_blocking(move || {
             crate::internal_logs::observe(
@@ -178,7 +153,6 @@ pub(crate) async fn prepare_utterance_playback(
     preparation_id: String,
 ) -> Result<PlaybackInfo, mon_contracts::AppError> {
     let result: Result<PlaybackInfo, String> = async move {
-        require_main_window(&window, "Only the main window can play audio")?;
         let app = window.app_handle().clone();
         let guard = app.state::<PlaybackPreparations>().claim(&preparation_id)?;
         tauri::async_runtime::spawn_blocking(move || {
@@ -223,7 +197,6 @@ pub(crate) async fn prepare_draft_utterance_playback(
     preparation_id: String,
 ) -> Result<PlaybackInfo, mon_contracts::AppError> {
     let result: Result<PlaybackInfo, String> = async move {
-        require_main_window(&window, "Only the main window can play audio")?;
         let app = window.app_handle().clone();
         let guard = app.state::<PlaybackPreparations>().claim(&preparation_id)?;
         tauri::async_runtime::spawn_blocking(move || {
@@ -269,7 +242,6 @@ pub(crate) async fn read_playback_chunk(
     offset_frames: u64,
 ) -> Result<tauri::ipc::Response, mon_contracts::AppError> {
     let result: Result<tauri::ipc::Response, String> = async move {
-        require_main_window(&window, "Only the main window can play audio")?;
         let app = window.app_handle().clone();
         let bytes = tauri::async_runtime::spawn_blocking(move || {
             app.state::<PlaybackStore>().read(&token, offset_frames)
@@ -289,7 +261,6 @@ pub(crate) fn close_playback(
     token: String,
 ) -> Result<(), mon_contracts::AppError> {
     let result: Result<(), String> = (|| {
-        require_main_window(&window, "Only the main window can close playback")?;
         store.close(&token)?;
         window
             .state::<capture_test::CaptureTests>()

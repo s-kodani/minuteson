@@ -207,6 +207,7 @@ pub(super) fn validate_provenance(
     }
     let mut query=db.prepare("SELECT meeting_id,domain,entity_key,source_archive,source_scope,source_key,restore_batch FROM restore_provenance ORDER BY id").map_err(|e|e.to_string())?;
     let mut rows = query.query([]).map_err(|e| e.to_string())?;
+    let mut owned = std::collections::BTreeSet::new();
     while let Some(row) = rows.next().map_err(|e| e.to_string())? {
         check_cancelled(cancelled)?;
         let meeting: Option<String> = row.get(0).map_err(|e| e.to_string())?;
@@ -238,11 +239,25 @@ pub(super) fn validate_provenance(
         // relational entity, never let a different meeting's object masquerade
         // as this meeting's provenance. JSON-only/manual keys stay historical.
         if portable::TABLES.contains(&domain.as_str()) && domain != "meetings" {
-            let sql = super::restore_ids::owners_sql(&domain)?;
-            let owner:Option<Option<String>>=db.query_row(&format!("SELECT o.meeting_id FROM ({sql}) o JOIN \"{domain}\" d ON d.rowid=o.rowid WHERE d.id=?1"),params![entity],|r|r.get(0)).optional().map_err(|e|e.to_string())?;
-            if owner.is_some_and(|owner| owner != meeting) {
-                return Err("復元由来が別会議の対象を参照しています".into());
-            }
+            owned.insert(domain);
+        }
+    }
+    // 件数分の問い合わせをせず、表ごとに1回で調べる。CROSS JOINは由来の記録を
+    // 外側に固定し、対象を主キーとrowidで引く。
+    for domain in owned {
+        check_cancelled(cancelled)?;
+        #[cfg(test)]
+        super::counted::add(&super::counted::OWNER_QUERIES);
+        let sql = super::restore_ids::owners_sql(&domain)?;
+        let foreign: bool = db
+            .query_row(
+                &format!("SELECT EXISTS(SELECT 1 FROM restore_provenance p CROSS JOIN \"{domain}\" d ON d.id=p.entity_key CROSS JOIN ({sql}) o ON o.rowid=d.rowid WHERE p.domain=?1 AND o.meeting_id IS NOT p.meeting_id)"),
+                params![domain],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if foreign {
+            return Err("復元由来が別会議の対象を参照しています".into());
         }
     }
     check_cancelled(cancelled)

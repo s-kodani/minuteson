@@ -58,8 +58,6 @@ enum TapAudioProcesses {
 final class CoreAudioTapRecorder: @unchecked Sendable {
   private struct SendableBuffer: @unchecked Sendable {
     let value: AVAudioPCMBuffer
-    let observation: CaptureClockObservation?
-    let sourceFrame: Int64?
     let presentation: Double?
   }
 
@@ -76,19 +74,11 @@ final class CoreAudioTapRecorder: @unchecked Sendable {
   private var tornDown = false
   private var shutdownFailures: [String] = []
   private var stats = TrackStats()
-  private let clock: CaptureClockDomain?
   private let levelsEnabled: Bool
-  private let rawSegments: RawRecordingSegments?
 
-  init(
-    outputURL: URL, clock: CaptureClockDomain? = nil, levelsEnabled: Bool = false,
-    rawSegments: RawRecordingSegments? = nil
-  ) {
+  init(outputURL: URL, levelsEnabled: Bool = false) {
     self.outputURL = outputURL
-    self.clock = clock
     self.levelsEnabled = levelsEnabled
-    self.rawSegments = rawSegments
-    stats.clockCapacity = rawSegments == nil ? 1024 : CapturedClockMap.maximumTrackSegments
   }
 
   func start(targetPIDs: [pid_t]) throws {
@@ -121,11 +111,9 @@ final class CoreAudioTapRecorder: @unchecked Sendable {
       let streamDescription: AudioStreamBasicDescription = try propertyValue(
         tapID, kAudioTapPropertyFormat)
       let format = try CoreAudioTapSample.format(streamDescription)
-      if rawSegments == nil {
-        file = try AVAudioFile(
-          forWriting: outputURL, settings: format.settings,
-          commonFormat: .pcmFormatFloat32, interleaved: format.isInterleaved)
-      }
+      file = try AVAudioFile(
+        forWriting: outputURL, settings: format.settings,
+        commonFormat: .pcmFormatFloat32, interleaved: format.isInterleaved)
       lock.withLock {
         stats.sampleRate = format.sampleRate
         stats.channels = format.channelCount
@@ -151,29 +139,15 @@ final class CoreAudioTapRecorder: @unchecked Sendable {
     }
   }
 
-  func stopRecording() throws -> CaptureClosure {
-    guard everStarted else { throw ProbeError.capture("tap acquisition never started") }
-    let failures = tearDown(proveEnding: true)
-    guard failures.isEmpty, let captureClosure else {
-      throw ProbeError.capture(
-        failures.isEmpty
-          ? "tap acquisition has no proven closure" : failures.joined(separator: "; "))
-    }
-    return captureClosure
-  }
-
   func snapshot() -> TrackStats {
     lock.withLock {
       var result = stats
-      result.rawSegments = rawSegments?.snapshot()
       if result.captureFailure != nil { result.inputLevel.invalidate() }
-      return rawSegments?.applyingSavedAudio(to: result) ?? result
+      return result
     }
   }
 
-  private var captureClosure: CaptureClosure?
-
-  private func tearDown(proveEnding: Bool = false) -> [String] {
+  private func tearDown() -> [String] {
     if tornDown { return shutdownFailures }
     tornDown = true
     var failures: [String] = []
@@ -188,16 +162,6 @@ final class CoreAudioTapRecorder: @unchecked Sendable {
       self.ioProcID = nil
     }
     writeQueue.sync {}
-    do { try rawSegments?.finish() } catch {
-      failures.append("raw tap audio finalization failed")
-      lock.withLock { stats.appendFailures += 1 }
-    }
-    if proveEnding, failures.isEmpty, captureClosure == nil {
-      do {
-        guard let clock else { throw ProbeError.capture("tap capture clock is missing") }
-        captureClosure = try clock.close(.system)
-      } catch { failures.append(String(describing: error)) }
-    }
     lock.withLock { file = nil }
     if aggregateID != AudioObjectID(kAudioObjectUnknown) {
       let status = AudioHardwareDestroyAggregateDevice(aggregateID)
@@ -217,10 +181,7 @@ final class CoreAudioTapRecorder: @unchecked Sendable {
     inputData: UnsafePointer<AudioBufferList>, inputTime: UnsafePointer<AudioTimeStamp>,
     format: AVAudioFormat
   ) {
-    guard lock.withLock({ (try? stats.requireWritable(raw: rawSegments?.snapshot())) != nil })
-    else {
-      return
-    }
+    guard lock.withLock({ (try? stats.requireWritable()) != nil }) else { return }
     let receivedAt = levelsEnabled ? PCMInputLevel.nowNanoseconds() : nil
     let sources = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inputData))
     guard !sources.isEmpty, let first = sources.first, first.mData != nil else { return }
@@ -260,38 +221,23 @@ final class CoreAudioTapRecorder: @unchecked Sendable {
     let presentation: Double? =
       inputTime.pointee.mFlags.contains(.sampleTimeValid)
       ? inputTime.pointee.mSampleTime / format.sampleRate : nil
-    let rawFrame = inputTime.pointee.mSampleTime
-    let sourceFrame =
-      inputTime.pointee.mFlags.contains(.sampleTimeValid)
-      ? Int64(exactly: rawFrame) : nil
-    var observation = clock?.observe(
-      hostTicks: inputTime.pointee.mFlags.contains(.hostTimeValid)
-        ? inputTime.pointee.mHostTime : nil)
-    if clock != nil, inputTime.pointee.mFlags.contains(.sampleTimeValid), sourceFrame == nil {
-      observation = .invalid("tap source frame counter is not an exact integer")
-    }
     lock.withLock {
       stats.callbackCount += 1
       if levelsEnabled { stats.inputLevel.receive(buffer, at: receivedAt) }
     }
-    let queuedBuffer = SendableBuffer(
-      value: buffer, observation: observation, sourceFrame: sourceFrame,
-      presentation: presentation)
+    let queuedBuffer = SendableBuffer(value: buffer, presentation: presentation)
     writeQueue.async {
       defer { self.pendingBuffers.signal() }
       self.lock.withLock {
-        guard (try? self.stats.requireWritable(raw: self.rawSegments?.snapshot())) != nil else {
+        guard (try? self.stats.requireWritable()) != nil else {
           self.stats.inputLevel.invalidate()
           return
         }
         do {
-          guard self.file != nil || self.rawSegments != nil else {
+          guard let file = self.file else {
             throw ProbeError.capture("tap CAF writer is closed")
           }
-          try self.stats.prepareSavedClock(
-            queuedBuffer.observation, frames: Int64(queuedBuffer.value.frameLength),
-            sourceFrame: queuedBuffer.sourceFrame)
-          try self.file?.write(from: queuedBuffer.value)
+          try file.write(from: queuedBuffer.value)
           self.stats.frames += Int64(queuedBuffer.value.frameLength)
           if let presentation = queuedBuffer.presentation, presentation.isFinite {
             if self.stats.firstPresentationTimeSeconds == nil {
@@ -299,9 +245,6 @@ final class CoreAudioTapRecorder: @unchecked Sendable {
             }
             self.stats.lastPresentationTimeSeconds = presentation
           }
-          try self.rawSegments?.enqueue(
-            queuedBuffer.value, observation: queuedBuffer.observation,
-            sourceFrame: queuedBuffer.sourceFrame)
         } catch {
           self.stats.appendFailures += 1
           self.stats.inputLevel.invalidate()

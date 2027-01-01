@@ -1,6 +1,15 @@
 #pragma once
 // Included inside namespace product after the native ownership/durability API.
 // The session thread owns DSP; only this worker touches the recording file.
+std::string sha256_bytes(const BYTE* bytes,std::size_t size){
+  BCRYPT_ALG_HANDLE algorithm=nullptr;BCRYPT_HASH_HANDLE hash=nullptr;
+  if(BCryptOpenAlgorithmProvider(&algorithm,BCRYPT_SHA256_ALGORITHM,nullptr,0)<0)throw std::runtime_error("SHA256 provider unavailable");
+  struct Cleanup{BCRYPT_ALG_HANDLE a;BCRYPT_HASH_HANDLE* h;~Cleanup(){if(*h)BCryptDestroyHash(*h);BCryptCloseAlgorithmProvider(a,0);}} cleanup{algorithm,&hash};
+  if(BCryptCreateHash(algorithm,&hash,nullptr,0,nullptr,0,0)<0)throw std::runtime_error("SHA256 creation failed");
+  while(size){auto count=ULONG(std::min<std::size_t>(size,1<<20));if(BCryptHashData(hash,const_cast<BYTE*>(bytes),count,0)<0)throw std::runtime_error("SHA256 failed");bytes+=count;size-=count;}
+  BYTE digest[32];if(BCryptFinishHash(hash,digest,32,0)<0)throw std::runtime_error("SHA256 finalization failed");
+  constexpr char hex[]="0123456789abcdef";std::string result;for(auto byte:digest){result+=hex[byte>>4];result+=hex[byte&15];}return result;
+}
 class WavInputError : public std::runtime_error {
  public:
   const MonWavInputCode code;
@@ -21,6 +30,8 @@ class WavWriteError : public std::exception {
 };
 
 class LiveWav {
+  // One sealed block; shared with macOS.
+  static inline const std::size_t checkpoint_frames=static_cast<std::size_t>(mon_capture_limit(19));
  public:
   using Hook=std::function<void(const char*,std::uint64_t)>;
   // Whether the PC source which claimed quiet up to `frontier` is still the one
@@ -179,7 +190,7 @@ class LiveWav {
     static std::ptrdiff_t space(void* context)noexcept{
       auto& sink=*static_cast<Sink*>(context);
       try{
-        if(sink.self->reserve_output())return 64000-sink.self->pcm_.size()/2;
+        if(sink.self->reserve_output())return checkpoint_frames-sink.self->pcm_.size()/2;
         mon_capture_pressure(2,0,sink.self->mixed_through(),sink.self->mixed_through(),0);
         return 0;
       }catch(...){sink.error=std::current_exception();return -1;}
@@ -206,22 +217,15 @@ class LiveWav {
   }
   // Nothing played between a quiet frontier and the PC audio resuming after it:
   // advance quiet to that audio's start before the mixer admits it. The WAV is
-  // unchanged, since PC audio has no PCM there either way.
+  // unchanged, since PC audio has no PCM there either way. The source checks are
+  // ours; the clock and position checks are shared with macOS.
   void extend_quiet(std::size_t count,std::int64_t start,std::int64_t end,std::int64_t observed){
     const auto source=std::exchange(quiet_source_,{});
     const auto frontier=frontiers_[1];
-    if(!source||start<=frontier||static_cast<std::int64_t>(pending_->refused_through(1)*100)>frontier||!source(frontier))return;
-    // Input the mixer will discard entirely moves its frontier differently, so
-    // advancing to its start could change the WAV. These mirror the mixer's
-    // `push_recording`: its time, future-time and clock-ratio checks, and PCM
-    // wholly behind the mixed frontier. A capacity drop cannot be known here;
-    // it leaves the lane at this PCM's end either way.
-    const auto width=end-start,samples=static_cast<std::int64_t>(count),signal=samples*62500;
-    if(width<=0||end>observed+60000000000LL||signal>width*64||width>signal*64)return;
-    const auto mixed=mixed_through();
-    if(mixed>start&&(std::min(mixed-start,width)*samples+width-1)/width>=samples)return;
-    if(!mon_wav_mixer_advance_quiet(mixer_.get(),1,sequence_[1],start,true))throw WavInputError(MonWavOrder);
-    frontiers_[1]=start;
+    if(!source||static_cast<std::int64_t>(pending_->refused_through(1)*100)>frontier||!source(frontier))return;
+    const auto advanced=mon_wav_mixer_extend_quiet(mixer_.get(),sequence_[1],count,start,end,observed);
+    if(advanced<0)throw WavInputError(MonWavOrder);
+    if(advanced)frontiers_[1]=start;
   }
   bool finish_mixer(Sink& sink){
     return recording_started_?mon_wav_mixer_finish_recording(mixer_.get(),elapsed_ns(),&sink,Sink::write,Sink::omit)
@@ -231,17 +235,17 @@ class LiveWav {
     if(has_origin_&&origin_!=origin)throw std::logic_error("録音WAVの時刻原点が変更されました");
     origin_=origin;has_origin_=true;
     if(first!=planned_.frames+pcm_.size()/2)throw std::logic_error("録音WAVの音声順序が不正です");
-    while(count){require_output();const auto n=std::min<std::size_t>(count,64000-pcm_.size()/2);
+    while(count){require_output();const auto n=std::min<std::size_t>(count,checkpoint_frames-pcm_.size()/2);
       for(unsigned lane=0;lane<2;++lane)if(coverage&(1u<<lane))coverage_frames_[lane]+=n;
       if(!coverage){const auto start=planned_.frames+pcm_.size()/2;if(!missing_.empty()&&missing_.back().second==start)missing_.back().second=start+n;else missing_.emplace_back(start,start+n);}
-      const auto* bytes=reinterpret_cast<const BYTE*>(samples);pcm_.insert(pcm_.end(),bytes,bytes+n*2);samples+=n;count-=n;if(pcm_.size()==128000)seal();}
+      const auto* bytes=reinterpret_cast<const BYTE*>(samples);pcm_.insert(pcm_.end(),bytes,bytes+n*2);samples+=n;count-=n;if(pcm_.size()==checkpoint_frames*2)seal();}
   }
  public:
   LiveWav(fs::path directory,std::string owner,std::shared_ptr<StoragePending> pending,Hook hook={},
           std::optional<std::uint64_t> recording_started=std::nullopt)
     :directory_(std::move(directory)),owner_(std::move(owner)),mixer_(mon_wav_mixer_new(),mon_wav_mixer_free),
      pending_(std::move(pending)),recording_started_(recording_started),hook_(std::move(hook)){
-    if(!mixer_)throw std::runtime_error("WAV mixer unavailable");pending_->active();pcm_.reserve(128000);
+    if(!mixer_)throw std::runtime_error("WAV mixer unavailable");pending_->active();pcm_.reserve(checkpoint_frames*2);
     worker_=std::thread([this]{run();});std::unique_lock lock(mutex_);changed_.wait(lock,[&]{return ready_;});
     if(error_){auto error=error_;lock.unlock();stop();if(active_){pending_->abandon_active();active_=false;}mixer_.reset();std::rethrow_exception(error);}
   }
@@ -324,7 +328,7 @@ class WavInput {
   // bounds the work of one call. A longer hole is not worth bridging: the
   // converter's memory of the audio before it (a fraction of a millisecond)
   // no longer matters, so it is finished and restarted as before.
-  static constexpr std::size_t max_silence_fill_frames=768000;
+  static inline const std::size_t max_silence_fill_frames=static_cast<std::size_t>(mon_capture_limit(14)*48000/1000000000);
  private:
   fs::path path_;
   unsigned lane_;

@@ -36,7 +36,16 @@ fn sid_text(sid: PSID) -> Result<String, String> {
         )))
     }
 }
+/// このプロセスの利用者。実行中に変わらないため、一度だけ求める。
 pub fn current_sid() -> Result<String, String> {
+    static SID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    if let Some(sid) = SID.get() {
+        return Ok(sid.clone());
+    }
+    let sid = token_sid()?;
+    Ok(SID.get_or_init(|| sid).clone())
+}
+fn token_sid() -> Result<String, String> {
     let mut token = std::ptr::null_mut();
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
         return Err(std::io::Error::last_os_error().to_string());
@@ -109,7 +118,16 @@ const WRITE_RIGHTS: u32 = 0x2
     | 0x0200_0000
     | 0x1000_0000
     | 0x4000_0000;
+#[cfg(any(test, feature = "test-support"))]
+thread_local! { static ACCESS_CHECKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
+/// このスレッドで所有者とアクセス権を調べた回数。
+#[cfg(any(test, feature = "test-support"))]
+pub fn access_checks() -> u64 {
+    ACCESS_CHECKS.with(std::cell::Cell::get)
+}
 fn inspect(file: &File) -> Result<Access, String> {
+    #[cfg(any(test, feature = "test-support"))]
+    ACCESS_CHECKS.with(|count| count.set(count.get() + 1));
     let mut owner = std::ptr::null_mut();
     let mut dacl = std::ptr::null_mut();
     let mut sd = std::ptr::null_mut();

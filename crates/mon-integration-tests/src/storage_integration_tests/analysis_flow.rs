@@ -1,4 +1,5 @@
 use mon_processing::{analysis_flow, diarization, transcription};
+use mon_storage::storage::test_support::content_hashes;
 use mon_storage::storage::{
     analysis_flows::{
         regeneration::{Publication, SeparationRequest},
@@ -718,4 +719,32 @@ fn saved_speaker_counts_are_ignored_and_only_the_requested_count_reaches_diariza
     publish(&s, &s.ready_analysis_flows().unwrap()[0]).unwrap();
     assert_eq!(s.analysis_flow(&m).unwrap().unwrap().stage, "review");
     assert_eq!(s.diarization_preferences().unwrap().payload, before.payload);
+}
+
+/// 会議を開くときに読むもの。
+fn open_meeting(s: &Storage, meeting: &str) {
+    s.load_current_analysis_presentation(meeting)
+        .unwrap()
+        .unwrap();
+    s.load_transcript_draft(meeting).unwrap();
+    s.voice_context(meeting).unwrap();
+}
+
+// 解析版の内容全体のハッシュは、版を作るときと確定するときにだけ計算する。
+#[test]
+fn transcript_content_is_hashed_only_when_a_revision_is_created_or_published() {
+    let root = tempfile::tempdir().unwrap();
+    let (s, m) = fixture(root.path());
+    let before = content_hashes();
+    let output = transcribe_meeting(&s, &m);
+    // 候補の作成と、候補の公開の2回。
+    assert_eq!(content_hashes() - before, 2);
+    assert_eq!(s.load_current_analysis(&m).unwrap().unwrap().id, output);
+
+    // 会議を開くとき、「再生成」「話者分離」の確認画面の前は計算しない。
+    let before = content_hashes();
+    open_meeting(&s, &m);
+    s.regeneration_admission(&m).unwrap();
+    assert!(!s.speakers_separated(&m).unwrap());
+    assert_eq!(content_hashes() - before, 0);
 }

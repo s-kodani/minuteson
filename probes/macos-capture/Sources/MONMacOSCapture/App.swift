@@ -71,7 +71,8 @@ public enum CaptureCommand {
     A supplied capture-test lease must be inherited, private, locked and bound to that test's output.
     wav-v1 requires an owned recording or five-second test. Ordinary recordings write recording.wav;
     five-second tests write separate microphone.wav and system.wav after permissions are granted.
-    Measurement probes without --capture-format retain their legacy CAF output.
+    --until-stopped and --five-second-test require --capture-format wav-v1.
+    --duration measurement probes write microphone.caf and system.caf.
     """
 
   private struct ListedApplication: Encodable {

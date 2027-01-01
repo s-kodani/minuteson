@@ -77,15 +77,15 @@ private struct QuietRecording {
     let owner = UUID().uuidString.lowercased()
     writer = try LiveWavSession(output: root, owner: owner, commits: commits)
     raw = try RawRecordingSegments(
-      output: root, owner: owner, lane: "system", commits: commits, wavSession: writer)
+      owner: owner, lane: "system", commits: commits, wavSession: writer)
     let control = control
     recorder = SystemAudioRecorder(
-      outputURL: root.appendingPathComponent("system.wav"), clock: try CaptureClockDomain.live(),
+      writer: SystemPCMWriter(raw), clock: try CaptureClockDomain.live(),
       retries: true,
       factory: { recorder, _ in
         while control.isHeld { try await Task.sleep(for: .milliseconds(5)) }
         return try control.make(recorder)
-      }, now: { control.now() }, rawSegments: raw)
+      }, now: { control.now() })
   }
 
   /// PC 音声の時刻を `origin + offset` まで進める観測を1回発行し、反映を待つ。
@@ -171,7 +171,7 @@ final class UnreceivedSystemAudioTests: XCTestCase, @unchecked Sendable {
     defer { try? FileManager.default.removeItem(at: root) }
     for mode in ["test", "ordinary", "failed-write", "failed-capture"] {
       let url = root.appendingPathComponent("\(mode).caf")
-      let writer = SystemPCMWriter(outputURL: url)
+      let writer = ContinuousSystemFile(url)
       if mode == "failed-write" {
         writer.recordFailure(ProbeError.capture("synthetic write failure"))
       }
@@ -198,132 +198,16 @@ final class UnreceivedSystemAudioTests: XCTestCase, @unchecked Sendable {
   func testCleanUnreceivedRecordingClosesEmptyRawProofWithoutCreatingAudio() async throws {
     let root = try directory()
     defer { try? FileManager.default.removeItem(at: root) }
-    let owner = UUID().uuidString.lowercased()
-    let raw = try RawRecordingSegments(output: root, owner: owner, lane: "system")
+    let storage = try SharedWavInput(root, lane: "system")
+    let raw = storage.raw
     let url = root.appendingPathComponent("system.caf")
-    let writer = SystemPCMWriter(outputURL: url, rawSegments: raw)
+    let writer = SystemPCMWriter(raw)
     try await writer.finish(allowUnreceivedAudio: true)
     try await writer.finish(allowUnreceivedAudio: true)
-    XCTAssertEqual(raw.snapshot().sealedFrames, 0)
-    XCTAssertEqual(raw.snapshot().sealedSegments, 0)
-    XCTAssertTrue(raw.snapshot().producerClosed)
-    XCTAssertNil(raw.snapshot().failure)
+    XCTAssertEqual(try storage.savedSamples(), [])
+    XCTAssertTrue(raw.producerClosed)
+    XCTAssertNil(raw.failureDetail)
     XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
-  }
-
-  func testOrdinaryUnreceivedManifestRequiresOwnedRawAndBothAcquisitionClosures() async throws {
-    let root = try directory()
-    defer { try? FileManager.default.removeItem(at: root) }
-    let owner = UUID().uuidString.lowercased()
-    let raw = try RawRecordingSegments(output: root, owner: owner, lane: "system")
-    try raw.finish()
-    func reading(_ value: Int64) -> CaptureClockReading {
-      CaptureClockReading(
-        hostBeforeNs: value, continuousNs: value + 10, utcMs: 1_700_000_000_000,
-        hostAfterNs: value + 20)
-    }
-    let box = ReadingBox(reading(1_000_000_000))
-    let clock = try CaptureClockDomain(units: MachTimeUnits(numerator: 1, denominator: 1)) {
-      box.read()
-    }
-    var mic = TrackStats(callbackCount: 1, frames: 8000, sampleRate: 8000, channels: 2)
-    mic.recordSavedClock(.timestamp(1_000_000_010), frames: 8000, sourceFrame: 0)
-    var pc = TrackStats()
-    pc.rawSegments = raw.snapshot()
-    pc.systemRecovery = .init(state: "stopped", sourceEpoch: 1, interruptions: 0, reason: nil)
-    box.set(reading(2_100_000_000))
-    let micClosure = try clock.close(.microphone)
-    let pcClosure = try clock.close(.system)
-    let original = Manifest(
-      schemaVersion: 4, scenario: "quiet-ordinary", captureMode: "system", backend: "coreaudio",
-      targetPID: nil, targetPIDs: [], startedAtUTC: "synthetic", requestedDurationSeconds: nil,
-      osVersion: "synthetic", architecture: "arm64", state: "saved", microphone: mic, system: pc,
-      errors: [], recordingOwnerId: owner)
-    for problem in ["raw", "owner", "capture", "callback", "format", "write", "state", "closure"] {
-      var invalid = original
-      switch problem {
-      case "raw": invalid.system.rawSegments = nil
-      case "owner": invalid.recordingOwnerId = UUID().uuidString.lowercased()
-      case "capture": invalid.system.retainCaptureFailure(ProbeError.permission("synthetic denial"))
-      case "callback": invalid.system.callbackCount = 1
-      case "format": invalid.system.sampleRate = 8000
-      case "write": invalid.system.appendFailures = 1
-      case "state":
-        invalid.system.systemRecovery = .init(
-          state: "disconnected", sourceEpoch: 1, interruptions: 1, reason: "lost")
-      default: break
-      }
-      XCTAssertThrowsError(
-        try invalid.finalizeStoppedClock(
-          clock, microphoneClosure: micClosure,
-          systemClosure: problem == "closure" ? nil : pcClosure), problem)
-    }
-    var saved = original
-    try saved.finalizeStoppedClock(clock, microphoneClosure: micClosure, systemClosure: pcClosure)
-    XCTAssertEqual(saved.schemaVersion, 4)
-    XCTAssertEqual(saved.systemAudioUnreceived, true)
-    XCTAssertEqual(saved.system.clockSegments?.count, 0)
-    XCTAssertEqual(saved.microphone.clockSegments?.last?.timelineEndUs, 1_000_000)
-    XCTAssertEqual(saved.captureEnd?.endUs, 1_100_000)
-  }
-
-  func testOrdinaryUnreceivedMicrophoneManifestRequiresOwnedRawAndBothAcquisitionClosures()
-    async throws
-  {
-    let root = try directory()
-    defer { try? FileManager.default.removeItem(at: root) }
-    let owner = UUID().uuidString.lowercased()
-    let raw = try RawRecordingSegments(output: root, owner: owner, lane: "microphone")
-    try raw.finish()
-    func reading(_ value: Int64) -> CaptureClockReading {
-      CaptureClockReading(
-        hostBeforeNs: value, continuousNs: value + 10, utcMs: 1_700_000_000_000,
-        hostAfterNs: value + 20)
-    }
-    let box = ReadingBox(reading(1_000_000_000))
-    let clock = try CaptureClockDomain(units: MachTimeUnits(numerator: 1, denominator: 1)) {
-      box.read()
-    }
-    var mic = TrackStats(callbackCount: 1, frames: 8000, sampleRate: 8000, channels: 2)
-    mic.recordSavedClock(.timestamp(1_000_000_010), frames: 8000, sourceFrame: 0)
-    var pc = TrackStats()
-    pc.rawSegments = raw.snapshot()
-    pc.microphoneRecovery = .init(state: "stopped", sourceEpoch: 1, interruptions: 0, reason: nil)
-    box.set(reading(2_100_000_000))
-    let micClosure = try clock.close(.system)
-    let pcClosure = try clock.close(.microphone)
-    let original = Manifest(
-      schemaVersion: 4, scenario: "quiet-ordinary", captureMode: "system", backend: "coreaudio",
-      targetPID: nil, targetPIDs: [], startedAtUTC: "synthetic", requestedDurationSeconds: nil,
-      osVersion: "synthetic", architecture: "arm64", state: "saved", microphone: pc, system: mic,
-      errors: [], recordingOwnerId: owner)
-    for problem in ["raw", "owner", "capture", "callback", "format", "write", "state", "closure"] {
-      var invalid = original
-      switch problem {
-      case "raw": invalid.microphone.rawSegments = nil
-      case "owner": invalid.recordingOwnerId = UUID().uuidString.lowercased()
-      case "capture":
-        invalid.microphone.retainCaptureFailure(ProbeError.permission("synthetic denial"))
-      case "callback": invalid.microphone.callbackCount = 1
-      case "format": invalid.microphone.sampleRate = 8000
-      case "write": invalid.microphone.appendFailures = 1
-      case "state":
-        invalid.microphone.microphoneRecovery = .init(
-          state: "disconnected", sourceEpoch: 1, interruptions: 1, reason: "lost")
-      default: break
-      }
-      XCTAssertThrowsError(
-        try invalid.finalizeStoppedClock(
-          clock, microphoneClosure: problem == "closure" ? nil : pcClosure,
-          systemClosure: micClosure), problem)
-    }
-    var saved = original
-    try saved.finalizeStoppedClock(clock, microphoneClosure: pcClosure, systemClosure: micClosure)
-    XCTAssertEqual(saved.schemaVersion, 4)
-    XCTAssertEqual(saved.microphoneAudioUnreceived, true)
-    XCTAssertEqual(saved.microphone.clockSegments?.count, 0)
-    XCTAssertEqual(saved.system.clockSegments?.last?.timelineEndUs, 1_000_000)
-    XCTAssertEqual(saved.captureEnd?.endUs, 1_100_000)
   }
 
   func testTestClockUsesSavedMicrophoneOriginAndRejectsEmptyPCContradictions() throws {

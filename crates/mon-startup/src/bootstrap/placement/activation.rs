@@ -442,6 +442,14 @@ impl Bootstrap {
     }
 
     pub(in crate::bootstrap) fn admit_storage(&self) -> Result<Storage, StartupStorageError> {
+        let placement = self.admit_activation()?;
+        self.admit_storage_with(placement)
+    }
+    /// `placement` は `admit_activation` で承認した配置台帳。開き直さない。
+    pub(in crate::bootstrap) fn admit_storage_with(
+        &self,
+        placement: Option<Placement<'_>>,
+    ) -> Result<Storage, StartupStorageError> {
         let record = {
             let state = self
                 .state
@@ -506,7 +514,7 @@ impl Bootstrap {
                     }
                 },
                 Some((root, activation)) => {
-                    let p = self.open_placement(activation.pending.clone(), None)?;
+                    let p = placement.ok_or("配置先の承認を確認できません")?;
                     let admission = NativeHistoryAdmission {
                         placement: &p,
                         root,
@@ -525,7 +533,7 @@ impl Bootstrap {
         self.initialize(&storage)?;
         Ok(storage)
     }
-    pub(in crate::bootstrap) fn admit_activation(&self) -> Result<(), String> {
+    pub(in crate::bootstrap) fn admit_activation(&self) -> Result<Option<Placement<'_>>, String> {
         let record = {
             let state = self
                 .state
@@ -535,15 +543,15 @@ impl Bootstrap {
             state.loaded.as_ref().map(|l| l.record.clone())
         };
         let Some(record) = record else {
-            return Ok(());
+            return Ok(None);
         };
         let Some(a) = &record.activation else {
-            return Ok(());
+            return Ok(None);
         };
         let mut p = self.open_placement(a.pending.clone(), None)?;
         p.admit(&record.current, a)?;
         activation_checkpoint("after_admission");
-        Ok(())
+        Ok(Some(p))
     }
 }
 

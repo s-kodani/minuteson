@@ -12,7 +12,10 @@ pub fn speaker_completion_fixture() -> (
     mon_storage::storage::speaker_completion::Plan,
 ) {
     mon_storage::test_support::speaker_completion::fixture(|root| {
-        crate::local_engine::resident::prepare(root, "sherpa")
+        crate::local_engine::resident::prepare(
+            root,
+            crate::local_engine::resident::WorkerEngine::Sherpa,
+        )
     })
 }
 

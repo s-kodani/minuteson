@@ -19,7 +19,7 @@ import { assertCompatibilitySummary, assertPlacementReceipt, placementLabel, typ
 import { assertOfficialModelOptions, assertDownloadReceipt, assertDownloadReadback, assertDownloadLifetime, assertDownloadCatalog, assertDownloadCopyResult, type OfficialModelOption, type DownloadReceipt } from "./model-download-state";
 import { assertProfileCatalog, assertApplicationPreview, assertApplicationResult, assertAppliedPreferences, canReviewApplication, type ModelApplicationPreview, type ModelProfileView } from "./model-profile-state";
 import { diarizationBackend, type DiarizationPreferences } from "./diarization-state";
-import { modelChoices, modelChoiceAction, modelDisplayName, installedModelGroups, canReuseOfficialModel, isAsrEngine, runtimeUpdateChoices } from "./model-selection-state";
+import { modelChoices, modelChoiceAction, modelDisplayName, installedModelGroups, canReuseOfficialModel, isAsrEngine, matchesSlot, runtimeUpdateChoices, slotOf } from "./model-selection-state";
 import { ToastNotice } from "./toast";
 import { ModelLicenseDialog } from "./model-license";
 import { assertModelLicenseReview, sameModelLicenseTarget, type ModelLicenseReview, type ModelLicenseSummary, type ModelLicenseTarget } from "./model-license-state";
@@ -61,7 +61,7 @@ export function ModelInspectionPanel({ locked, recordingActive, refreshEpoch = 0
     const targets: Record<string, string> = {};
     for (const choice of runtimeUpdateChoices(entries, options, profiles)) {
       const engine = choice.option!.review.manifest.engine;
-      const slot = isAsrEngine(engine) ? "asr" : engine;
+      const slot = slotOf(engine);
       targets[slot] ??= choice.value;
     }
     setSelection(current => ({ ...current, ...targets }));
@@ -76,7 +76,7 @@ export function ModelInspectionPanel({ locked, recordingActive, refreshEpoch = 0
   const [whisperPreferences, setWhisperPreferences] = useState<EnginePreferences | null>(null);
   const [selection, setSelection] = useState<Record<string, string>>(() => {
     const option = unresolved?.option;
-    return option ? { [isAsrEngine(option.review.manifest.engine) ? "asr" : option.review.manifest.engine]: `official:${option.id}` } : {};
+    return option ? { [slotOf(option.review.manifest.engine)]: `official:${option.id}` } : {};
   });
   const [cpuThreads, setCpuThreads] = useState<number | null>(null), [threadChoice, setThreadChoice] = useState("");
   const [clusterThreshold, setClusterThreshold] = useState<number | null>(null), [thresholdChoice, setThresholdChoice] = useState("");
@@ -277,7 +277,7 @@ export function ModelInspectionPanel({ locked, recordingActive, refreshEpoch = 0
     const option = choice.option;
     setTarget(choice.label);
     if (!entry && option) {
-      entry = candidateEntries.find(item => item.sourceType === "download" && canReuseOfficialModel(item, option) && (engine === "asr" ? isAsrEngine(item.engine) : item.engine === engine) && item.placementRecorded && item.bodyRemoved !== true);
+      entry = candidateEntries.find(item => item.sourceType === "download" && canReuseOfficialModel(item, option) && matchesSlot(item.engine, engine) && item.placementRecorded && item.bodyRemoved !== true);
       if (!entry) {
         let receipt = downloads.get(option.review.recipeHash);
         {
@@ -341,7 +341,7 @@ export function ModelInspectionPanel({ locked, recordingActive, refreshEpoch = 0
     });
   };
   const currentLicenseChoice = (request: Pick<LicenseRequest, "engine" | "value" | "target">, current = latest.current) => {
-    const used = current.profiles.find(profile => profile.name === "standard")?.components.find(item => request.engine === "asr" ? isAsrEngine(item.engine) : item.engine === request.engine);
+    const used = current.profiles.find(profile => profile.name === "standard")?.components.find(item => matchesSlot(item.engine, request.engine));
     const selected = current.selection[request.engine] ?? used?.packageId ?? "";
     const choice = modelChoices(request.engine, current.entries, current.options, current.profiles).find(item => item.value === selected || item.packageIds.includes(selected));
     const target = choice && licenseTarget(choice);
@@ -385,7 +385,7 @@ export function ModelInspectionPanel({ locked, recordingActive, refreshEpoch = 0
       setOptions(official); setEntries(current.placed); setProfiles(current.catalog);
       closeLicense();
       const succeeded = await executeModelUse(request.engine, choice, current.placed);
-      if (succeeded && runtimeUpdate) setRuntimeNotice({id:crypto.randomUUID(),message:request.engine === "llama.cpp" ? "議事録生成エンジンを更新しました。" : `${request.engine === "asr" ? "文字起こし" : "話者分離"}の実行環境を更新しました。`});
+      if (succeeded && runtimeUpdate) setRuntimeNotice({id:crypto.randomUUID(),message:request.engine === "llama.cpp" ? "議事録生成エンジンを更新しました。" : `${engines.find(e => matchesSlot(request.engine, e.engine))?.label ?? request.engine}の実行環境を更新しました。`});
     } catch (cause) { updateLicense(request.id, { confirming: false, acknowledged: false, error: modelPreparationError(cause) }); }
   };
   const recheck = async (): Promise<"waiting" | "resolved" | "applied"> => {
@@ -461,12 +461,12 @@ export function ModelInspectionPanel({ locked, recordingActive, refreshEpoch = 0
 
   const selectedProfile = profiles.find(item => item.name === "standard");
   const modelStatus = (item: ModelPlacementEntry) => selectedProfile?.components.some(component => component.packageId === item.packageId) ? "使用中" : "導入済み";
-  const purposeOf = (item: ModelPlacementEntry) => engines.find(e => e.engine === "asr" ? isAsrEngine(item.engine) : e.engine === item.engine)?.label ?? item.engine;
+  const purposeOf = (item: ModelPlacementEntry) => engines.find(e => matchesSlot(item.engine, e.engine))?.label ?? item.engine;
   const renderModel = (item: ModelPlacementEntry) => <InstalledModel key={item.packageId} item={item} name={modelDisplayName(item, options)} status={modelStatus(item)} purpose={purposeOf(item)} disabled={disabled} deletion={deletion} />;
   return <><section className="analysis-card model-inspection" aria-label="AIモデル" hidden={!visible}>
     <h2>ローカルAI</h2>
     <div className="model-selection-list">{engines.map(({ engine, label }) => {
-      const used = selectedProfile?.components.find(item => engine === "asr" ? isAsrEngine(item.engine) : item.engine === engine);
+      const used = selectedProfile?.components.find(item => matchesSlot(item.engine, engine));
       const choices = modelChoices(engine, entries, options, profiles);
       const selected = selection[engine] ?? used?.packageId ?? "";
       const choice = choices.find(item => item.value === selected || item.packageIds.includes(selected));

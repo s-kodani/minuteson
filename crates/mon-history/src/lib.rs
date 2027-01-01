@@ -2,7 +2,8 @@
 //! publication or deletion. Producers enqueue small lifecycle records; one
 //! worker owns the separate database and retention, outside source DB locks.
 //! The application hears of changes and failures through `Callbacks`.
-use mon_storage::storage::job_history::{KINDS, OUTCOMES};
+use mon_models::compatibility::{CheckState, CheckSummary};
+use mon_storage::storage::job_history::{known_kind, outcome};
 use mon_storage::storage::Storage;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -295,11 +296,8 @@ fn query(
     meetings: &BTreeMap<String, String>,
     time: i64,
 ) -> Result<Page, String> {
-    if query.kind.as_deref().is_some_and(|k| !KINDS.contains(&k))
-        || query
-            .state
-            .as_deref()
-            .is_some_and(|s| !OUTCOMES.contains(&s))
+    if query.kind.as_deref().is_some_and(|k| !known_kind(k))
+        || query.state.as_deref().is_some_and(|s| !outcome(s))
         || query.limit.is_some_and(|n| n == 0 || n > 100)
         || query
             .cursor
@@ -676,7 +674,7 @@ pub fn analysis(job: &mon_core::job::JobSnapshot) {
     );
     entry.accepted_at = Some(job.created_at);
     entry.observed_at = job.updated_at;
-    if ["succeeded", "failed", "cancelled"].contains(&job.state.as_str()) {
+    if job.state.ended() {
         entry.finished_at = Some(job.updated_at);
     }
     entry.detail = job.error_code.clone();
@@ -702,49 +700,82 @@ pub fn list(storage: &Storage, query: Query, source: impl BackfillSource) -> Res
     Ok(page)
 }
 
-fn model_failure<T: Serialize>(result: &Result<T, String>) -> Option<(&'static str, String)> {
-    match result {
+/// 操作を止めた側。失敗が取り消しか中断かは、エラーの文面ではなくこれで決める。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Stopped {
+    /// 利用者が取り消した。
+    pub by_user: bool,
+    /// 録音の開始かアプリの終了が止めた。
+    pub by_app: bool,
+}
+
+/// 成功として返った値の中に記録した終わり方。
+type Recorded<T> = fn(&T) -> Option<(CheckState, Option<&str>)>;
+
+fn check_record(summary: &CheckSummary) -> Option<(CheckState, Option<&str>)> {
+    Some((summary.state, summary.error_message.as_deref()))
+}
+
+fn model_failure<T>(
+    result: &Result<T, String>,
+    stopped: Stopped,
+    recorded: Recorded<T>,
+) -> Option<(&'static str, String)> {
+    let (state, error) = match result {
         Err(error) => {
-            let outcome = if error.contains("取り消") || error.contains("取消") {
-                "cancelled"
-            } else if error.contains("中断") {
-                "interrupted"
+            let state = if stopped.by_user {
+                CheckState::Cancelled
+            } else if stopped.by_app {
+                CheckState::Interrupted
             } else {
-                "failed"
+                CheckState::Failed
             };
-            Some((outcome, error.clone()))
+            (state, error.clone())
         }
         Ok(value) => {
-            let value = serde_json::to_value(value).ok()?;
-            let outcome = match value["state"].as_str()? {
-                "failed" => "failed",
-                "cancelled" => "cancelled",
-                _ => return None,
+            let (state, message) = recorded(value)?;
+            let state = match state {
+                CheckState::Preparing | CheckState::Succeeded => return None,
+                // 確認の記録は、録音や終了が止めた場合も「取り消し」になる。
+                CheckState::Cancelled if stopped.by_app && !stopped.by_user => {
+                    CheckState::Interrupted
+                }
+                state => state,
             };
-            Some((
-                outcome,
-                value["errorMessage"]
-                    .as_str()
-                    .unwrap_or("モデルの動作確認を完了できませんでした")
-                    .to_owned(),
-            ))
+            let message = message.unwrap_or("モデルの動作確認を完了できませんでした");
+            (state, message.to_owned())
         }
-    }
+    };
+    Some((state.text(), error))
 }
 
-pub fn model_stage<T: Serialize>(
+/// `stopped` は `work` が終わった後に読む。
+pub fn model_stage<T>(
     group: Option<&str>,
     target: &str,
     complete: bool,
+    stopped: impl FnOnce() -> Stopped,
     work: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
-    model_stage_with_history(group, target, complete, work, record)
+    model_stage_with_history(group, target, complete, stopped, |_| None, work, record)
 }
 
-fn model_stage_with_history<T: Serialize>(
+/// 動作確認は、失敗や取り消しも結果の記録として返す。
+pub fn model_check_stage(
+    group: Option<&str>,
+    target: &str,
+    stopped: impl FnOnce() -> Stopped,
+    work: impl FnOnce() -> Result<CheckSummary, String>,
+) -> Result<CheckSummary, String> {
+    model_stage_with_history(group, target, false, stopped, check_record, work, record)
+}
+
+fn model_stage_with_history<T>(
     group: Option<&str>,
     target: &str,
     complete: bool,
+    stopped: impl FnOnce() -> Stopped,
+    recorded: Recorded<T>,
     work: impl FnOnce() -> Result<T, String>,
     record: impl Fn(Entry),
 ) -> Result<T, String> {
@@ -752,7 +783,7 @@ fn model_stage_with_history<T: Serialize>(
     uuid::Uuid::parse_str(group).map_err(|_| "モデル準備の履歴IDが不正です")?;
     record(Entry::new("model", group, target, None, "running"));
     let result = work();
-    if let Some((outcome, error)) = model_failure(&result) {
+    if let Some((outcome, error)) = model_failure(&result, stopped(), recorded) {
         let mut entry = Entry::new("model", group, target, None, outcome);
         entry.detail = Some(error);
         record(entry);
@@ -777,14 +808,21 @@ impl ModelHistoryFixture {
         &self.0.as_ref().unwrap().0
     }
 
-    pub fn run<T: Serialize>(
+    pub fn run<T>(
         &self,
         id: &str,
+        stopped: impl FnOnce() -> Stopped,
         work: impl FnOnce() -> Result<T, String>,
     ) -> Result<T, String> {
-        model_stage_with_history(Some(id), "合成モデル", false, work, |entry| {
-            self.service().record(entry)
-        })
+        model_stage_with_history(
+            Some(id),
+            "合成モデル",
+            false,
+            stopped,
+            |_| None,
+            work,
+            |entry| self.service().record(entry),
+        )
     }
 
     pub fn persisted_state(&self, root: &Path, id: &str) -> String {

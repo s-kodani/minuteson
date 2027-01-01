@@ -624,15 +624,14 @@ final class MicrophoneAudioUnitTests: XCTestCase, @unchecked Sendable {
       let next = UnitAPIFake()
       next.setUID("builtin:input")
       let factory = UnitRecoveryFactory([old, next])
-      let commits = RawSegmentCommitWorker()
-      let raw = try RawRecordingSegments(
-        output: directory, owner: "735027d4-a03e-43d3-830a-21e767dfaf88",
-        lane: "microphone", commits: commits)
+      let storage = try SharedWavInput(directory, lane: "microphone")
+      let raw = storage.raw
+      let commits = storage.commits
       let clock = try CaptureClockDomain(
         units: MachTimeUnits(numerator: 1, denominator: 1), read: environment.clockRead)
       let recorder = MicrophoneRecorder(
-        outputURL: directory.appendingPathComponent("microphone.caf"),
-        clock: clock, rawSegments: raw, controlNow: environment.controlNow,
+        writer: raw,
+        clock: clock, controlNow: environment.controlNow,
         makeEngine: factory.make, devices: environment.devices, permission: { .authorized })
       defer { recorder.stop() }
       try await recorder.start()
@@ -660,9 +659,11 @@ final class MicrophoneAudioUnitTests: XCTestCase, @unchecked Sendable {
       XCTAssertNil(recorder.snapshot().captureFailure)
       XCTAssertEqual(recorder.snapshot().appendFailures, 0)
       XCTAssertEqual(recorder.snapshot().frames, 320)
-      XCTAssertNil(raw.snapshot().failure)
-      XCTAssertEqual(commits.pending(lane: "microphone").nanoseconds, 0)
+      XCTAssertNil(raw.failureDetail)
       try raw.verifyClosed(expected: recorder.snapshot())
+      // 切り離した装置の前後の音声が、時刻どおりの位置に残る。
+      XCTAssertEqual(try storage.savedSamples().count, 480)
+      XCTAssertEqual(commits.pending(lane: "microphone").nanoseconds, 0)
       XCTAssertEqual(next.calls.filter { $0 == "dispose" }.count, 1)
       XCTAssertTrue(old.controlsStayedOnOwner)
       XCTAssertTrue(next.controlsStayedOnOwner)

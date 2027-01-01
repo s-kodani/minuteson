@@ -55,16 +55,30 @@ class FakeCapture final : public IAudioCaptureClient {
 class QueuedReader final : public product::CaptureReader {
  public: void stop() override{}
 };
+// Frames of each input that the published checkpoints record as saved.
+std::array<std::uint64_t,2> durable_coverage(const fs::path& directory,product::LiveWav& recording){
+  std::array<std::uint64_t,2> total{};
+  for(unsigned i=1;i<=recording.published_checkpoints();++i){
+    std::ostringstream name;name<<"wav-"<<std::setw(8)<<std::setfill('0')<<i<<".json";
+    std::ifstream file(directory/product::wide(name.str()));product::Json receipt;file>>receipt;
+    for(unsigned lane=0;lane<2;++lane)total[lane]+=receipt["coverageFrames"][lane].get<std::uint64_t>();
+  }
+  return total;
+}
+void finish_recording(product::LiveWav& recording,std::uint64_t ticks){
+  const auto end=static_cast<std::int64_t>(ticks*100);
+  recording.advance(0,end);recording.advance(1,end);recording.drain(end);recording.finish();
+}
 void source_fault_preserves_both_recording_lanes(){
   const auto directory=fs::temp_directory_path()/(L"mon-input-fault-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(product::qpc()));
   fs::create_directory(directory);
   struct Cleanup {fs::path path;~Cleanup(){fs::remove_all(path);}} cleanup{directory};
-  auto pending=std::make_shared<product::StoragePending>();
-  auto commits=std::make_shared<product::RawCommitWorker>(pending);
-  product::Lane mic(directory/L"microphone.caf",1),system(directory/L"system.caf",2);
   constexpr auto owner="735027d4-a03e-43d3-830a-21e767dfaf88";
-  mic.raw=std::make_unique<product::RawSegments>(directory,owner,"microphone",1,commits);
-  system.raw=std::make_unique<product::RawSegments>(directory,owner,"system",2,commits);
+  auto pending=std::make_shared<product::StoragePending>();
+  auto recording=std::make_shared<product::LiveWav>(directory,owner,pending);
+  product::Lane mic(directory/L"microphone.wav",1),system(directory/L"system.wav",2);
+  mic.wav=std::make_unique<product::WavInput>(mic.path,0,1,recording);
+  system.wav=std::make_unique<product::WavInput>(system.path,1,2,recording);
   auto prepare=[](unsigned channels,std::uint64_t start,bool fault){
     product::PreparedInput ready;ready.matching_position_rate=true;auto reader=std::make_unique<QueuedReader>();
     for(unsigned i=0;i<2;++i){product::CapturePacket p;p.frames=480;p.samples.assign(480*channels,0.25f);p.time=start+i*100000;p.arrival=p.time;p.position=i*480;reader->queue.push(std::move(p));}
@@ -80,8 +94,8 @@ void source_fault_preserves_both_recording_lanes(){
   while(mic.retirement&&GetTickCount64()<retired_by){mic.poll_retirement();Sleep(1);}
   require(!mic.retirement,"source fault did not finish its owned retirement");
   mic.adopt(prepare(1,110000000,false));mic.pump();
-  mic.close();system.close();mic.raw->finish();system.raw->finish();commits->wait();
-  require(mic.raw->stored_frames()==640&&system.raw->stored_frames()==320,"reacquisition lost valid PCM or included the rejected packet");
+  mic.close();system.close();finish_recording(*recording,110200000);
+  require(mic.wav->frames==640&&system.wav->frames==320&&durable_coverage(directory,*recording)==std::array<std::uint64_t,2>{640,320},"reacquisition lost valid PCM or included the rejected packet");
   const auto state=pending->snapshot();require(state.frames[0]==0&&state.frames[1]==0&&state.bytes==0&&state.jobs==0,"source fault leaked pending storage credits");
 }
 // Event-driven capture: shared mode needs a periodicity of 0 and the event set
@@ -147,10 +161,11 @@ void bluetooth_stop_wait_cannot_block_pc_audio_or_status(){
   fs::create_directory(directory);
   struct Cleanup {fs::path path;~Cleanup(){fs::remove_all(path);}} cleanup{directory};
   constexpr auto owner="735027d4-a03e-43d3-830a-21e767dfaf88";
-  auto pending=std::make_shared<product::StoragePending>();auto commits=std::make_shared<product::RawCommitWorker>(pending);
-  product::Lane mic(directory/L"microphone.caf",1),pc(directory/L"system.caf",2);
-  mic.raw=std::make_unique<product::RawSegments>(directory,owner,"microphone",1,commits);
-  pc.raw=std::make_unique<product::RawSegments>(directory,owner,"system",2,commits);
+  auto pending=std::make_shared<product::StoragePending>();
+  auto recording=std::make_shared<product::LiveWav>(directory,owner,pending);
+  product::Lane mic(directory/L"microphone.wav",1),pc(directory/L"system.wav",2);
+  mic.wav=std::make_unique<product::WavInput>(mic.path,0,1,recording);
+  pc.wav=std::make_unique<product::WavInput>(pc.path,1,2,recording);
   auto gate=std::make_shared<StopGate>();
   // A watchdog makes the old synchronous implementation fail instead of
   // hanging the test forever. No physical Bluetooth or WASAPI device opens.
@@ -179,13 +194,15 @@ void bluetooth_stop_wait_cannot_block_pc_audio_or_status(){
   mic.retirement_wait_expired=true;bool unproven=false;
   try{mic.close();}catch(const std::runtime_error&){unproven=true;}
   require(unproven&&!mic.acquisition_closed(),"pending native stop manufactured recording closure");
-  mic.raw->drain();mic.raw->seal();commits->wait();
-  require(mic.raw->stored_frames()==20*160&&mic.raw->status()["producerClosed"]==false,"pending stop lost the validated prefix or closed it falsely");
+  // What the session does when a stop cannot be proven: close the other input,
+  // then publish the accepted audio without closing the recording.
+  pc.close();recording->preserve_prefix();
+  require(mic.wav->frames==20*160&&durable_coverage(directory,*recording)[0]==20*160&&recording->status()["producerClosed"]==false,"pending stop lost the validated prefix or closed it falsely");
   gate->release();watchdog.join();
   const auto deadline=GetTickCount64()+5000;while(mic.retirement&&GetTickCount64()<deadline){mic.poll_retirement();Sleep(1);}
   require(!mic.retirement,"completed native stop remained owned");
-  mic.close();pc.close();mic.raw->finish();pc.raw->finish();commits->wait();
-  require(mic.raw->stored_frames()==20*160&&pc.raw->stored_frames()==125*160,"retirement lost accepted mic/PC samples");
+  mic.close();recording->finish();
+  require(durable_coverage(directory,*recording)==std::array<std::uint64_t,2>{20*160,125*160},"retirement lost accepted mic/PC samples");
   const auto remaining=pending->snapshot();require(!remaining.frames[0]&&!remaining.frames[1]&&!remaining.jobs&&!remaining.bytes,"native retirement leaked recording credits");
 }
 void stalled_microphone_retries_keep_backoff_and_accepted_audio(){
@@ -193,10 +210,11 @@ void stalled_microphone_retries_keep_backoff_and_accepted_audio(){
   fs::create_directory(directory);
   struct Cleanup {fs::path path;~Cleanup(){fs::remove_all(path);}} cleanup{directory};
   constexpr auto owner="735027d4-a03e-43d3-830a-21e767dfaf88";
-  auto pending=std::make_shared<product::StoragePending>();auto commits=std::make_shared<product::RawCommitWorker>(pending);
-  product::Lane mic(directory/L"microphone.caf",1),pc(directory/L"system.caf",2);
-  mic.raw=std::make_unique<product::RawSegments>(directory,owner,"microphone",1,commits);
-  pc.raw=std::make_unique<product::RawSegments>(directory,owner,"system",2,commits);
+  auto pending=std::make_shared<product::StoragePending>();
+  auto recording=std::make_shared<product::LiveWav>(directory,owner,pending);
+  product::Lane mic(directory/L"microphone.wav",1),pc(directory/L"system.wav",2);
+  mic.wav=std::make_unique<product::WavInput>(mic.path,0,1,recording);
+  pc.wav=std::make_unique<product::WavInput>(pc.path,1,2,recording);
   pc.clock.begin_stream(true);pc.binding.connected();
   std::uint64_t now_ms=1000;unsigned failures=0;
   std::vector<float> signal(960,0.25f);
@@ -231,8 +249,8 @@ void stalled_microphone_retries_keep_backoff_and_accepted_audio(){
     require(pc.binding.state=="connected"&&!pc.input_retry.failures,"microphone retry affected PC audio");
     now_ms+=delay_ms+3000;
   }
-  mic.close();pc.close();mic.raw->finish();pc.raw->finish();commits->wait();
-  require(mic.raw->stored_frames()==6*320&&pc.raw->stored_frames()==7*160,"stalled-input retries lost accepted microphone or PC audio");
+  mic.close();pc.close();finish_recording(*recording,200000000+8*100000ULL);
+  require(durable_coverage(directory,*recording)==std::array<std::uint64_t,2>{6*320,7*160},"stalled-input retries lost accepted microphone or PC audio");
   const auto remaining=pending->snapshot();require(!remaining.frames[0]&&!remaining.frames[1]&&!remaining.jobs&&!remaining.bytes,"packet-stall retries leaked recording credits");
 }
 int main(){
@@ -296,19 +314,20 @@ int main(){
     // The actual writer must discard pre-measurement audio even when the
     // asynchronous preparation has already filled its packet queue. This path
     // cannot create the deliberately invalid destination used below.
-    product::Lane pending(fs::path(L"missing-parent")/L"not-created.caf",1,true);
+    product::Lane pending(fs::path(L"missing-parent")/L"not-created.wav",1,true);
+    pending.wav=std::make_unique<product::WavInput>(pending.path,0,1);
     std::vector<float> preparation_audio(480,0.25f);
     pending.holding_for_window=true;
     pending.append(preparation_audio.data(),480,100000000,0,0,100100000);
     require(!pending.frames&&!pending.observed&&pending.clock.parts.empty(),"preparation audio entered the measured clock");
     pending.holding_for_window=false;pending.window_start=100200000;pending.window_end=150200000;
     pending.append(preparation_audio.data(),480,100000000,480,0,100300000);
-    require(!pending.frames&&pending.file.value==INVALID_HANDLE_VALUE,"queued pre-window audio was saved");
+    require(!pending.frames&&!pending.wav->frames,"queued pre-window audio was saved");
     // A silent output device must not zero another output's signal on its
     // way through the real meter and saved-lane consumer.
-    const auto meter_path=fs::temp_directory_path()/(L"mon-endpoint-meter-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(product::qpc())+L".caf");
+    const auto meter_path=fs::temp_directory_path()/(L"mon-endpoint-meter-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(product::qpc())+L".wav");
     {
-      product::Lane meter(meter_path,2,true);meter.clock.begin_stream(true);
+      product::Lane meter(meter_path,2,true);meter.wav=std::make_unique<product::WavInput>(meter_path,1,2);meter.clock.begin_stream(true);
       product::EndpointMixer mixer;
       product::EndpointCursor silent,signal;
       auto emit=[&](product::CapturePacket packet){

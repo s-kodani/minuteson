@@ -1,5 +1,5 @@
 //! Model smoke-test evidence and physical revalidation.
-use crate::engine::diarization;
+use crate::engine::diarization::DiarizationBackend;
 use crate::placement::files::require_closed_to_writers;
 use crate::placement::{canonical_id, PlacementRecord};
 use mon_contracts::{Engine, PackageManifest};
@@ -92,8 +92,14 @@ pub fn settings(engine: Engine) -> serde_json::Value {
 /// The fixed conditions of the installation check for this package.
 pub fn package_settings(manifest: &PackageManifest) -> serde_json::Value {
     let backend = manifest.backend.as_ref().map(|b| b.id.as_str());
-    if manifest.engine == Engine::Sherpa && backend == Some(diarization::NEMO_SPEECH) {
-        return serde_json::json!({"protocol":"nemo-speech-rttm-v1","provider":"cpu","preset":"v3-offline","input":"synthetic-silence-16k-mono-pcm16-10s"});
+    if manifest.engine == Engine::Sherpa {
+        // An unknown backend does not pass the check of the manifest.
+        match DiarizationBackend::from_saved(backend) {
+            Ok(DiarizationBackend::NemoSpeech) => {
+                return serde_json::json!({"protocol":"nemo-speech-rttm-v1","provider":"cpu","preset":"v3-offline","input":"synthetic-silence-16k-mono-pcm16-10s"});
+            }
+            Ok(DiarizationBackend::SherpaOnnx) | Err(_) => {}
+        }
     }
     settings(manifest.engine)
 }

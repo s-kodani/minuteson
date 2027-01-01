@@ -272,7 +272,7 @@ fn run_inner(
         .arg(engine.threads.to_string());
     let mut child = crate::local_engine::resident::Run::spawn(
         &mut launch,
-        "embedding",
+        crate::local_engine::resident::RequestKind::Embedding,
         &directory,
         "embedding.stdout.json",
         "embedding.stderr.log",

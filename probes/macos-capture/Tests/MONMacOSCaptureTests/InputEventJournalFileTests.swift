@@ -167,17 +167,17 @@ final class InputEventJournalFileTests: XCTestCase {
       XCTAssertTrue(message.contains("保証しません"))
       XCTAssertLessThan(message.utf8.count, 1000)
       var stats = TrackStats()
+      // 保存の失敗は保存先が持つ。時刻と書き込みの失敗は統計から分かる。
+      var storageFailure: String?
       if code == "capture_clock_failed" {
         stats.clockFailure = "invalid measured clock"
       } else if code == "capture_audio_write_failed" {
         stats.appendFailures = 1
       } else {
-        stats.rawSegments = RawSegmentStatus(
-          ownerId: "735027d4-a03e-43d3-830a-21e767dfaf88", lane: "microphone", sealedSegments: 0,
-          sealedFrames: 0, lastEntrySHA256: nil, producerClosed: false, failure: code)
+        storageFailure = code
       }
-      XCTAssertEqual(stats.captureFailure, code)
-      XCTAssertThrowsError(try stats.requireWritable()) {
+      XCTAssertEqual(storageFailure ?? stats.captureFailure, code)
+      XCTAssertThrowsError(try stats.requireWritable(storageFailure: storageFailure)) {
         XCTAssertEqual(String(describing: $0), message)
       }
     }

@@ -29,7 +29,7 @@ npm.cmd --prefix app run tauri:windows:store:build
 
 Partner CenterのName・Publisher・PublisherDisplayNameは[Store設定](../../app/windows-store.json)に完全一致で指定します。アプリの版は共通Tauri設定を使い、MSIXは末尾0を付けます。Store用の末尾は0で予約し、更新では先頭3要素を増やします。
 
-生成はソース記録、本体・ランタイム構築、CTest、ステージ作成、MakePRI索引、MakeAppx検証、全ペイロードのSHA照合、配布用コピー更新の順です。Store原本は未署名で作り、自前の公開署名を要求しません。
+生成はソース記録、本体・ランタイム構築、CTest、ステージ作成、MakePRI索引、MakeAppx検証、全ペイロードのSHA照合、配布用コピー更新の順です。Store原本は未署名で作り、自前の公開署名を要求しません。CIでは、同じjobで成功したCTestを[繰り返さず](build-windows.md#ciでの準備済み資材の再利用)、リリース候補は未署名インストーラーと同じ`app/src-tauri/target-unsigned`で構築します。
 
 - 原本：`output/windows-store/MinutesOn_<version>.0_x64.msix`
 - ソース・構築記録とステージ：`output/windows-store-work/<build-id>/`

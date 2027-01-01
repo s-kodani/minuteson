@@ -1,32 +1,35 @@
 //! Read existing source records through the owned connection, never by opening
 //! another live SQLite connection. No checkpoint/input/recovery data is pruned.
+use super::work_states::sql_list;
 use super::*;
+use mon_contracts::JobState;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-pub const KINDS: &[&str] = &[
+/// 処理の種類（`JobKind`）ではない履歴の種類。処理の種類はそのまま履歴の種類になる。
+const OTHER_KINDS: &[&str] = &[
     "recording_save",
     "model",
     "audio_import",
-    "transcription",
-    "diarization",
-    "minutes_generation",
-    "voice_registration",
-    "voice_matching",
-    "speaker_completion",
     "backup",
     "restore",
     "deletion",
     "audio_deletion",
     "model_deletion",
 ];
-pub const OUTCOMES: &[&str] = &[
-    "succeeded",
-    "failed",
-    "cancelled",
-    "interrupted",
-    "attention",
-];
+/// 履歴の状態は `JobState` と、利用者の確認が必要な `attention`。
+const ATTENTION: &str = "attention";
+pub fn known_kind(kind: &str) -> bool {
+    kind.parse::<JobKind>().is_ok() || OTHER_KINDS.contains(&kind)
+}
+/// 進んでいる最中ではない状態か。絞り込みの「結果」に使う。
+pub fn outcome(state: &str) -> bool {
+    state == ATTENTION || state.parse::<JobState>().is_ok_and(|s| !s.going())
+}
+/// 成功・失敗・取り消しで終わり、終了の時刻を持つ状態か。
+pub fn ended(state: &str) -> bool {
+    state.parse::<JobState>().is_ok_and(JobState::ended)
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Entry {
@@ -58,32 +61,17 @@ impl Entry {
             meeting_id: meeting,
             state: state.into(),
             accepted_at: Some(time),
-            finished_at: if ["succeeded", "failed", "cancelled"].contains(&state) {
-                Some(time)
-            } else {
-                None
-            },
+            finished_at: if ended(state) { Some(time) } else { None },
             observed_at: time,
             detail: None,
             related_meeting_ids: Vec::new(),
         }
     }
     pub fn validate(&self) -> Result<(), String> {
-        if !KINDS.contains(&self.kind.as_str())
+        if !known_kind(&self.kind)
             || self.id.is_empty()
             || self.id.len() > 256
-            || ![
-                "queued",
-                "running",
-                "pausing",
-                "paused",
-                "succeeded",
-                "failed",
-                "cancelled",
-                "interrupted",
-                "attention",
-            ]
-            .contains(&self.state.as_str())
+            || (self.state != ATTENTION && self.state.parse::<JobState>().is_err())
             || self.target.len() > 4096
             || self.detail.as_ref().is_some_and(|s| s.len() > 16384)
             || self.accepted_at.is_some_and(|t| t < 0)
@@ -95,7 +83,7 @@ impl Entry {
         Ok(())
     }
     pub fn active(&self) -> bool {
-        !OUTCOMES.contains(&self.state.as_str())
+        !outcome(&self.state)
     }
 }
 impl Storage {
@@ -145,7 +133,7 @@ impl Storage {
             .map_err(|_| "DBロックを取得できません")?;
         let mut records = Vec::new();
         {
-            let mut q=db.prepare("SELECT j.id,j.kind,j.state,j.meeting_id,m.title,j.created_at,j.updated_at,j.error_code,j.finished_at FROM processing_jobs j JOIN meetings m ON m.id=j.meeting_id WHERE j.kind IN ('transcription','diarization','minutes_generation','voice_registration','voice_matching','speaker_completion') AND (j.updated_at>=?1 OR j.state IN ('queued','running','pausing','paused')) ORDER BY j.updated_at,j.id").map_err(|e|e.to_string())?;
+            let mut q=db.prepare(&format!("SELECT j.id,j.kind,j.state,j.meeting_id,m.title,j.created_at,j.updated_at,j.error_code,j.finished_at FROM processing_jobs j JOIN meetings m ON m.id=j.meeting_id WHERE j.kind IN ({}) AND (j.updated_at>=?1 OR j.state IN ({})) ORDER BY j.updated_at,j.id", sql_list(JobKind::ALL, |_| true), sql_list(JobState::ALL, JobState::going))).map_err(|e|e.to_string())?;
             let rows = q
                 .query_map([cutoff], |r| {
                     let kind: String = r.get(1)?;
@@ -161,12 +149,7 @@ impl Storage {
                     e.accepted_at = Some(r.get(5)?);
                     e.observed_at = updated;
                     e.detail = r.get(7)?;
-                    e.finished_at =
-                        if ["succeeded", "failed", "cancelled"].contains(&state.as_str()) {
-                            r.get(8)?
-                        } else {
-                            None
-                        };
+                    e.finished_at = if ended(&state) { r.get(8)? } else { None };
                     Ok(e)
                 })
                 .map_err(|e| e.to_string())?;
@@ -387,6 +370,52 @@ impl Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn history_accepts_every_job_kind_and_state_beside_the_saved_ones() {
+        // 保存済みの履歴にある種類。
+        for kind in [
+            "recording_save",
+            "model",
+            "audio_import",
+            "transcription",
+            "diarization",
+            "minutes_generation",
+            "voice_registration",
+            "voice_matching",
+            "speaker_completion",
+            "backup",
+            "restore",
+            "deletion",
+            "audio_deletion",
+            "model_deletion",
+        ] {
+            assert!(known_kind(kind), "{kind}");
+        }
+        assert!(!known_kind("unknown"));
+        assert!(JobKind::ALL.iter().all(|kind| known_kind(kind.as_str())));
+        let entry = |state: &str| Entry::new("model", "operation", "モデル", None, state);
+        for state in JobState::ALL
+            .iter()
+            .map(|s| s.as_str())
+            .chain(["attention"])
+        {
+            entry(state).validate().unwrap();
+        }
+        assert!(entry("unknown").validate().is_err());
+        for state in [
+            "succeeded",
+            "failed",
+            "cancelled",
+            "interrupted",
+            "attention",
+        ] {
+            assert!(!entry(state).active(), "{state}");
+        }
+        for state in ["queued", "running", "pausing", "paused"] {
+            assert!(entry(state).active(), "{state}");
+        }
+    }
+
     #[test]
     fn backfill_reads_confirmed_source_times_without_rewriting_existing_jobs() {
         use crate::storage::Storage;

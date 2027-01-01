@@ -13,6 +13,19 @@ const BIN_MS: u32 = 250;
 const BINS: usize = 120;
 const PEAK: i16 = 1000;
 const QUIET: i16 = -1;
+/// 録音中の確認で開いてよいファイル名。両 OS で同じ。
+const CAPTURE_FILES: [&str; 10] = [
+    "input-status.json",
+    "input-journal-status.json",
+    "microphone-selection.status.json",
+    "input-events.json",
+    "input-notices.json",
+    "manifest.json",
+    "microphone.caf",
+    "system.caf",
+    "microphone.wav",
+    "system.wav",
+];
 
 #[cfg(unix)]
 pub fn open_capture_directory(directory: &Path) -> Result<File, String> {
@@ -58,19 +71,7 @@ pub fn open_capture_file_at(parent: &File, name: &str) -> Result<File, String> {
 #[cfg(unix)]
 pub fn open_capture_file_at_optional(parent: &File, name: &str) -> Result<Option<File>, String> {
     use std::os::fd::{AsRawFd, FromRawFd};
-    if !matches!(
-        name,
-        "input-status.json"
-            | "input-journal-status.json"
-            | "microphone-selection.status.json"
-            | "input-events.json"
-            | "input-notices.json"
-            | "manifest.json"
-            | "microphone.caf"
-            | "system.caf"
-            | "microphone.wav"
-            | "system.wav"
-    ) {
+    if !CAPTURE_FILES.contains(&name) {
         return Err("録音確認のファイル名が不正です".into());
     }
     let name = std::ffi::CString::new(name).unwrap();
@@ -101,19 +102,7 @@ pub fn open_capture_file_at(parent: &File, name: &str) -> Result<File, String> {
 }
 #[cfg(not(unix))]
 pub fn open_capture_file_at_optional(parent: &File, name: &str) -> Result<Option<File>, String> {
-    if !matches!(
-        name,
-        "input-status.json"
-            | "input-journal-status.json"
-            | "microphone-selection.status.json"
-            | "input-events.json"
-            | "input-notices.json"
-            | "manifest.json"
-            | "microphone.caf"
-            | "system.caf"
-            | "microphone.wav"
-            | "system.wav"
-    ) {
+    if !CAPTURE_FILES.contains(&name) {
         return Err("録音確認のファイル名が不正です".into());
     }
     let path = crate::windows_files::path(parent)?.join(name);

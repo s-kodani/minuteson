@@ -3,7 +3,9 @@
 //! 文字起こしは保存し直すたびに一式を新しく書くので、消さないと古い一式がたまり続ける。
 //! 議事録や処理の記録が参照するため、解析版の行（IDと内容ハッシュ）は残し、
 //! `analysis_content_removals` に消したことを記録する。終わったジョブが書き出したファイルも消す。
+use super::work_states::sql_list;
 use super::*;
+use mon_contracts::JobState;
 use rusqlite::{config::DbConfig, OptionalExtension, Transaction, TransactionBehavior};
 use std::collections::BTreeSet;
 
@@ -225,10 +227,13 @@ fn entry_names(directory: &Path) -> Result<Vec<String>, String> {
 
 /// ファイルを片付ける種類で、終わったジョブか。
 fn finished(tx: &Transaction<'_>, meeting: &str, job: &str) -> Result<bool, String> {
+    let kinds = sql_list(JobKind::ALL, JobKind::cleans_up_work_files);
+    let ended = sql_list(JobState::ALL, JobState::ended);
     tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE id=?1 AND meeting_id=?2
-           AND kind IN ('transcription','diarization','minutes_generation')
-           AND state IN ('succeeded','failed','cancelled'))",
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE id=?1 AND meeting_id=?2
+               AND kind IN ({kinds}) AND state IN ({ended}))"
+        ),
         [job, meeting],
         |r| r.get(0),
     )

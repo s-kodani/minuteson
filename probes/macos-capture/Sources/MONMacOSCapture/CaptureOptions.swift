@@ -26,11 +26,11 @@ struct Options {
   var usesStandaloneTapProbe: Bool {
     backend == "coreaudio" && !targetPIDs.isEmpty && applicationIdentity == nil
   }
-  var recoversSystemAudio: Bool {
+  var recoversInputs: Bool {
     duration == nil && captureTestOwner == nil && !usesStandaloneTapProbe
       && (targetPIDs.isEmpty || applicationIdentity != nil)
   }
-  var recoversCaptureClock: Bool { publishesInputStatus && recoversSystemAudio }
+  var recoversCaptureClock: Bool { publishesInputStatus && recoversInputs }
   // Creating the tap aggregate may notify existing microphone engines. A
   // private test opens no save window until both explicitly requested inputs
   // are ready, so prepare its tap before activating the microphone.
@@ -217,6 +217,11 @@ struct Options {
         throw ProbeError.usage("wav-v1 requires an owned recording or five-second test")
       }
     }
+    // 録音と 5 秒テストは共通 WAV だけに保存する。CAF は `--duration` の計測だけが使う。
+    if (untilStopped || captureTestOwner != nil) && captureFormat == nil {
+      throw ProbeError.usage(
+        "--until-stopped and --five-second-test require --capture-format wav-v1")
+    }
     if generationLease && (!untilStopped || inputLevelOwner == nil || captureFormat != "wav-v1") {
       throw ProbeError.usage("録音世代の書込み権には録音セッションが必要です")
     }
@@ -224,10 +229,9 @@ struct Options {
       // Foundation rewrites /private/tmp and /private/var into symlink aliases
       // even when the native owner supplied a canonical path. Ordinary owned
       // recordings retain that path for descriptor-relative journal pinning.
-      // Legacy bounded probes/private tests keep their existing path contract.
-      output: captureFormat == "wav-v1"
-        || (untilStopped && captureTestOwner == nil && inputLevelOwner != nil)
-        ? output : output.standardizedFileURL, duration: untilStopped ? nil : duration,
+      // Bounded measurement probes keep their existing path contract.
+      output: captureFormat == "wav-v1" ? output : output.standardizedFileURL,
+      duration: untilStopped ? nil : duration,
       scenario: scenario,
       mode: mode, backend: backend, targetPIDs: targetPIDs, stopOnFile: stopOnFile,
       parentPID: parentPID, microphoneUID: microphoneUID, applicationIdentity: applicationIdentity,

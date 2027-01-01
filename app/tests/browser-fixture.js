@@ -76,6 +76,7 @@ fixture.emitMinutesRuntime = payload => emit("minutes-runtime-progress", payload
 fixture.emitWorkerError = message => emit("analysis-worker-error", message);
 fixture.emitUiPreferences = () => emit("ui-preferences-changed",fixture.uiPreferences?.lockVersion??0);
 fixture.setUtterances = utterances => { analysis.utterances = structuredClone(utterances); };
+fixture.setContentHash = hash => { analysis.contentHash = hash; };
 fixture.seedLongMeetingList = () => {
   meetings.push(...Array.from({length:30},(_,index)=>({...structuredClone(meetings[0]),id:`list-fixture-${index}`,title:`一覧スクロール確認 ${index+1}`})));
 };
@@ -279,6 +280,7 @@ mockIPC(async (command, args) => {
       if (fixture.holdAnalysisRead) await new Promise(resolve => { fixture.releaseAnalysisRead = resolve; });
       return result;
     }
+    case "get_speakers_separated": return currentAnalysis().speakersSeparated !== false;
     case "record_transcript_review": return null;
     case "get_transcript_draft":
       if (fixture.failDraftRead) throw Error("模擬下書き読込失敗");

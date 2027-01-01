@@ -4,12 +4,9 @@
 //! 話者分離のジョブと後続の意図（`post_analysis_intents`）を、解析工程（`analysis_flows`）を経由して結び付ける。
 //! 反映した解析版の ID は、話者の統合で候補の解析版の ID と一致しない場合があるため、
 //! ジョブの `output_analysis_id` とは直接比べない。
+use super::super::work_states::sql_list;
 use super::*;
-
-pub(super) struct Intent {
-    pub id: String,
-    pub phase: String,
-}
+use std::collections::HashMap;
 
 /// 話者分離のジョブと、その反映に対応する後続の意図との関係。
 pub(super) enum Link {
@@ -19,7 +16,8 @@ pub(super) enum Link {
     Stopped,
     /// 後続の意図がない（古い解析、工程が別の実行へ移った、後続なし）。
     None,
-    Intent(Intent),
+    /// 後続の意図の段階。
+    Intent(String),
 }
 
 /// 同じ会議の工程が指す話者分離のジョブについて、その反映で作られた意図を探す。
@@ -44,14 +42,9 @@ pub(super) fn diarization_link(connection: &Connection, job: &JobSnapshot) -> Re
     }
     let intent = connection
         .query_row(
-            "SELECT id,phase FROM post_analysis_intents WHERE meeting_id=?1 AND created_at>=?2 ORDER BY created_at DESC,rowid DESC LIMIT 1",
+            "SELECT phase FROM post_analysis_intents WHERE meeting_id=?1 AND created_at>=?2 ORDER BY created_at DESC,rowid DESC LIMIT 1",
             params![job.meeting_id, job.created_at],
-            |row| {
-                Ok(Intent {
-                    id: row.get(0)?,
-                    phase: row.get(1)?,
-                })
-            },
+            |row| row.get(0),
         )
         .optional()
         .map_err(|e| e.to_string())?;
@@ -70,45 +63,31 @@ pub(super) fn follow_up_state(phase: &str) -> Result<&'static str, String> {
     }
 }
 
-/// 自動の話者補完・声の照合のジョブが、どの話者分離のジョブに続くものかを返す。
-/// 手動で実行した声の照合は、意図に結び付かないため `None`。
-pub(super) fn follow_up_of(
+/// 自動の話者補完・声の照合のジョブが、どの話者分離のジョブに続くものかを、ジョブの ID ごとに返す。
+/// 手動で実行した声の照合は、意図に結び付かないため含めない。
+/// 対応の条件は `diarization_link` が `Link::Intent` を返す場合と同じで、ジョブの数によらず1回で調べる。
+pub(super) fn follow_up_owners(
     connection: &Connection,
-    job: &JobSnapshot,
-) -> Result<Option<String>, String> {
-    if !matches!(
-        job.kind,
-        JobKind::SpeakerCompletion | JobKind::VoiceMatching
-    ) {
-        return Ok(None);
-    }
-    let intent: Option<String> = connection
-        .query_row(
-            "SELECT id FROM post_analysis_intents WHERE meeting_id=?1 AND (completion_job_id=?2 OR matching_job_id=?2)",
-            params![job.meeting_id, job.id],
-            |row| row.get(0),
-        )
-        .optional()
+    job_ids: &str,
+) -> Result<HashMap<String, String>, String> {
+    let follow_ups = sql_list(JobKind::ALL, JobKind::follows_diarization);
+    let mut query = connection
+        .prepare(&format!(
+            "SELECT j.id,d.id FROM json_each(?1) t
+             JOIN processing_jobs j ON j.id=t.value AND j.kind IN ({follow_ups})
+             JOIN analysis_flows f ON f.meeting_id=j.meeting_id AND f.stage='review'
+             JOIN processing_jobs d ON d.id=f.diarization_job_id AND d.meeting_id=f.meeting_id AND d.kind='diarization'
+             WHERE (SELECT i.id FROM post_analysis_intents i WHERE i.meeting_id=j.meeting_id AND i.created_at>=d.created_at
+                    ORDER BY i.created_at DESC,i.rowid DESC LIMIT 1)
+               IN (SELECT id FROM post_analysis_intents WHERE meeting_id=j.meeting_id AND (completion_job_id=j.id OR matching_job_id=j.id))"
+        ))
         .map_err(|e| e.to_string())?;
-    let Some(intent) = intent else {
-        return Ok(None);
-    };
-    let diarization: Option<String> = connection
-        .query_row(
-            "SELECT d.id FROM analysis_flows f JOIN processing_jobs d ON d.id=f.diarization_job_id AND d.meeting_id=f.meeting_id WHERE f.meeting_id=?1 AND d.kind='diarization'",
-            params![job.meeting_id],
-            |row| row.get(0),
-        )
-        .optional()
+    let owners = query
+        .query_map([job_ids], |row| Ok((row.get(0)?, row.get(1)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
         .map_err(|e| e.to_string())?;
-    let Some(diarization) = diarization else {
-        return Ok(None);
-    };
-    let owner = load_job(connection, &diarization)?.ok_or("話者分離のジョブがありません")?;
-    Ok(match diarization_link(connection, &owner)? {
-        Link::Intent(found) if found.id == intent => Some(diarization),
-        _ => None,
-    })
+    Ok(owners)
 }
 
 #[cfg(test)]

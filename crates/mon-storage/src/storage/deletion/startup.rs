@@ -282,6 +282,8 @@ fn inspect_completed_attention(
     models_root: Option<&std::path::Path>,
     archive: Option<&ArchivedReceipts>,
 ) -> Result<Vec<(String, &'static str)>, String> {
+    // ここは読むだけなので、完了した記録が何件あっても DB 全体の検査は1回でよい。
+    let _checks = super::verification::DatabaseScope::of(db);
     let present: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='maintenance_operations')", [], |r| r.get(0)).map_err(|e| e.to_string())?;
     let mut attention = Vec::new();
     if present {

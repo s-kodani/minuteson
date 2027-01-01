@@ -14,6 +14,12 @@ pub use crate::storage::placement::Progress;
 pub use activation::fixture as activation_fixture;
 mod history;
 
+#[cfg(test)]
+thread_local! {
+    /// このスレッドで台帳の全体を検査した回数（配置の台帳、移行先の台帳）。
+    static LEDGER_INSPECTIONS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
 const SCHEMA: &str = "
 CREATE TABLE metadata(id INTEGER PRIMARY KEY CHECK(id=1),intent TEXT NOT NULL CHECK(length(CAST(intent AS BLOB))<=65536),intent_hash TEXT NOT NULL CHECK(length(intent_hash)=64),manifest TEXT NOT NULL CHECK(length(CAST(manifest AS BLOB))<=67108864),manifest_hash TEXT NOT NULL CHECK(length(manifest_hash)=64),path_count INTEGER NOT NULL CHECK(path_count BETWEEN 1 AND 200001),state TEXT NOT NULL CHECK(state IN ('copying','ready')));
 CREATE TABLE paths(path TEXT PRIMARY KEY NOT NULL CHECK(length(CAST(path AS BLOB)) BETWEEN 1 AND 1024),directory INTEGER NOT NULL CHECK(directory IN (0,1)),size INTEGER NOT NULL CHECK(size>=0),hash TEXT CHECK(hash IS NULL OR length(hash)=64),identity TEXT CHECK(identity IS NULL OR length(CAST(identity AS BLOB))<=512),identity_hash TEXT CHECK(identity_hash IS NULL OR length(identity_hash)=64),state TEXT NOT NULL CHECK(state IN ('pending','owned','copied')),CHECK((identity IS NULL)=(identity_hash IS NULL)),CHECK((state='pending')=(identity IS NULL)),CHECK((directory=1)=(hash IS NULL)));
@@ -94,6 +100,8 @@ pub struct Placement<'a> {
     manifest: Manifest,
     nodes: BTreeMap<String, Node>,
     uncertain: bool,
+    // 移行先の台帳を照合した結果と、照合した時点のファイルID・サイズ・更新日時。
+    handoff: std::cell::RefCell<Option<(ControlProof, std::sync::Arc<history::Saved>)>>,
     // Keep the OS mutex until after the SQLite connection has closed. On macOS
     // a whole-file Rust lock on the DB itself conflicts with SQLite's locks.
     lock: PlacementLock,
@@ -389,6 +397,8 @@ impl Bootstrap {
             crate::native_fs::sync_handle(&file).map_err(|e| e.to_string())?;
             crate::native_fs::sync_handle(&self.directory).map_err(|e| e.to_string())?;
         }
+        #[cfg(test)]
+        LEDGER_INSPECTIONS.set((LEDGER_INSPECTIONS.get().0 + 1, LEDGER_INSPECTIONS.get().1));
         let integrity: String = db
             .query_row("PRAGMA integrity_check", [], |r| r.get(0))
             .map_err(|e| e.to_string())?;
@@ -412,9 +422,42 @@ impl Bootstrap {
         {
             return Err("配置台帳と現在の確認対象が一致しません。上書きしません".into());
         }
+        // 目録の照合は1回の問い合わせで行う。件数の超過は1件多く読めば分かる。
+        type Row = (
+            bool,
+            i64,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            String,
+        );
+        let mut rows: BTreeMap<String, Row> = db
+            .prepare(
+                "SELECT path,directory,size,hash,identity,identity_hash,state FROM paths LIMIT ?1",
+            )
+            .map_err(|e| e.to_string())?
+            .query_map([entries.len() as i64 + 1], |r| {
+                Ok((
+                    r.get(0)?,
+                    (
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ),
+                ))
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        let actual = rows.len();
         let mut nodes = BTreeMap::new();
         for e in entries {
-            let (d,size,sha,json,proof,state):(bool,i64,Option<String>,Option<String>,Option<String>,String)=db.query_row("SELECT directory,size,hash,identity,identity_hash,state FROM paths WHERE path=?1",params![e.relative_path],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).map_err(|e|e.to_string())?;
+            let (d, size, sha, json, proof, state) = rows
+                .remove(&e.relative_path)
+                .ok_or("配置対象または所有状態が変更されています")?;
             if d != e.directory
                 || u64::try_from(size).ok() != Some(e.size)
                 || sha != e.hash
@@ -437,10 +480,7 @@ impl Bootstrap {
                 },
             );
         }
-        let actual: i64 = db
-            .query_row("SELECT count(*) FROM paths", [], |r| r.get(0))
-            .map_err(|e| e.to_string())?;
-        if actual != nodes.len() as i64 {
+        if actual != nodes.len() {
             return Err("配置対象の件数が変更されています".into());
         }
         if saved.5 == "ready" && nodes.values().any(|n| n.state != "copied") {
@@ -473,6 +513,7 @@ impl Bootstrap {
             manifest,
             nodes,
             uncertain: false,
+            handoff: Default::default(),
             lock,
             lock_path,
             lock_proof,

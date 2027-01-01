@@ -34,6 +34,38 @@ enum CaptureSession {
     return diagnostic
   }
 
+  /// 共通 WAV の終了時刻。両方の取得の停止を確かめ、停止より後まで保存した音声があれば
+  /// その終わりまで延ばして推定と記録する。返すのは WAV を確定する時刻。
+  static func finishEnding(
+    _ manifest: inout Manifest, clock: CaptureClockDomain?,
+    geometry: (origin: Int64?, microphoneEnd: Int64, systemEnd: Int64),
+    microphoneClosure: CaptureClosure?, systemClosure: CaptureClosure?
+  ) throws -> Int64 {
+    guard let clock, let microphoneClosure, let systemClosure, let origin = geometry.origin
+    else { throw ProbeError.capture("single WAV acquisition ending is unavailable") }
+    let (metadata, observed) = try clock.ending(
+      originNanoseconds: origin, microphone: microphoneClosure, system: systemClosure)
+    let microphoneEnd = max(observed.microphoneClosedUs, (geometry.microphoneEnd - origin) / 1000)
+    let systemEnd = max(observed.systemClosedUs, (geometry.systemEnd - origin) / 1000)
+    let end = max(microphoneEnd, systemEnd)
+    guard end <= (9_007_199_254_740_991 - 1_000_000) / 1000 else {
+      throw ProbeError.capture("single WAV ending is outside precision bounds")
+    }
+    let estimated =
+      microphoneEnd != observed.microphoneClosedUs
+      || systemEnd != observed.systemClosedUs || manifest.microphone.clockAlignment != nil
+      || manifest.system.clockAlignment != nil
+    manifest.captureClock = CaptureClockMetadata(
+      originUtcMs: metadata.originUtcMs,
+      uncertaintyNs: estimated
+        ? max(metadata.uncertaintyNs, end * 1000 + 1_000_000) : metadata.uncertaintyNs)
+    manifest.captureEnd = CaptureEndMetadata(
+      microphoneClosedUs: microphoneEnd, systemClosedUs: systemEnd, endUs: end)
+    manifest.timingEstimated = estimated ? true : nil
+    manifest.observedCaptureEnd = estimated ? observed : nil
+    return origin + end * 1000
+  }
+
   @MainActor
   static func run(_ options: Options) async throws {
     if options.generationLease {
@@ -100,7 +132,7 @@ enum CaptureSession {
     defer { journalStatus?.removeIfOwned() }
     let segmentCommits = RawSegmentCommitWorker()
     let liveWav: LiveWavSession?
-    if options.writesWav && options.publishesInputStatus {
+    if options.publishesInputStatus {
       guard let recordingStarted = PCMInputLevel.nowNanoseconds() else {
         throw ProbeError.capture("録音開始時刻を確認できません")
       }
@@ -111,27 +143,27 @@ enum CaptureSession {
       liveWav = nil
     }
     let testMicWav =
-      try options.writesWav && testWindow != nil
+      try testWindow != nil
       ? LiveWavSession(
         output: options.output, owner: options.inputLevelOwner!, commits: segmentCommits,
         fileName: "microphone.wav", onlyLane: 0) : nil
     let testSystemWav =
-      try options.writesWav && testWindow != nil
+      try testWindow != nil
       ? LiveWavSession(
         output: options.output, owner: options.inputLevelOwner!, commits: segmentCommits,
         fileName: "system.wav", onlyLane: 1) : nil
-    let rawMic =
-      options.publishesInputStatus || testMicWav != nil
-      ? try RawRecordingSegments(
-        output: options.output, owner: options.inputLevelOwner!, lane: "microphone",
-        allowsClockRebasing: options.recoversCaptureClock,
-        commits: segmentCommits, wavSession: testMicWav ?? liveWav) : nil
-    let rawSystem =
-      options.publishesInputStatus || testSystemWav != nil
-      ? try RawRecordingSegments(
-        output: options.output, owner: options.inputLevelOwner!, lane: "system",
-        allowsClockRebasing: options.recoversCaptureClock,
-        commits: segmentCommits, wavSession: testSystemWav ?? liveWav) : nil
+    // 製品の録音と 5 秒テストは共通 WAV へ保存する。`--duration` の計測は共通 WAV を持たず、
+    // 入力ごとの連続 CAF へ保存する。
+    func segments(_ lane: String, _ wav: LiveWavSession?) throws -> RawRecordingSegments? {
+      try wav.map {
+        try RawRecordingSegments(
+          owner: options.inputLevelOwner!, lane: lane,
+          allowsClockRebasing: options.recoversCaptureClock, commits: segmentCommits,
+          wavSession: $0)
+      }
+    }
+    let rawMic = try segments("microphone", testMicWav ?? liveWav)
+    let rawSystem = try segments("system", testSystemWav ?? liveWav)
     let trackExtension = options.writesWav ? "wav" : "caf"
     let systemStopRequest = options.output.appendingPathComponent("stop.request")
     let systemParentPID = options.parentPID
@@ -144,28 +176,32 @@ enum CaptureSession {
           && !parentHasExited(systemParentPID))
     }
     let mic = MicrophoneRecorder(
-      outputURL: options.output.appendingPathComponent("microphone." + trackExtension),
+      writer: rawMic
+        ?? ContinuousMicrophoneFile(options.output.appendingPathComponent("microphone.caf")),
       clock: clock,
       microphoneUID: options.microphoneUID,
       applicationIdentity: options.applicationIdentity,
       processFamily: processFamily,
       levelsEnabled: options.inputLevelOwner != nil,
-      testWindow: testWindow, inputEventObserver: inputEvents?.observer(.microphone),
-      rawSegments: rawMic,
+      testWindow: testWindow, retries: options.recoversInputs,
+      inputEventObserver: inputEvents?.observer(.microphone),
       mayContinue: { stopMonitor.mayContinue() },
       // 機器一覧と権限は、HAL の変更通知と 1 秒の heartbeat で更新する（100 ms ごとに TCC を読まない）。
       devices: { try InputDeviceCatalog.shared.devices() },
       heartbeatPermission: { InputDeviceCatalog.shared.permission() })
+    let systemWriter: any SystemTrackWriter =
+      rawSystem.map(SystemPCMWriter.init)
+      ?? ContinuousSystemFile(options.output.appendingPathComponent("system.caf"))
     let system = SystemAudioRecorder(
-      outputURL: options.output.appendingPathComponent("system." + trackExtension), clock: clock,
+      writer: systemWriter, clock: clock,
       levelsEnabled: options.inputLevelOwner != nil, testWindow: testWindow,
-      retries: options.recoversSystemAudio, backend: options.backend,
+      retries: options.recoversInputs, backend: options.backend,
       mayContinue: { stopMonitor.mayContinue() },
-      inputEventObserver: inputEvents?.observer(.system), rawSegments: rawSystem,
-      processFamily: processFamily)
+      inputEventObserver: inputEvents?.observer(.system), processFamily: processFamily)
+    // 単独のタップの計測（`--duration` と `--pid`）だけが使う。
     let tap = CoreAudioTapRecorder(
-      outputURL: options.output.appendingPathComponent("system." + trackExtension), clock: clock,
-      levelsEnabled: options.inputLevelOwner != nil, rawSegments: rawSystem)
+      outputURL: options.output.appendingPathComponent("system.caf"),
+      levelsEnabled: options.inputLevelOwner != nil)
     var telemetry: CaptureTelemetryPublisher?
     let journalPublisher = GatedPublisher<InputJournalPersistence>()
     defer { telemetry?.stop() }
@@ -370,6 +406,7 @@ enum CaptureSession {
         }
         let deadline = ContinuousClock.now.advanced(by: .seconds(duration))
         while ContinuousClock.now < deadline {
+          if !options.usesStandaloneTapProbe { system.maintain() }
           try mic.snapshot().requireWritable()
           try (options.usesStandaloneTapProbe ? tap.snapshot() : system.snapshot())
             .requireWritable()
@@ -379,10 +416,8 @@ enum CaptureSession {
       telemetry?.stop()
       testWindow?.finish(at: PCMInputLevel.nowNanoseconds())
       let systemClosure = try await stopInputs(microphone: mic) {
-        if options.publishesInputStatus {
-          return options.usesStandaloneTapProbe
-            ? try tap.stopRecording() : try await system.stopRecording()
-        }
+        // 製品の録音は単独のタップを使わない（`--capture-format` が拒否する）。
+        if options.publishesInputStatus { return try await system.stopRecording() }
         if options.usesStandaloneTapProbe { try tap.stop() } else { try await system.stop() }
         return nil
       }
@@ -392,33 +427,9 @@ enum CaptureSession {
       manifest.system = systemStats
       if let liveWav {
         let diagnostic = try finishSharedWav(liveWav) {
-          let geometry = liveWav.captureGeometry()
-          guard let clock, let microphoneClosure = mic.captureClosure, let systemClosure,
-            let origin = geometry.origin
-          else { throw ProbeError.capture("single WAV acquisition ending is unavailable") }
-          let (metadata, observed) = try clock.ending(
-            originNanoseconds: origin, microphone: microphoneClosure, system: systemClosure)
-          let microphoneEnd = max(
-            observed.microphoneClosedUs, (geometry.microphoneEnd - origin) / 1000)
-          let systemEnd = max(
-            observed.systemClosedUs, (geometry.systemEnd - origin) / 1000)
-          let end = max(microphoneEnd, systemEnd)
-          guard end <= (9_007_199_254_740_991 - 1_000_000) / 1000 else {
-            throw ProbeError.capture("single WAV ending is outside precision bounds")
-          }
-          let estimated =
-            microphoneEnd != observed.microphoneClosedUs
-            || systemEnd != observed.systemClosedUs || micStats.clockAlignment != nil
-            || systemStats.clockAlignment != nil
-          manifest.captureClock = CaptureClockMetadata(
-            originUtcMs: metadata.originUtcMs,
-            uncertaintyNs: estimated
-              ? max(metadata.uncertaintyNs, end * 1000 + 1_000_000) : metadata.uncertaintyNs)
-          manifest.captureEnd = CaptureEndMetadata(
-            microphoneClosedUs: microphoneEnd, systemClosedUs: systemEnd, endUs: end)
-          manifest.timingEstimated = estimated ? true : nil
-          manifest.observedCaptureEnd = estimated ? observed : nil
-          return origin + end * 1000
+          try finishEnding(
+            &manifest, clock: clock, geometry: liveWav.captureGeometry(),
+            microphoneClosure: mic.captureClosure, systemClosure: systemClosure)
         }
         if let diagnostic { manifest.errors.append(diagnostic) }
         manifest.singleWav = liveWav.snapshot()
@@ -456,15 +467,9 @@ enum CaptureSession {
           try verifyRecordedCAF(
             options.output.appendingPathComponent("system.caf"), expected: systemStats)
         }
-        if let clock {
-          if options.publishesInputStatus {
-            try manifest.finalizeStoppedClock(
-              clock, microphoneClosure: mic.captureClosure, systemClosure: systemClosure)
-          } else if let testWindow {
-            try manifest.finalizeTestClock(clock, window: testWindow)
-          } else {
-            try manifest.finalizeClock(clock)
-          }
+        // ここへ来るのは 5 秒テストと、時計を持たない `--duration` の計測。
+        if let clock, let testWindow {
+          try manifest.finalizeTestClock(clock, window: testWindow)
         }
       }
       try testMicWav?.finish()

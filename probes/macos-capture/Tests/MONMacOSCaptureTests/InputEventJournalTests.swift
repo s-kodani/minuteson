@@ -55,7 +55,7 @@ final class InputEventJournalTests: XCTestCase {
   }
 
   private func cycle(_ policy: inout MicrophoneRecovery) throws {
-    policy.interrupt("device_disconnected")
+    policy.interrupt(.deviceDisconnected)
     let token = try policy.begin(device)
     try policy.activate(token)
   }
@@ -64,7 +64,7 @@ final class InputEventJournalTests: XCTestCase {
     let output = "/private/tmp/native-owned-recording"
     let options = try Options.parse([
       "--output", output, "--until-stopped", "--stop-on-file", "--parent-pid", "1",
-      "--input-level-owner", owner,
+      "--input-level-owner", owner, "--capture-format", "wav-v1",
     ])
     XCTAssertTrue(options.publishesInputStatus)
     XCTAssertEqual(options.output.path, output)
@@ -81,7 +81,7 @@ final class InputEventJournalTests: XCTestCase {
     try sys.activate(first)
     sys.operationFinished(first)
     try cycle(&mic)
-    sys.interrupt("stream_stopped")
+    sys.interrupt(.streamStopped)
     let second = try sys.begin(at: 1_000_000_001)
     try sys.activate(second)
     sys.operationFinished(second)
@@ -395,7 +395,7 @@ final class InputEventJournalTests: XCTestCase {
     try cycle(&policy)
     try journal.flush()
     gate.hold()
-    policy.interrupt("device_disconnected")
+    policy.interrupt(.deviceDisconnected)
     XCTAssertEqual(gate.entered.wait(timeout: .now() + 2), .success)
     try Data("committed 2; pending 3".utf8).write(to: output.appendingPathComponent("ready"))
     // Parent kills only this known synthetic XCTest child, never the product.

@@ -272,10 +272,10 @@ fn full_inspection_runs_only_on_the_recovered_start_and_while_review_remains() {
     drop(s);
     drop(b);
     f.change_birth();
-    // 復旧した起動は、写しの検査と開くときの検査を行う。
-    assert_eq!(inspections_in_one_start(&f), 2);
+    // 復旧した起動は写しを1回検査し、同じ実体の本体は検査し直さない。
+    assert_eq!(inspections_in_one_start(&f), 1);
     // 確認が残っている間は、再起動しても同じ。
-    assert_eq!(inspections_in_one_start(&f), 2);
+    assert_eq!(inspections_in_one_start(&f), 1);
 
     let db = rusqlite::Connection::open(database).unwrap();
     assert_eq!(
@@ -305,8 +305,78 @@ fn a_recovery_without_review_is_inspected_only_on_that_start() {
     drop(s);
     drop(b);
     f.change_birth();
-    assert_eq!(inspections_in_one_start(&f), 2);
+    assert_eq!(inspections_in_one_start(&f), 1);
     assert_eq!(inspections_in_one_start(&f), 0);
+}
+
+#[test]
+fn a_corrupt_database_is_refused_on_recovery_and_while_review_remains() {
+    for review in [false, true] {
+        let f = Fixture::new();
+        let (b, s) = f.start();
+        let database = b.root().join("meetings.sqlite3");
+        s.create_meeting("壊れる会議").unwrap();
+        if review {
+            mon_storage::test_support::database::seed_revision_prune_attention(
+                &s,
+                &Uuid::new_v4().to_string(),
+            );
+        }
+        drop(s);
+        drop(b);
+        if review {
+            f.change_birth();
+            drop(f.start());
+        }
+        // 定義と参照は正しいまま、整合性検査だけが失敗する壊れ方。
+        let db = rusqlite::Connection::open(&database).unwrap();
+        db.execute_batch(
+            "PRAGMA ignore_check_constraints=ON; UPDATE meetings SET lifecycle='broken'",
+        )
+        .unwrap();
+        drop(db);
+        if !review {
+            f.change_birth();
+        }
+        let config = std::fs::read(f.config.join(NAME)).unwrap();
+        let contents = std::fs::read(&database).unwrap();
+        let error = Bootstrap::open(&f.config, &f.data)
+            .and_then(|b| b.open_storage().map(drop))
+            .expect_err(&format!("review={review}"));
+        assert!(
+            error.contains("復旧対象DBの整合性検査に失敗しました"),
+            "{error}"
+        );
+        assert_eq!(std::fs::read(f.config.join(NAME)).unwrap(), config);
+        assert_eq!(std::fs::read(&database).unwrap(), contents);
+    }
+}
+
+#[test]
+fn a_database_changed_after_the_review_inspection_is_inspected_again_on_open() {
+    let f = Fixture::new();
+    let (b, s) = f.start();
+    let database = b.root().join("meetings.sqlite3");
+    mon_storage::test_support::database::seed_revision_prune_attention(
+        &s,
+        &Uuid::new_v4().to_string(),
+    );
+    drop(s);
+    drop(b);
+    f.change_birth();
+    drop(f.start());
+    let before = mon_storage::test_support::rebinding_inspections();
+    let b = Bootstrap::open(&f.config, &f.data).unwrap();
+    // 写しの検査の後で書き換えられたら、開く接続でもう一度検査する。
+    rusqlite::Connection::open(&database)
+        .unwrap()
+        .execute_batch("CREATE TABLE added(value); DROP TABLE added")
+        .unwrap();
+    drop(b.open_storage().unwrap());
+    assert_eq!(
+        mon_storage::test_support::rebinding_inspections() - before,
+        2
+    );
 }
 
 #[test]

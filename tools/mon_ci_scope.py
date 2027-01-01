@@ -161,13 +161,15 @@ def select(names, *, full=False, main=False):
             # newly introduced directories until an explicit scope is reviewed.
             checks.update(CHECKS)
             languages.update(LANGUAGES)
-    # browser でも同じ単体テストを実行する。
+    # browser でも同じ単体テストを実行するので、browser を実行するときは frontend を足さない。
     if frontend_inputs_changed and "browser" not in checks:
         checks.add("frontend")
     code = bool(checks)
     if full or (main and code):
         checks.update(CHECKS)
         languages.update(LANGUAGES)
+    if "browser" in checks:
+        checks.discard("frontend")
     return {**{key: key in checks for key in CHECKS}, "code": code or full,
             "has_codeql": bool(languages),
             "codeql": codeql_matrix(languages)}
@@ -232,8 +234,7 @@ def security_pr_plan(values, changes):
     for _, name in code:
         path = PurePosixPath(name)
         if (name in ("app/src/ipc.ts", "app/src-tauri/app_commands.rs",
-                     "app/src-tauri/command_registry.json", "app/src-tauri/src/command_handler.rs",
-                     "app/src-tauri/src/command_roles.rs")
+                     "app/src-tauri/command_registry.json", "app/src-tauri/src/command_handler.rs")
                 or name.startswith(("app/src/generated/", "app/src-tauri/capabilities/",
                                     "app/src-tauri/permissions/", "crates/mon-contracts/"))
                 or (name.startswith("app/src-tauri/src/") and path.name == "commands.rs")

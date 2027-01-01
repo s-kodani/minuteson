@@ -36,7 +36,7 @@ void advance_frontier(LiveWav& recording,Lane& lane,unsigned index,std::uint64_t
   // empty position would read as idle since the epoch and flush the converter
   // after the first packet, restarting it with an extra output frame.
   const auto waiting_from=std::max(through,lane.wav->received_through());
-  if(!lane.measured||static_cast<std::int64_t>(now)-waiting_from/100>7500000){
+  if(!lane.measured||static_cast<std::int64_t>(now)-waiting_from/100>static_cast<std::int64_t>(mon_capture_limit(15)/100)){
     if(auto frontier=lane.idle_frontier(idle_through)){
       // Carry the converter across the idle stretch with silence instead of
       // finishing it: a restart after every pause is a step in the audio.
@@ -62,7 +62,7 @@ struct CaptureSession {
     Handle generation_lease;
   ScopedAudioPriority audio_priority;
   Json manifest,journal_persistence=nullptr;std::unique_ptr<MetadataWorker> metadata;std::unique_ptr<TelemetryWriter> telemetry;
-  auto storage_pending=std::make_shared<StoragePending>();std::shared_ptr<RawCommitWorker> commits;
+  auto storage_pending=std::make_shared<StoragePending>();
   std::shared_ptr<LiveWav> live_wav;
   std::unique_ptr<Lane> mic_lane,system_lane;
   IdleSleepGuard awake;
@@ -196,7 +196,6 @@ struct CaptureSession {
     std::uint64_t synthetic_arrival=0;
     std::string selection_error;
     while(true){
-      if(commits)commits->check();
       if(WaitForSingleObject(parent.value,0)!=WAIT_TIMEOUT)throw std::runtime_error("capture parent exited");
       // Stop and selection requests are files; look for them every 250 ms
       // rather than on every 10 ms turn (a stop is noticed at most 250 ms later).
@@ -338,9 +337,7 @@ struct CaptureSession {
     system.close();const auto closed=std::max({qpc(),closed_through(system),mic_closed});
     // Preserve the buffered tail even when an unreturned native preparation
     // prevents producer-closure proof. Only finish() may publish closed=true.
-    if(mic.raw){mic.raw->seal();system.raw->seal();}
-    if(!mic.acquisition_closed()||!system.acquisition_closed()){if(commits)commits->wait();throw std::runtime_error("音声入力の準備処理の終了を確認できません。確定済み原音声を保持しています。録音を回復してください");}
-    if(mic.raw){mic.raw->finish();system.raw->finish();commits->wait();}
+    if(!mic.acquisition_closed()||!system.acquisition_closed()){throw std::runtime_error("音声入力の準備処理の終了を確認できません。確定済み原音声を保持しています。録音を回復してください");}
     if(live_wav){live_wav->advance(0,static_cast<std::int64_t>(closed*100));live_wav->advance(1,static_cast<std::int64_t>(closed*100));live_wav->drain(static_cast<std::int64_t>(closed*100));live_wav->finish();}
     mic.binding.stopped();system.binding.stopped();publish_status(true);telemetry->finish();metadata->finish();journal_persistence=metadata->persistence();if(!metadata->error().empty()){manifest["inputDiagnosticsState"]="unconfirmed";manifest["inputEventJournalError"]=metadata->error();}metadata.reset();
     const auto mic_received=live_wav?mic.wav->frames:mic.frames;
@@ -349,7 +346,6 @@ struct CaptureSession {
     auto origin=live_wav?static_cast<std::uint64_t>(live_wav->origin()/100):mic.frames?(system.frames?std::min(mic.first,system.first):mic.first):system.first;
     manifest["microphone"]=mic.track(origin);manifest["system"]=system.track(origin);manifest["systemAudioUnreceived"]=system_received==0;
     manifest["microphoneAudioUnreceived"]=mic_received==0;
-    if(mic.raw){manifest["microphone"]["rawSegments"]=mic.raw->status();manifest["system"]["rawSegments"]=system.raw->status();manifest["clockMappingSource"]="sealed_raw_v1";}
     if(live_wav)manifest["singleWav"]=live_wav->status();
     auto uncertainty=std::max(1000000ULL,std::max(mic.clock.max_boundary_adjustment_ticks,system.clock.max_boundary_adjustment_ticks)*100);
     manifest["timingEstimated"]=(mic.clock.estimated_packets+system.clock.estimated_packets)!=0;
@@ -364,15 +360,14 @@ struct CaptureSession {
     // Stop every source first. Then preserve accepted queued/tail PCM where the
     // disk owner is still usable; never publish producer closure after failure.
     for(auto* lane:{mic_lane.get(),system_lane.get()})if(lane){try{lane->stop_acquisition();}catch(...) {}}
-    for(auto* lane:{mic_lane.get(),system_lane.get()})if(lane){try{lane->close();}catch(...) {}if(lane->raw){try{lane->raw->drain();lane->raw->seal();}catch(...) {}}}
-    if(commits){try{commits->wait();}catch(...) {}}
+    for(auto* lane:{mic_lane.get(),system_lane.get()})if(lane){try{lane->close();}catch(...) {}}
     if(live_wav){try{live_wav->preserve_prefix();}catch(...) {}}
     if(telemetry)telemetry->finish();
     if(metadata){metadata->finish();metadata.reset();}
     try{diagnostics("failed",error.what());}catch(...){}
     if(!manifest.is_null()){
       manifest["inputDiagnosticsState"]="unconfirmed";manifest["inputEventJournalError"]="録音異常終了のため履歴の停止時封印を確認できません";
-      if(mic_lane&&system_lane){auto origin=mic_lane->frames?mic_lane->first:system_lane->first;if(system_lane->frames)origin=std::min(origin,system_lane->first);manifest["microphone"]=mic_lane->track(origin);manifest["system"]=system_lane->track(origin);if(mic_lane->raw){manifest["microphone"]["rawSegments"]=mic_lane->raw->status();manifest["system"]["rawSegments"]=system_lane->raw->status();}}
+      if(mic_lane&&system_lane){auto origin=mic_lane->frames?mic_lane->first:system_lane->first;if(system_lane->frames)origin=std::min(origin,system_lane->first);manifest["microphone"]=mic_lane->track(origin);manifest["system"]=system_lane->track(origin);}
       if(live_wav)manifest["singleWav"]=live_wav->status();
       manifest["state"]="failed";manifest["errors"]=Json::array({error.what()});try{atomic_json(s.output/L"manifest.json",manifest);}catch(...){}
     }std::cerr<<error.what()<<std::endl;return 1;

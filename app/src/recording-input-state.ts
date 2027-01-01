@@ -14,13 +14,12 @@ export const validInputOwner=owner;
 const integer=(v:unknown,min=0)=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=min;
 const time=(v:number)=>Number.isFinite(v)&&v>=0&&v<=Number.MAX_SAFE_INTEGER;
 const sameInput=(a:MicrophoneStatus|null,b:MicrophoneStatus|null)=>a===null||b===null?a===b:a.state===b.state&&a.sourceEpoch===b.sourceEpoch&&a.interruptions===b.interruptions&&a.reason===b.reason;
-const reasons=new Set(["identity_changed","device_changed","engine_changed","device_disconnected","identity_ambiguous","metadata_unavailable","permission_unavailable","restart_failed","format_changed","clock_changed","invalid_audio_data"]);
-const systemReasons=new Set(["stream_stopped","application_unavailable","acquisition_timeout","permission_unavailable","restart_failed","format_changed","clock_changed","invalid_audio_data"]);
+export const inputReasons={microphone:new Set(["identity_changed","device_changed","engine_changed","device_disconnected","identity_ambiguous","metadata_unavailable","permission_unavailable","restart_failed","format_changed","clock_changed","invalid_audio_data"]),system:new Set(["stream_stopped","application_unavailable","acquisition_timeout","permission_unavailable","restart_failed","format_changed","clock_changed","invalid_audio_data"])};
 function record(v:unknown,keys:string[]){if(!v||typeof v!=="object"||Array.isArray(v)||Object.keys(v).sort().join("|")!==keys.slice().sort().join("|"))throw Error("入力状態の形式が不正です。");return v as Record<string,unknown>;}
 function input(value:unknown,kind:InputKind):MicrophoneStatus{
     const m=record(value,["state","sourceEpoch","interruptions","reason"]);
     if(!integer(m.sourceEpoch)||!integer(m.interruptions)||typeof m.state!=="string"||!["connected","disconnected","reconnecting","unavailable","stopped"].includes(m.state)||
-      !(m.reason===null||typeof m.reason==="string"&&(kind==="microphone"?reasons:systemReasons).has(m.reason))||
+      !(m.reason===null||typeof m.reason==="string"&&inputReasons[kind==="microphone"?"microphone":"system"].has(m.reason))||
       m.state==="connected"&&(m.sourceEpoch===0||Number(m.interruptions)>=Number(m.sourceEpoch)||m.reason!==null)||["disconnected","unavailable"].includes(m.state)&&(m.interruptions===0||m.reason===null))throw Error("入力の取得状態が不正です。");
     return m as MicrophoneStatus;
 }

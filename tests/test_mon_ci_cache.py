@@ -1,5 +1,8 @@
+import ast
 import importlib.util
 from pathlib import Path
+import re
+import subprocess
 import tempfile
 import unittest
 
@@ -24,6 +27,54 @@ class NativeCacheTests(unittest.TestCase):
                 path.write_bytes(b'changed')
                 self.assertNotEqual(key, cache.windows_runtime_package_key(root, identity), name)
                 path.unlink()
+
+    def test_windows_runtime_key_lists_every_repository_file_its_tools_read(self):
+        # The list is written by hand, and a missing entry restores a stale runtime.
+        # Follow the imports and path literals of the tools that build and reuse it,
+        # and the module files of the helper they compile.
+        definition = cache.COMPONENTS['windows-runtime']
+        # Build outputs exist only after a local build, so ask Git instead of the disk.
+        listed = subprocess.run(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+                                cwd=ROOT, check=True, capture_output=True).stdout.decode('utf8').split('\0')
+        repository = {str(path) for name in listed if name for path in (Path(name), *Path(name).parents)}
+        modules, references = set(), set()
+        pending = ['tools/mon_windows_runtime.py', 'tools/mon_windows_runtime_cache.py']
+        while pending:
+            name = pending.pop()
+            if name in modules:
+                continue
+            modules.add(name)
+            for node in ast.walk(ast.parse((ROOT / name).read_text(encoding='utf8'))):
+                if isinstance(node, ast.Import):
+                    imported = [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom):
+                    imported = [node.module]
+                elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    imported = [node.value[:-3]] if re.fullmatch(r'mon_\w+\.py', node.value) else []
+                    # .github paths name the workflows the verifier trusts; they are not compiler inputs.
+                    if '/' in node.value and not node.value.startswith(('/', '.cache', 'output', '.github')) \
+                            and str(Path(node.value)) in repository:
+                        references.add(node.value)
+                else:
+                    continue
+                pending.extend(f'tools/{module}.py' for module in imported if (ROOT / f'tools/{module}.py').is_file())
+        sources = [name for name in references if name.endswith('.rs')]
+        self.assertIn('probes/diarization-helper/main.rs', sources)
+        while sources:
+            source = ROOT / sources.pop()
+            for attribute, module in re.findall(r'^(#\[cfg\(test\)\]\s*)?(?:pub\s+)?mod\s+(\w+);',
+                                                source.read_text(encoding='utf8'), re.M):
+                if attribute:
+                    continue
+                name = (source.parent / f'{module}.rs').relative_to(ROOT).as_posix()
+                references.add(name)
+                sources.append(name)
+        # Signing changes no unsigned package, and only unsigned packages are cached.
+        references.discard('tools/sign-windows.ps1')
+        missing = sorted(name for name in modules | references
+                         if name not in definition['files']
+                         and not any(name == tree or name.startswith(tree + '/') for tree in definition['trees']))
+        self.assertEqual(missing, [])
 
     def test_only_components_that_compile_an_input_are_invalidated(self):
         with tempfile.TemporaryDirectory() as temporary:

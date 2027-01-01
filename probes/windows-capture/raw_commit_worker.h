@@ -3,7 +3,6 @@
 struct RawCommitState {
   std::mutex mutex;
   MonRawPrefix prefix=mon_capture_prefix_empty();
-  std::vector<ClockPart> clocks;
   bool closed=false;
   std::string failure;
 };
@@ -11,14 +10,12 @@ struct RawCommitJob {
   fs::path directory;std::string lane,audio_name,receipt_name,receipt,tip;
   unsigned lane_index=0;
   std::vector<BYTE> body;
-  std::vector<ClockPart> clocks;
   MonRawPrefix before{},after{};
   std::uint64_t source_end=0,charged_bytes=0;
   std::shared_ptr<RawCommitState> state;
   bool final=false;
   std::uint64_t bytes()const{return sizeof(*this)+body.capacity()+receipt.capacity()+tip.capacity()
-    +lane.capacity()+audio_name.capacity()+receipt_name.capacity()+directory.native().capacity()*sizeof(wchar_t)
-    +clocks.capacity()*sizeof(ClockPart);}
+    +lane.capacity()+audio_name.capacity()+receipt_name.capacity()+directory.native().capacity()*sizeof(wchar_t);}
 };
 // One FIFO disk owner per recording avoids competing FlushFileBuffers calls.
 // The control thread only constructs compact immutable jobs and reads snapshots.
@@ -44,9 +41,6 @@ class RawCommitWorker {
         ||job.state->prefix.frames!=job.before.frames
         ||std::memcmp(job.state->prefix.last_hash,job.before.last_hash,32))
         throw std::logic_error("recording commit order changed");
-      // Complete potentially throwing bookkeeping allocation before publishing
-      // a durable tip; its in-memory acknowledgement must then be infallible.
-      job.state->clocks.reserve(job.state->clocks.size()+job.clocks.size());
     }
     if(!job.final){
       ULARGE_INTEGER available{};
@@ -67,7 +61,6 @@ class RawCommitWorker {
     }
     {
       std::lock_guard lock(job.state->mutex);
-      for(auto part:job.clocks){part.first+=job.before.frames;job.state->clocks.push_back(part);}
       job.state->prefix=job.after;job.state->closed=job.final;
     }
     pending_->committed(job.lane_index,job.source_end,job.charged_bytes);

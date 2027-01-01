@@ -625,6 +625,64 @@ fn a_failure_after_the_audio_is_saved_is_reported_and_finished_on_the_next_start
         .unwrap();
 }
 
+/// 復旧で全量をハッシュした回数。大きさで、元の写しと保存用の WAV を区別する。
+#[cfg(test)]
+fn assert_each_audio_hashed_once(manifest: &ImportManifest) {
+    let sizes = mon_native::file_verification::take_hashed_sizes();
+    for (name, size) in [
+        ("original", manifest.original.size),
+        ("wav", manifest.audio.size),
+    ] {
+        assert_eq!(
+            sizes.iter().filter(|read| **read == size).count(),
+            1,
+            "{name}: {sizes:?}"
+        );
+    }
+}
+
+#[test]
+fn recovering_an_interrupted_import_hashes_each_audio_once() {
+    let root = tempfile::tempdir().unwrap();
+    let s = Storage::open(root.path().join("data")).unwrap();
+    let (import, _, manifest) = pending_wav(&s, "recover-once");
+    mon_native::file_verification::take_hashed_sizes();
+    assert_eq!(s.finalize_audio_import(&import.id).unwrap().state, "ready");
+    assert_each_audio_hashed_once(&manifest);
+    assert_eq!(phase(&s, &import.meeting_id), "cleaned");
+}
+
+#[test]
+fn a_wav_changed_after_its_manifest_is_not_registered_by_recovery() {
+    let root = tempfile::tempdir().unwrap();
+    let s = Storage::open(root.path().join("data")).unwrap();
+    let (import, base, _) = pending_wav(&s, "changed-wav");
+    let path = base.join("recording.wav");
+    let mut bytes = std::fs::read(&path).unwrap();
+    *bytes.last_mut().unwrap() ^= 0xff;
+    std::fs::write(&path, &bytes).unwrap();
+    assert!(s.finalize_audio_import(&import.id).is_err());
+    assert_eq!(s.audio_import(&import.id).unwrap(), import);
+    assert_eq!(count(&s, "file_assets", &import.meeting_id), 0);
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+}
+
+#[test]
+fn publishing_a_ready_import_after_restart_hashes_each_audio_once() {
+    let root = tempfile::tempdir().unwrap();
+    let s = Storage::open(root.path().join("data")).unwrap();
+    let execute = |sql: &str| s.connection.lock().unwrap().execute_batch(sql).unwrap();
+    let (import, _, manifest) = pending_wav(&s, "publish-once");
+    execute("CREATE TRIGGER reject_import_wav BEFORE INSERT ON meeting_audio_commits BEGIN SELECT RAISE(ABORT,'injected'); END;");
+    assert!(s.finalize_audio_import(&import.id).is_err());
+    assert_eq!(s.audio_import(&import.id).unwrap().state, "ready");
+    execute("DROP TRIGGER reject_import_wav;");
+    mon_native::file_verification::take_hashed_sizes();
+    s.finish_pending_import_audio().unwrap();
+    assert_each_audio_hashed_once(&manifest);
+    assert_eq!(phase(&s, &import.meeting_id), "cleaned");
+}
+
 #[test]
 fn a_cancellation_before_the_audio_is_saved_is_reported_as_cancelled() {
     for phase in ["copying", "decoding", "converting", "saving"] {

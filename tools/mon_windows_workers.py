@@ -32,7 +32,8 @@ def cmake_options(vulkan):
     # the executable and those libraries share. The Vulkan build is the same
     # build with that backend added.
     return OPTIONS+['-DBUILD_SHARED_LIBS=ON','-DGGML_BACKEND_DL=ON','-DGGML_CPU_ALL_VARIANTS=ON',
-        '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL',f"-DGGML_VULKAN={'ON' if vulkan else 'OFF'}"]
+        '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL',f"-DGGML_VULKAN={'ON' if vulkan else 'OFF'}",
+        *shared.LLAMA_OPTIONS]
 
 def vulkan_worker(name):
     return name.replace('-worker','-vulkan-worker')
@@ -198,7 +199,6 @@ def prepare(vulkan=False, jobs=4, package_root=None):
                     shared.replace(text, shader_project, shader_project + short_build),
                     encoding='utf8',
                 )
-        options+=['-DLLAMA_BUILD_COMMON=ON','-DLLAMA_BUILD_TESTS=OFF','-DLLAMA_BUILD_TOOLS=OFF','-DLLAMA_BUILD_EXAMPLES=OFF','-DLLAMA_BUILD_APP=OFF','-DLLAMA_BUILD_MTMD=OFF','-DLLAMA_OPENSSL=OFF']
         subprocess.run(['cmake','-S',str(source),'-B',str(build),'-G','Visual Studio 17 2022','-A','x64',*options],check=True)
         targets=[shared.NAMES[engine]]+([shared.NAMES['sherpa'], shared.NAMES['asr-transducer']] if engine=='llama' and not vulkan else [])
         subprocess.run(['cmake','--build',str(build),'--config','Release','--target',*targets,'--parallel',str(jobs)],check=True)

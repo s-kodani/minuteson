@@ -1,6 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import type { DataSnapshot } from "./data-operation-state";
 import type { RecordingSnapshot } from "./session";
+import { isRecordingPhase, isWorkingPhase } from "./recording-phase.ts";
 import type { ImportSnapshot } from "./import-state";
 
 /** データ操作の受付可否を左右する変化の購読。録音と取り込みの通知は進み具合でも
@@ -11,7 +12,7 @@ export async function subscribeDataState(operation: (snapshot: DataSnapshot) => 
     listen<DataSnapshot>("data-operation-changed", event => operation(event.payload)),
     listen("data-state-changed", changed),
     listen<RecordingSnapshot>("session-changed", event => {
-      const active = ["preparing", "recording", "stopping", "saving"].includes(event.payload?.phase ?? "");
+      const phase = event.payload?.phase, active = isRecordingPhase(phase) && isWorkingPhase(phase);
       if (active === recording) return;
       recording = active; changed();
     }),

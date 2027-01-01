@@ -28,6 +28,10 @@ on:
         description: 'Stage a newly built Windows runtime for a main Release candidate or nightly run to attest'
         type: boolean
         default: false
+      restore_cache_only:
+        description: 'Restore the shared build and browser caches without saving them'
+        type: boolean
+        default: false
   pull_request:
 
 permissions:
@@ -137,7 +141,7 @@ jobs:
     env:
       MON_BROWSER_GREP: ${{ fromJSON(needs.changes.outputs.browser_grep) }}
       PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/playwright
-      MON_SAVE_CI_CACHE: ${{ github.ref == 'refs/heads/main' && github.workflow != 'Release build' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (inputs.source_ref == '' || inputs.source_ref == github.sha) }}
+      MON_SAVE_CI_CACHE: ${{ github.ref == 'refs/heads/main' && inputs.restore_cache_only != true && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (inputs.source_ref == '' || inputs.source_ref == github.sha) }}
     if: needs.changes.outputs.browser == 'true'
     name: browser (${{ matrix.label }})
     strategy:
@@ -340,7 +344,7 @@ jobs:
       MON_PACKAGE_QA: ${{ inputs.package_qa || inputs.suite == 'full' }}
       # Recording code changed: run the heavy tests that need only the built Windows recording helper.
       MON_CAPTURE_INTEGRATION: ${{ needs.changes.outputs.capture_integration }}
-      MON_SAVE_CI_CACHE: ${{ github.ref == 'refs/heads/main' && github.workflow != 'Release build' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (inputs.source_ref == '' || inputs.source_ref == github.sha) }}
+      MON_SAVE_CI_CACHE: ${{ github.ref == 'refs/heads/main' && inputs.restore_cache_only != true && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (inputs.source_ref == '' || inputs.source_ref == github.sha) }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.changes.outputs.native_matrix) }}
@@ -589,7 +593,8 @@ jobs:
         # capture/storage tests without microphones or real model downloads.
         if: env.MON_CI_FULL == 'true' && runner.os == 'Windows'
         run: |
-          ctest --test-dir probes/windows-capture/build -C Release --output-on-failure --no-tests=error
+          # The packaging scripts below skip these tests while the build stays the same.
+          python tools/mon_windows_preparation.py capture-tests --ctest ctest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:MON_WINDOWS_MODEL_OPTIONS = Join-Path $env:RUNNER_TEMP 'mon-windows-model-options.json'
           python tools/mon_ci_native_tests.py --suite full --timings-json output/rust-tests/${{ runner.os }}.json
@@ -632,11 +637,16 @@ jobs:
           python -m unittest discover -s tests -p test_mon_windows_dpi.py -v
       - name: Build and verify Microsoft Store MSIX
         if: env.MON_CI_FULL == 'true' && runner.os == 'Windows' && (env.MON_BUILD_RELEASE == 'true' || env.MON_PACKAGE_QA == 'true')
+        env:
+          # The candidate shares the folder of its unsigned installer.
+          MON_WINDOWS_STORE_TARGET: ${{ env.MON_BUILD_RELEASE == 'true' && 'target-unsigned' || 'target' }}
         run: python tools/mon_windows_preparation.py run --phase windows-store-packaging --report output/rust-tests/Windows-phases.json -- npm.cmd --prefix app run tauri:windows:store:build
       - name: Verify DPI declarations in the linked Windows Store executable
         if: env.MON_CI_FULL == 'true' && runner.os == 'Windows' && (env.MON_BUILD_RELEASE == 'true' || env.MON_PACKAGE_QA == 'true')
+        env:
+          MON_WINDOWS_STORE_TARGET: ${{ env.MON_BUILD_RELEASE == 'true' && 'target-unsigned' || 'target' }}
         run: |
-          $env:MON_WINDOWS_DPI_BINARY = Join-Path $env:GITHUB_WORKSPACE 'app/src-tauri/target/x86_64-pc-windows-msvc/release/mon-desktop.exe'
+          $env:MON_WINDOWS_DPI_BINARY = Join-Path $env:GITHUB_WORKSPACE "app/src-tauri/$env:MON_WINDOWS_STORE_TARGET/x86_64-pc-windows-msvc/release/mon-desktop.exe"
           python -m unittest discover -s tests -p test_mon_windows_dpi.py -v
       - name: Collect final Microsoft Store MSIX
         if: env.MON_CI_FULL == 'true' && runner.os == 'Windows' && env.MON_BUILD_RELEASE == 'true'
@@ -726,12 +736,12 @@ jobs:
             .cache/windows-runtime/downloads
           key: ${{ steps.native_downloads.outputs.cache-primary-key }}
       - name: Stage the newly built Windows runtime for attestation
-        if: success() && inputs.seed_windows_runtime_cache && inputs.source_ref == github.sha && github.ref == 'refs/heads/main' && ((github.workflow == 'Release candidate' && github.event_name == 'workflow_dispatch') || (github.workflow == 'Desktop full validation' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))) && runner.os == 'Windows' && steps.windows_preparation.outputs.runtime-cache == 'built'
+        if: success() && inputs.seed_windows_runtime_cache && inputs.source_ref == github.sha && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && runner.os == 'Windows' && steps.windows_preparation.outputs.runtime-cache == 'built'
         env:
           MON_WINDOWS_RUNTIME_CACHE_KEY: ${{ steps.windows_runtime_key.outputs.package-key }}
         run: python tools/mon_windows_runtime_cache.py stage $env:MON_WINDOWS_RUNTIME_CACHE_KEY
       - name: Upload the unsigned Windows runtime for same-run attestation
-        if: success() && inputs.seed_windows_runtime_cache && inputs.source_ref == github.sha && github.ref == 'refs/heads/main' && ((github.workflow == 'Release candidate' && github.event_name == 'workflow_dispatch') || (github.workflow == 'Desktop full validation' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'))) && runner.os == 'Windows' && steps.windows_preparation.outputs.runtime-cache == 'built'
+        if: success() && inputs.seed_windows_runtime_cache && inputs.source_ref == github.sha && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && runner.os == 'Windows' && steps.windows_preparation.outputs.runtime-cache == 'built'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-runtime-cache-input-${{ github.run_attempt }}

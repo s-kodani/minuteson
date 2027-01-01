@@ -144,7 +144,7 @@ class PacketQueue {
       catch(const InputOverload&){rejected(0);throw;}
     }
     try{
-      if(storage_&&recover_storage_){
+      if(storage_){
         if(const auto end=storage_->try_acquire(lane_,packet.frames))packet.storage_end=*end;
         else{
           if(ingress_)ingress_->release(bytes,duration);
@@ -153,7 +153,7 @@ class PacketQueue {
           rejected(1);
           return;
         }
-      }else if(storage_)packet.storage_end=storage_->acquire(lane_,packet.frames);
+      }
       packet.follows_storage_gap=storage_gap_;
       const auto frames=packet.frames;packet.sequence=sequence_+1;
       packets_.push_back(std::move(packet));++sequence_;storage_gap_=false;
@@ -165,12 +165,10 @@ class PacketQueue {
   // ingress is charged. Stamp the already bounded preparation queue atomically
   // before any of its packets can enter the recording converter.
   void set_lane(unsigned lane){std::lock_guard lock(mutex_);lane_=lane;}
-  void attach_storage(std::shared_ptr<StoragePending> storage,unsigned lane,bool recover_storage=false){
+  void attach_storage(std::shared_ptr<StoragePending> storage,unsigned lane){
     std::lock_guard lock(mutex_);
     if(storage_)throw std::logic_error("recording ingress already adopted");
-    const auto end=recover_storage?storage->try_acquire(lane,frames_)
-      :std::optional<std::uint64_t>(storage->acquire(lane,frames_));
-    if(end){
+    if(const auto end=storage->try_acquire(lane,frames_)){
       auto cursor=*end-frames_;
       for(auto& packet:packets_){cursor+=packet.frames;packet.storage_end=cursor;}
     }else{
@@ -198,7 +196,7 @@ class PacketQueue {
         space_.notify_all();
       }
     }
-    storage_=std::move(storage);lane_=lane;recover_storage_=recover_storage;
+    storage_=std::move(storage);lane_=lane;
   }
   std::optional<CapturePacket> pop() {
     std::lock_guard lock(mutex_);
@@ -232,7 +230,7 @@ class PacketQueue {
   std::optional<Observation> observation_;
   std::exception_ptr failure_;
   std::shared_ptr<StoragePending> storage_;unsigned lane_=0;
-  bool recover_storage_=false,storage_gap_=false;
+  bool storage_gap_=false;
   std::shared_ptr<PacketIngressBudget> ingress_;
 };
 class CaptureReader {

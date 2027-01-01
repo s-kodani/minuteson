@@ -152,25 +152,6 @@ impl Drop for Busy<'_> {
     }
 }
 
-pub(crate) fn allowed_while_engaged(command: &str) -> bool {
-    matches!(
-        command,
-        "get_window_environment"
-            | "get_startup_report"
-            | "get_residency_state"
-            | "record_background_read_failure"
-            | "hide_main_to_background"
-            | "get_salvage_state"
-            | "recheck_salvage_environment"
-            | "open_salvage"
-            | "choose_salvage_folder"
-            | "inspect_salvage"
-            | "commit_salvage"
-            | "cancel_salvage_work"
-            | "leave_salvage"
-    )
-}
-
 pub(crate) fn require_idle(app: &AppHandle) -> Result<(), String> {
     if app.state::<Salvage>().engaged() {
         Err("復元画面で処理の完了または取消を確認してください".into())
@@ -407,10 +388,10 @@ pub(crate) async fn leave_salvage(window: WebviewWindow) -> Result<(), mon_contr
 }
 
 #[tauri::command]
-pub(crate) fn get_salvage_result(
+pub(crate) async fn get_salvage_result(
     window: WebviewWindow,
 ) -> Result<serde_json::Value, mon_contracts::AppError> {
-    let result: Result<serde_json::Value, String> = (|| {
+    crate::command::blocking("get_salvage_result", move || {
         window
             .state::<crate::startup_attention::Startup>()
             .admit_command(window.label(), "get_salvage_result")?;
@@ -421,8 +402,8 @@ pub(crate) fn get_salvage_result(
         }
         #[cfg(not(any(target_os = "macos", windows)))]
         Ok(serde_json::Value::Null)
-    })();
-    result.map_err(|message| mon_contracts::AppError::from_command("get_salvage_result", message))
+    })
+    .await
 }
 
 #[tauri::command]

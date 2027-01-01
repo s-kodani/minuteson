@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+const commandRoles=(name:string):string[]=>JSON.parse(readFileSync(new URL("../src-tauri/command_registry.json",import.meta.url),"utf8")).commands.find((command:{name:string})=>command.name===name).roles;
 test("capture polling and stopping dispatch lock waits and file reads off the native UI thread",()=>{
   const commandSources = {
     get_recording_levels: "recorder/commands.rs",
@@ -17,9 +18,9 @@ test("capture polling and stopping dispatch lock waits and file reads off the na
     const source=readFileSync(new URL("../src-tauri/src/"+file,import.meta.url),"utf8");
     const body=source.split(`async fn ${name}(`)[1]?.split("#[tauri::command]")[0];
     assert.ok(body,`${name} must be async`);
-    assert.match(body,/spawn_blocking/);
-    const guard = file === "capture_test/commands.rs" ? /require_main_window\(\s*&window,/ : /window\.label\(\)/;
-    assert.match(body, guard);
+    assert.match(body,/spawn_blocking|command::blocking\(/);
+    // The registry is the only window check; no command body repeats it.
+    assert.deepEqual(commandRoles(name), file === "recorder/commands.rs" ? ["main","recorder"] : file === "input_status/commands.rs" ? ["main","recorder"] : ["main"], name);
   }
   const confirmation=readFileSync(new URL("../src-tauri/src/recording_confirmation_window.rs",import.meta.url),"utf8");
   assert.match(confirmation,/pub async fn decide_recording_confirmation/);
@@ -34,7 +35,7 @@ test("recording recovery retries acquire the native window transition off the UI
   const blocking=recovery.split("fn retry_recording_recovery_blocking(")[1]?.split("#[tauri::command]")[0];
   assert.ok(blocking);
   assert.match(blocking,/RecorderController::with_transition/);
-  assert.match(blocking,/window\.label\(\) != "main"/);
+  assert.deepEqual(commandRoles("retry_recording_recovery"),["main"]);
   const registry=JSON.parse(readFileSync(new URL("../src-tauri/command_registry.json",import.meta.url),"utf8"));
   assert.equal(registry.commands.find((command:{name:string})=>command.name==="retry_recording_recovery").signature.async,true);
 });

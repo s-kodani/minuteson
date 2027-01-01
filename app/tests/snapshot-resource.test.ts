@@ -88,7 +88,8 @@ test("read-only invalidations queue one verification after an event or focus dur
   notify(); focus(); notify(); assert.equal(reads.length, 1);
   reads[0].resolve(); await flush(); assert.equal(reads.length, 2);
   reads[1].resolve(); await flush();
-  const last = resource.refresh(); resource.stop(); assert.equal(stopped, 3);
+  // 正常な間はタイマーを持たないので、止めるのはイベントと画面復帰の2つ。
+  const last = resource.refresh(); resource.stop(); assert.equal(stopped, 2);
   assert.equal(reads.length, 3); reads[2].reject(Error("late unmounted failure")); await last;
   assert.deepEqual(errors, []);
 });

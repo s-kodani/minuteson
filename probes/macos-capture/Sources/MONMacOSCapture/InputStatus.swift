@@ -1,29 +1,48 @@
 import Foundation
 
+/// 入力が途切れた理由。Rust の読み取り・画面・Windows の録音との一覧は
+/// crates/mon-recording/input-reasons.json と照合する（mon-recording と app のテスト）。
+enum MicrophoneInterruption: String, CaseIterable, Sendable {
+  case identityChanged = "identity_changed"
+  case deviceChanged = "device_changed"
+  case engineChanged = "engine_changed"
+  case deviceDisconnected = "device_disconnected"
+  case identityAmbiguous = "identity_ambiguous"
+  case metadataUnavailable = "metadata_unavailable"
+  case permissionUnavailable = "permission_unavailable"
+  case restartFailed = "restart_failed"
+  case formatChanged = "format_changed"
+  case clockChanged = "clock_changed"
+  case invalidAudioData = "invalid_audio_data"
+}
+
+enum SystemInterruption: String, CaseIterable, Sendable {
+  case streamStopped = "stream_stopped"
+  case applicationUnavailable = "application_unavailable"
+  case acquisitionTimeout = "acquisition_timeout"
+  case permissionUnavailable = "permission_unavailable"
+  case restartFailed = "restart_failed"
+  case formatChanged = "format_changed"
+  case clockChanged = "clock_changed"
+  case invalidAudioData = "invalid_audio_data"
+}
+
 // A heartbeat of the actual binding policy, not evidence of received or saved PCM.
 // Only ordinary recording publishes this leaf; private five-second tests keep
 // their existing fixed-file ownership and cleanup contract.
 struct InputStatusReport: Encodable, Sendable {
   static func validStatus(_ status: MicrophoneRecovery.Status, input: String) -> Bool {
-    let reasons =
+    let known = { (reason: String) in
       input == "microphone"
-      ? [
-        "identity_changed", "device_changed", "engine_changed", "device_disconnected",
-        "identity_ambiguous",
-        "metadata_unavailable", "permission_unavailable", "restart_failed", "format_changed",
-        "clock_changed", "invalid_audio_data",
-      ]
-      : [
-        "stream_stopped", "application_unavailable", "acquisition_timeout",
-        "permission_unavailable", "restart_failed", "format_changed", "clock_changed",
-        "invalid_audio_data",
-      ]
+        ? MicrophoneInterruption(rawValue: reason) != nil
+        : SystemInterruption(rawValue: reason) != nil
+    }
     return ["microphone", "system"].contains(input)
       && ["connected", "disconnected", "unavailable", "reconnecting", "stopped"].contains(
         status.state)
       && status.sourceEpoch <= InputEventHistory.safe
       && status.interruptions <= InputEventHistory.safe
-      && (status.reason.map { reasons.contains($0) } ?? true)
+      && (status.reason.map(known) ?? true)
       && (status.state != "connected"
         || (status.sourceEpoch > status.interruptions && status.reason == nil))
       && (!["disconnected", "unavailable"].contains(status.state)

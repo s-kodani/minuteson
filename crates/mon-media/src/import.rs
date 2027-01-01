@@ -7,6 +7,60 @@ use std::fs::File;
 use std::io::{Read, Seek, Write};
 use std::path::Path;
 
+/// 取り込める音声の形式。
+pub struct ImportFormat {
+    pub extension: &'static str,
+    pub codecs: &'static [&'static str],
+    pub media_type: &'static str,
+}
+
+/// 選択画面・検査・保存・削除は、この表を使う。
+pub const IMPORT_FORMATS: [ImportFormat; 4] = [
+    ImportFormat {
+        extension: "wav",
+        codecs: &["pcm"],
+        media_type: "audio/wav",
+    },
+    ImportFormat {
+        extension: "mp3",
+        codecs: &["mp3"],
+        media_type: "audio/mpeg",
+    },
+    ImportFormat {
+        extension: "m4a",
+        codecs: &["aac", "alac"],
+        media_type: "audio/mp4",
+    },
+    ImportFormat {
+        extension: "flac",
+        codecs: &["flac"],
+        media_type: "audio/flac",
+    },
+];
+
+/// 選択画面で選べる拡張子。
+pub const IMPORT_EXTENSIONS: [&str; IMPORT_FORMATS.len()] = {
+    let mut extensions = [""; IMPORT_FORMATS.len()];
+    let mut index = 0;
+    while index < extensions.len() {
+        extensions[index] = IMPORT_FORMATS[index].extension;
+        index += 1;
+    }
+    extensions
+};
+
+pub fn import_format(extension: &str) -> Option<&'static ImportFormat> {
+    IMPORT_FORMATS
+        .iter()
+        .find(|format| format.extension == extension)
+}
+
+/// 取り込みの作業領域にある管理コピーの名前（`original.<拡張子>`）か。
+pub fn is_import_original(name: &str) -> bool {
+    name.strip_prefix("original.")
+        .is_some_and(|extension| import_format(extension).is_some())
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ImportOptions {
@@ -38,10 +92,8 @@ pub struct AudioInfo {
 impl AudioInfo {
     pub fn validate(&self) -> Result<(), String> {
         if self.schema_version != 1
-            || !matches!(
-                (self.detected_format.as_str(), self.codec.as_str()),
-                ("wav", "pcm") | ("mp3", "mp3") | ("m4a", "aac" | "alac") | ("flac", "flac")
-            )
+            || !import_format(&self.detected_format)
+                .is_some_and(|format| format.codecs.contains(&self.codec.as_str()))
             || !(8000..=384000).contains(&self.sample_rate)
             || !(1..=8).contains(&self.channels)
             || self.frames == 0
@@ -283,4 +335,56 @@ impl ImportManifest {
 pub struct FileEvidence {
     pub size: u64,
     pub sha256: String,
+}
+
+#[cfg(test)]
+mod format_tests {
+    use super::*;
+
+    fn info(format: &str, codec: &str) -> AudioInfo {
+        AudioInfo {
+            schema_version: 1,
+            detected_format: format.into(),
+            codec: codec.into(),
+            sample_rate: 16000,
+            channels: 1,
+            frames: 16000,
+            duration_us: 1_000_000,
+        }
+    }
+
+    #[test]
+    fn every_listed_format_is_accepted_and_no_other() {
+        let mut listed = Vec::new();
+        for format in &IMPORT_FORMATS {
+            for codec in format.codecs {
+                info(format.extension, codec).validate().unwrap();
+            }
+            assert!(is_import_original(&format!(
+                "original.{}",
+                format.extension
+            )));
+            listed.push((format.extension, format.media_type));
+        }
+        assert_eq!(
+            listed,
+            [
+                ("wav", "audio/wav"),
+                ("mp3", "audio/mpeg"),
+                ("m4a", "audio/mp4"),
+                ("flac", "audio/flac"),
+            ]
+        );
+        assert_eq!(IMPORT_EXTENSIONS, ["wav", "mp3", "m4a", "flac"]);
+        assert!(info("ogg", "vorbis").validate().is_err());
+        assert!(info("wav", "mp3").validate().is_err());
+        for name in [
+            "original.ogg",
+            "original",
+            "original.wav.bak",
+            "recording.wav",
+        ] {
+            assert!(!is_import_original(name), "{name}");
+        }
+    }
 }

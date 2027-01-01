@@ -106,7 +106,6 @@ Json microphones(){
 }
 #include "input_binding.h"
 #include "endpoint_changes.h"
-#include "raw_segments.h"
 #include "live_wav.h"
 #include "waveform_report.h"
 #include "async_capture.h"
@@ -193,12 +192,10 @@ PreparedInput prepare_input(bool microphone,const std::string& uid,DWORD selecte
 class Lane {
  public:
   fs::path path;UINT32 channels;std::uint64_t frames=0,packets=0,first=0;double rms=0,peak=0;UINT32 window_frames=0;std::uint64_t measured=0,pumped_at=0;PacketClock clock;
-  Handle file;
   std::uint64_t converted_epoch=0;
   std::uint64_t admitted_sequence=0;
   bool started=false,holding_for_window=false;std::uint64_t window_start=0,window_end=0;
   Binding binding;
-  std::unique_ptr<RawSegments> raw;
   std::unique_ptr<WavInput> wav;
   std::unique_ptr<CaptureReader> reader;
   std::shared_ptr<CaptureReader> retiring_reader;
@@ -288,8 +285,8 @@ class Lane {
     try{stop_acquisition();}catch(...) {}
   }
   void cancel_preparation(){if(preparation){preparation->cancel();preparation_schedule.cancel();}}
-  bool is_recording()const{return raw||(wav&&wav->pending());}
-  void adopt(PreparedInput input){if(reader||retirement||retiring_reader)throw std::logic_error("input handoff overlaps owned retirement");if(wav)wav->drain_converter();if(raw)input.reader->queue.attach_storage(raw->writer->pending(),raw->lane_index);else if(wav&&wav->pending())input.reader->queue.attach_storage(wav->pending(),wav->lane_index(),true);clock.begin_stream(input.matching_position_rate);admitted_sequence=0;reader=std::move(input.reader);started=true;binding.connected();preparation_schedule.accept();}
+  bool is_recording()const{return wav&&wav->pending();}
+  void adopt(PreparedInput input){if(reader||retirement||retiring_reader)throw std::logic_error("input handoff overlaps owned retirement");if(wav)wav->drain_converter();if(wav&&wav->pending())input.reader->queue.attach_storage(wav->pending(),wav->lane_index());clock.begin_stream(input.matching_position_rate);admitted_sequence=0;reader=std::move(input.reader);started=true;binding.connected();preparation_schedule.accept();}
   void stop_acquisition(bool input_fault=false){
     cancel_preparation();
     started=false;
@@ -335,39 +332,25 @@ class Lane {
     peak_queued_frames=std::max(peak_queued_frames,retiring_reader->queue.peak());
     previous_alignment.merge(retiring_reader->alignment_diagnostics());
     retiring_reader.reset();retirement.reset();
-    if(raw&&input_retry.failures)raw->drain();
     if(wav&&input_retry.failures)wav->drain_converter();
-  }
-  void begin_file(){
-    file.value=CreateFileW(path.c_str(),GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);if(file.value==INVALID_HANDLE_VALUE)throw std::runtime_error("capture destination already exists");
-    std::vector<BYTE> header={'c','a','f','f',0,1,0,0,'d','e','s','c'};
-    auto be=[&](std::uint64_t value,int width){for(int i=width-1;i>=0;--i)header.push_back(BYTE(value>>(8*i)));};
-    be(32,8);double rate=48000;std::uint64_t bits;std::memcpy(&bits,&rate,8);be(bits,8);header.insert(header.end(),{'l','p','c','m'});for(auto value:{3u,channels*4,1u,channels,32u})be(value,4);header.insert(header.end(),{'d','a','t','a'});be(~std::uint64_t(0),8);be(0,4);write_all(file.value,header.data(),header.size());
   }
   void append(const float* samples,UINT32 count,std::uint64_t raw,std::uint64_t position,DWORD flags,std::uint64_t arrival,std::uint64_t storage_end=0){
     if(holding_for_window)return;
     const bool silent=(flags&AUDCLNT_BUFFERFLAGS_SILENT)!=0;
     require_input_pcm(samples,count,channels,silent);
     discontinuities+=(flags&AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY)!=0;
-    const auto minimum_start=wav?wav->minimum_start_100ns():0;
-    const auto packet=clock.observe(count,raw,position,flags,arrival,minimum_start,wav&&wav->pending());
+    const auto minimum_start=wav->minimum_start_100ns();
+    const auto packet=clock.observe(count,raw,position,flags,arrival,minimum_start,wav->pending()!=nullptr);
     auto time=packet.start;const auto original_count=count;UINT32 skipped=0;
     if(window_end){
-      if(wav){
-        if(packet.start>=window_end||packet.end<=window_start)count=0;
-        else{
-          const auto width=packet.end-packet.start;
-          const auto skip=packet.start<window_start?((window_start-packet.start)*original_count+width-1)/width:0;
-          const auto after=packet.end>window_end?(window_end-packet.start)*original_count/width:original_count;
-          skipped=UINT32(skip);count=after>skip?UINT32(after-skip):0;
-          time=packet.start+width*skip/original_count;
-          if(!silent)samples+=skip*channels;
-        }
-      }
-      else if(time>=window_end)count=0;
-      else {
-        if(time<window_start){auto skip=std::min<std::uint64_t>(count,((window_start-time)*48000+9999999)/10000000);time+=skip*10000000/48000;count-=UINT32(skip);skipped=UINT32(skip);if(!silent)samples+=skip*channels;}
-        count=UINT32(std::min<std::uint64_t>(count,(window_end-time)*48000/10000000));
+      if(packet.start>=window_end||packet.end<=window_start)count=0;
+      else{
+        const auto width=packet.end-packet.start;
+        const auto skip=packet.start<window_start?((window_start-packet.start)*original_count+width-1)/width:0;
+        const auto after=packet.end>window_end?(window_end-packet.start)*original_count/width:original_count;
+        skipped=UINT32(skip);count=after>skip?UINT32(after-skip):0;
+        time=packet.start+width*skip/original_count;
+        if(!silent)samples+=skip*channels;
       }
     }
     PacketRecord entry;
@@ -380,24 +363,23 @@ class Lane {
     if((std::string_view(packet.reason)!="none"||packet.frontier_adjustment!=0||packet.host_adjustment!=0)&&anomalies.size()<anomaly_limit)
       anomalies.push_back(Anomaly{entry,previous_record?std::optional<PacketRecord>(*previous_record):std::nullopt});
     recent_ring[recent_head]=entry;recent_head=(recent_head+1)%recent_limit;if(recent_count<recent_limit)++recent_count;
-    if(!count)return;if(!first)first=time;if(!this->raw&&!wav&&file.value==INVALID_HANDLE_VALUE)begin_file();
+    if(!count)return;if(!first)first=time;
     std::vector<float> zeros;if(silent){zeros.assign(std::size_t(count)*channels,0);samples=zeros.data();}
     double sum=0,maximum=0;for(std::size_t i=0;i<std::size_t(count)*channels;++i){if(!std::isfinite(samples[i])||std::abs(samples[i])>16)throw std::runtime_error("invalid captured PCM amplitude");sum+=double(samples[i])*samples[i];maximum=std::max(maximum,double(std::abs(samples[i])));}
     const auto previous_maps=clock.parts.size();
     const auto selected_end=packet.start+(packet.end-packet.start)*(std::uint64_t(skipped)+count)/original_count;
     if(capture_clock_error.empty()){
-      try{clock.append(frames,count,time,packet.boundary,wav?selected_end:0);}
+      try{clock.append(frames,count,time,packet.boundary,selected_end);}
       catch(const std::runtime_error& error){
-        if(!wav||!wav->pending())throw;
+        if(!wav->pending())throw;
         capture_clock_error=error.what();
         std::cerr<<"mon_capture_clock: lane="<<(channels==1?0:1)<<" startQpc100ns="<<time
           <<" endQpc100ns="<<selected_end<<" reason="<<capture_clock_error<<std::endl;
       }
     }
-    if(this->raw)this->raw->append(samples,count,clock.parts.back().last_end-std::uint64_t(count)*10000000/48000,packet.boundary||clock.parts.size()!=previous_maps||clock.stream_epoch!=converted_epoch,storage_end);
-    else if(wav)wav->append(samples,count,time,selected_end,packet.boundary||clock.parts.size()!=previous_maps||clock.stream_epoch!=converted_epoch,storage_end,clock.stream_epoch==converted_epoch);
+    wav->append(samples,count,time,selected_end,packet.boundary||clock.parts.size()!=previous_maps||clock.stream_epoch!=converted_epoch,storage_end,clock.stream_epoch==converted_epoch);
     converted_epoch=clock.stream_epoch;
-    if(!this->raw&&!wav)write_all(file.value,samples,std::size_t(count)*channels*4);frames+=count;++packets;rms=std::sqrt(sum/(double(count)*channels));peak=maximum;window_frames=count;measured=qpc();
+    frames+=count;++packets;rms=std::sqrt(sum/(double(count)*channels));peak=maximum;window_frames=count;measured=qpc();
     if(started)mon_capture_input_valid(&input_retry,GetTickCount64()*1000000ULL);
   }
   // Frames one control turn may take from this input's queue. A turn that comes
@@ -463,15 +445,15 @@ class Lane {
         retirement_wait_expired=true;
         try{while(retiring_reader&&retiring_reader->queue.pending_frames())pump(std::numeric_limits<std::uint64_t>::max());}
         catch(const InputFailure&){}catch(const InputDataFault&){if(!is_recording())throw;}
-        if(raw)raw->drain();if(wav)wav->drain_converter();
+        if(wav)wav->drain_converter();
         throw std::runtime_error("input retirement or preparation is still pending; recording closure is unproven");
       }
       Sleep(1);
     }
     if(preparation)preparation.reset();
-    if(raw)raw->drain();if(wav)wav->finish();if(file.value!=INVALID_HANDLE_VALUE){auto length=frames*channels*4+4;BYTE size[8];for(int i=0;i<8;++i)size[i]=BYTE(length>>(56-i*8));LARGE_INTEGER offset;offset.QuadPart=56;if(!SetFilePointerEx(file.value,offset,nullptr,FILE_BEGIN))throw std::runtime_error("CAF finalization seek failed");write_all(file.value,size,8);if(!capture_flush(file.value,"caf_finalize_sync"))throw std::runtime_error("CAF finalization flush failed");CloseHandle(file.value);file.value=INVALID_HANDLE_VALUE;}}
+    if(wav)wav->finish();}
   bool acquisition_closed() const{return (!preparation||preparation->finished())&&(!retirement||retirement->finished());}
-  Json track(std::uint64_t origin){Json segments=Json::array();for(auto& p:clock.parts)segments.push_back(Json{{"sourceFrameStart",p.first},{"sourceFrameEnd",p.first+p.frames},{"timelineStartUs",(p.start-origin)/10},{"timelineEndUs",(p.last_end-origin)/10},{"mappingJson","{\"schema_version\":1,\"method\":\"linear\"}"}});if(raw)segments=raw->timeline(origin);if(wav)segments=wav->timeline(origin);const auto stored=raw?raw->stored_frames():wav?wav->frames:frames;return Json{{"frames",stored},{"sampleRate",stored?Json(raw||wav?16000:48000):Json(nullptr)},{"channels",stored?Json(raw||wav?1:channels):Json(nullptr)},{"appendFailures",0},{"callbackCount",packets},{"clockSegments",segments},{"clockBoundaryAdjustments",clock.boundary_adjustments},{"maxClockBoundaryAdjustmentNs",clock.max_boundary_adjustment_ticks*100},{"auxiliaryClockFailure",wav&&!wav->clock_error().empty()?Json(wav->clock_error()):Json(nullptr)}};}
+  Json track(std::uint64_t origin){const Json segments=wav?wav->timeline(origin):Json::array();const std::uint64_t stored=wav?wav->frames:0;return Json{{"frames",stored},{"sampleRate",stored?Json(16000):Json(nullptr)},{"channels",stored?Json(1):Json(nullptr)},{"appendFailures",0},{"callbackCount",packets},{"clockSegments",segments},{"clockBoundaryAdjustments",clock.boundary_adjustments},{"maxClockBoundaryAdjustmentNs",clock.max_boundary_adjustment_ticks*100},{"auxiliaryClockFailure",wav&&!wav->clock_error().empty()?Json(wav->clock_error()):Json(nullptr)}};}
   Json level(){if(!window_frames)return Json{{"state","waiting"},{"windowFrames",nullptr},{"ageMs",nullptr},{"rms",nullptr},{"peak",nullptr}};return Json{{"state","measured"},{"windowFrames",window_frames},{"ageMs",(qpc()-measured)/10000},{"rms",rms},{"peak",peak}};}
 };
 #include "capture_options.h"

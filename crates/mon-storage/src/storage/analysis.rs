@@ -106,6 +106,15 @@ pub struct AnalysisPresentation {
     pub speakers_separated: bool,
 }
 
+/// `config_json` のうち本文の側の項目。話者分離の結果を使う版にも、そのまま引き継ぐ。
+/// 手で設定した割り当て（`manualAssignmentLineages`）は、版ごとに別に求める。
+pub(super) const BODY_CONFIG_KEYS: [&str; 4] = [
+    "sourceRecognitionLineages",
+    "reviewRanges",
+    "completionStatus",
+    "transcriptionMode",
+];
+
 pub(super) fn read_analysis_content(
     connection: &Connection,
     meeting_id: &str,
@@ -313,6 +322,15 @@ impl Storage {
         })
     }
 
+    /// 会議の文字起こしに話者分離を反映したことがあるか。発言は読まない。
+    pub fn speakers_separated(&self, meeting_id: &str) -> Result<bool, String> {
+        let db = self
+            .connection
+            .lock()
+            .map_err(|_| "DBロックを取得できません".to_string())?;
+        super::analysis_flows::speakers_separated(&db, meeting_id)
+    }
+
     pub fn load_visible_analysis(
         &self,
         meeting_id: &str,
@@ -348,10 +366,9 @@ impl Storage {
             }
             return Ok(None);
         };
-        if super::revisions::analysis_content_hash(&transaction, &id)? != content_hash {
-            return Err("解析版の内容が変更されています".into());
-        }
         let analysis = if display_without_playback {
+            // 表示では中身のハッシュを計算しない。確定した版の行はトリガーが変更を禁じ、
+            // 中身は版を写す・固定する・確定するときとバックアップで照合する。
             // A damaged audio commit cannot invalidate confirmed transcript text.
             let mut analysis =
                 read_stored_analysis_content(&transaction, meeting_id, &id, &content_hash)?;
@@ -362,6 +379,12 @@ impl Storage {
             }
             analysis
         } else {
+            super::revisions::verify_revision(
+                &transaction,
+                &id,
+                &content_hash,
+                "解析版の内容が変更されています",
+            )?;
             read_analysis_content(&transaction, meeting_id, &id, &content_hash)?
         };
         present(&transaction, analysis).map(Some)
@@ -550,8 +573,9 @@ impl Storage {
                 }
                 fixed_known = Some((source, known));
             }
+            let revising = super::work_states::sql_list(JobKind::ALL, JobKind::revises_transcript);
             let valid: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE id = ?1 AND meeting_id = ?2 AND kind IN ('transcription','diarization') AND state = 'running' AND completed_units = ?3 AND ((NOT ?6 AND total_units = ?3) OR (?6 AND ?3 = 0 AND total_units IS NULL)) AND input_hash = ?4 AND profile_snapshot_json = ?5 AND output_analysis_id IS NULL)",
+                &format!("SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE id = ?1 AND meeting_id = ?2 AND kind IN ({revising}) AND state = 'running' AND completed_units = ?3 AND ((NOT ?6 AND total_units = ?3) OR (?6 AND ?3 = 0 AND total_units IS NULL)) AND input_hash = ?4 AND profile_snapshot_json = ?5 AND output_analysis_id IS NULL)"),
                 params![job_id, meeting_id, completed_units, if fixed_source.is_some() { &spec.input_hash } else { &input.audio_manifest_hash }, profile, continuous.is_some()], |row| row.get(0),
             ).map_err(|e| e.to_string())?;
             if !valid {
@@ -694,13 +718,7 @@ impl Storage {
                 )
                 .map_err(|e| e.to_string())?;
             let original: Value = serde_json::from_str(&original).map_err(|e| e.to_string())?;
-            for key in [
-                "manualAssignmentLineages",
-                "sourceRecognitionLineages",
-                "reviewRanges",
-                "completionStatus",
-                "transcriptionMode",
-            ] {
+            for key in BODY_CONFIG_KEYS.iter().chain(&["manualAssignmentLineages"]) {
                 if let Some(value) = original.get(key) {
                     stored[key] = value.clone();
                 }
@@ -756,10 +774,10 @@ impl Storage {
         }
         for segment in &input.segments {
             let speaker_id = segment.speaker_key.as_ref().map(|key| &speaker_ids[key]);
-            transaction.execute(
-                "INSERT INTO speaker_segments (id, meeting_id, analysis_revision_id, track_id, speaker_id, start_us, end_us, overlap_group_id, confidence) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                params![Uuid::new_v4().to_string(), meeting_id, id, segment.track_id, speaker_id, segment.start_us, segment.end_us, segment.overlap_group, segment.confidence],
-            ).map_err(|e| e.to_string())?;
+            transaction
+                .prepare_cached("INSERT INTO speaker_segments (id, meeting_id, analysis_revision_id, track_id, speaker_id, start_us, end_us, overlap_group_id, confidence) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)")
+                .and_then(|mut insert| insert.execute(params![Uuid::new_v4().to_string(), meeting_id, id, segment.track_id, speaker_id, segment.start_us, segment.end_us, segment.overlap_group, segment.confidence]))
+                .map_err(|e| e.to_string())?;
         }
         for (sequence, utterance) in input.utterances.iter().enumerate() {
             let utterance_id = Uuid::new_v4().to_string();
@@ -777,11 +795,11 @@ impl Storage {
             // Its own speaker intervals carry only native values (or NULL).
             let (confidence, char_times) = if let Some(original) = original {
                 transaction
-                    .query_row(
-                        "SELECT confidence,char_times FROM utterances WHERE id=?1 AND analysis_revision_id=?2",
+                    .prepare_cached("SELECT confidence,char_times FROM utterances WHERE id=?1 AND analysis_revision_id=?2")
+                    .and_then(|mut query| query.query_row(
                         params![original.id, fixed_source.as_ref().unwrap().analysis.id],
                         |r| Ok((r.get::<_, Option<f64>>(0)?, r.get::<_, Option<Vec<u8>>>(1)?)),
-                    )
+                    ))
                     .map_err(|e| e.to_string())?
             } else {
                 let times = utterance.char_times.as_ref().map(|times| times.encode());
@@ -803,15 +821,15 @@ impl Storage {
                 1 => "assigned",
                 _ => "overlap",
             };
-            transaction.execute(
-                "INSERT INTO utterances (id, meeting_id, analysis_revision_id, track_id, lineage_id, sequence, start_us, end_us, recognized_text, effective_text, attribution_state, confidence, char_times) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-                params![utterance_id, meeting_id, id, utterance.track_id, lineage, sequence as i64, utterance.start_us, utterance.end_us, recognized, effective, attribution, confidence, char_times],
-            ).map_err(|e| e.to_string())?;
+            transaction
+                .prepare_cached("INSERT INTO utterances (id, meeting_id, analysis_revision_id, track_id, lineage_id, sequence, start_us, end_us, recognized_text, effective_text, attribution_state, confidence, char_times) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)")
+                .and_then(|mut insert| insert.execute(params![utterance_id, meeting_id, id, utterance.track_id, lineage, sequence as i64, utterance.start_us, utterance.end_us, recognized, effective, attribution, confidence, char_times]))
+                .map_err(|e| e.to_string())?;
             for (index, key) in utterance.speaker_keys.iter().enumerate() {
-                transaction.execute(
-                    "INSERT INTO utterance_speakers (utterance_id, speaker_id, analysis_revision_id, role, assignment_source) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![utterance_id, speaker_ids[key], id, if index == 0 { "primary" } else { "overlap" }, assignment_source],
-                ).map_err(|e| e.to_string())?;
+                transaction
+                    .prepare_cached("INSERT INTO utterance_speakers (utterance_id, speaker_id, analysis_revision_id, role, assignment_source) VALUES (?1, ?2, ?3, ?4, ?5)")
+                    .and_then(|mut insert| insert.execute(params![utterance_id, speaker_ids[key], id, if index == 0 { "primary" } else { "overlap" }, assignment_source]))
+                    .map_err(|e| e.to_string())?;
             }
         }
         if let Some(source) = &fixed_source {
@@ -1022,6 +1040,40 @@ pub mod tests {
             )
             .unwrap();
         assert_eq!(assignments, 2);
+    }
+
+    /// 同じ発言を `count` 件に増やした入力。
+    #[cfg(test)]
+    pub fn input_with_utterances(count: usize) -> AnalysisInput {
+        let mut input = input();
+        let template = input.utterances[0].clone();
+        input.utterances = (0..count as i64)
+            .map(|index| {
+                let mut utterance = template.clone();
+                utterance.start_us = index * 300;
+                utterance.end_us = index * 300 + 200;
+                utterance.text = format!("報告{index}");
+                utterance
+            })
+            .collect();
+        input
+    }
+
+    // 解析版を作るときの SQL は、発言の数だけ準備し直さない。
+    #[test]
+    fn creating_a_revision_prepares_each_statement_once() {
+        let prepared = |count| {
+            let temp = tempfile::tempdir().unwrap();
+            let storage = Storage::open(temp.path().to_owned()).unwrap();
+            let meeting = saved_meeting(&storage);
+            crate::storage::test_support::prepared_statements(&storage, || {
+                storage
+                    .create_analysis_candidate(&meeting.id, input_with_utterances(count))
+                    .unwrap()
+            })
+            .1
+        };
+        assert_eq!(prepared(40), prepared(2));
     }
 
     #[test]

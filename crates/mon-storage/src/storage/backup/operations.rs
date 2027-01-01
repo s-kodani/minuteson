@@ -210,7 +210,7 @@ impl PreparedRestore {
                 .connection
                 .lock()
                 .map_err(|_| "DBロックを取得できません")?;
-            match RestoreIds::prepare_for_batch(
+            match RestoreIds::prepare_for_selection(
                 &self.archive,
                 self.scratch.path(),
                 &self.preview.batch_id,

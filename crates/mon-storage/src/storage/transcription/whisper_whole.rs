@@ -107,7 +107,9 @@ impl Parameters {
         {
             return Err("Whisper 全体入力の固定条件が一致しません".into());
         }
-        parameters.resident_runtime.accepts("whisper")?;
+        parameters
+            .resident_runtime
+            .accepts(mon_models::engine::resident::RequestKind::Whisper)?;
         parameters.engine.asr().validate_settings()?;
         Ok(parameters)
     }

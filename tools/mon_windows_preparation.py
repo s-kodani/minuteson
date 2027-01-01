@@ -163,6 +163,29 @@ def verify(root, path):
         raise ValueError("Preparation inputs changed while verifying outputs")
 
 
+def capture_build(root):
+    """The capture test programs as they are on disk, compared without reading them."""
+    build = root / "probes/windows-capture/build"
+    paths = [build / "CTestTestfile.cmake", *sorted((build / "Release").iterdir())]
+    return [{"path": path.relative_to(root).as_posix(), "bytes": info.st_size,
+             "modified": info.st_mtime_ns, "file": info.st_ino}
+            for path, info in ((path, regular(root, path).stat()) for path in paths)]
+
+
+def capture_tests(root, ctest):
+    """Run the capture tests, once for one build within a prepared Actions job."""
+    receipt = os.environ.get("MON_WINDOWS_PREPARATION_RECEIPT")
+    if receipt:
+        path, value = read_receipt(root, receipt, "ready")
+        if value.get("captureTests") == capture_build(root):
+            print("Capture tests already passed in this job for this build; not repeated")
+            return
+    subprocess.run([ctest, "--test-dir", str(root / "probes/windows-capture/build"), "-C", "Release",
+                    "--output-on-failure", "--no-tests=error"], cwd=root, check=True)
+    if receipt:
+        write_json(path, {**value, "captureTests": capture_build(root)})
+
+
 def run_timed(report, phase, arguments):
     started, code, failure = time.monotonic(), 1, None
     value = json.loads(report.read_text(encoding="utf8")) if report.exists() else {"schemaVersion": 1, "phases": []}
@@ -188,6 +211,8 @@ def main(argv=None):
     for action in ("begin", "record", "verify"):
         sub = commands.add_parser(action)
         sub.add_argument("--receipt", type=Path, required=True)
+    capture = commands.add_parser("capture-tests")
+    capture.add_argument("--ctest", required=True)
     timed = commands.add_parser("run")
     timed.add_argument("--report", type=Path, required=True)
     timed.add_argument("--phase", required=True)
@@ -198,6 +223,9 @@ def main(argv=None):
         if not arguments:
             parser.error("a command is required after --")
         return run_timed(args.report, args.phase, arguments)
+    if args.action == "capture-tests":
+        capture_tests(ROOT.resolve(), args.ctest)
+        return 0
     globals()[args.action](ROOT.resolve(), args.receipt)
     print("Windows preparation " + args.action + ": verified unsigned same-job resources")
     return 0

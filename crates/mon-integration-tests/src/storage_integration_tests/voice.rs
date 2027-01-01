@@ -63,8 +63,11 @@ fn enqueue_with_model(
         backend: None,
     };
     let plan = Plan {
-        resident_runtime: mon_processing::local_engine::resident::prepare(s.root(), "sherpa")
-            .unwrap(),
+        resident_runtime: mon_processing::local_engine::resident::prepare(
+            s.root(),
+            mon_processing::local_engine::resident::WorkerEngine::Sherpa,
+        )
+        .unwrap(),
         matching_options: (!registration).then(Default::default),
         matching_policy: (!registration).then(voice::MatchingPolicy::fixed),
         schema_version: mon_storage::current_formats::VOICE,

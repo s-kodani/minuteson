@@ -622,6 +622,11 @@ fn inspection_database_inner(
     } else {
         None
     };
+    // 読み書きで開くとSQLiteがWALを作る。`-shm` と同じように、先に台帳へ登録して
+    // 作り、途中で終了しても次の起動で写しを回収できるようにする。
+    if let Some(snapshot) = snapshot.as_ref().filter(|_| force_copy && !wal) {
+        snapshot.create_file("meetings.sqlite3-wal")?;
+    }
     let reading_root = match &snapshot {
         Some(snapshot) => snapshot.path().canonicalize().map_err(|e| e.to_string())?,
         None => path.to_owned(),
@@ -633,17 +638,23 @@ fn inspection_database_inner(
         .iter()
         .map(|b| format!("%{b:02X}"))
         .collect::<String>();
+    // SQLiteは読み取り専用の接続ではCHECK制約を検査しない。整合性を検査する
+    // 写し（`force_copy`）は使い捨てなので、読み書きで開いて全部を検査する。
+    let (mode, access) = if force_copy {
+        ("rw", OpenFlags::SQLITE_OPEN_READ_WRITE)
+    } else {
+        ("ro", OpenFlags::SQLITE_OPEN_READ_ONLY)
+    };
     let option = match (wal, shm, snapshot.is_some()) {
+        _ if force_copy => "",
         (true, _, true) => "",
         (true, true, false) => "readonly_shm=1",
         (true, false, false) => "",
         _ => "immutable=1",
     };
     let db = Connection::open_with_flags(
-        format!("file:{encoded}?mode=ro&{option}"),
-        OpenFlags::SQLITE_OPEN_READ_ONLY
-            | OpenFlags::SQLITE_OPEN_NOFOLLOW
-            | OpenFlags::SQLITE_OPEN_URI,
+        format!("file:{encoded}?mode={mode}&{option}"),
+        access | OpenFlags::SQLITE_OPEN_NOFOLLOW | OpenFlags::SQLITE_OPEN_URI,
     )
     .map_err(|e| e.to_string())?;
     db.execute_batch("PRAGMA query_only=ON;")

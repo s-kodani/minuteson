@@ -88,7 +88,7 @@ check-app:
 	npm --prefix app run check:contracts
 	npm --prefix app run build
 	npm --prefix app test
-	cd app/src-tauri && cargo fmt --check
+	cargo fmt --all --check
 	$(MAKE) test-rust
 
 check-browser:

@@ -1,6 +1,6 @@
 # macOS 二系統録音プローブ
 
-MinutesOnの録音ヘルパーとして、マイクを入力専用のAUHAL、PCの再生音をScreenCaptureKitまたはCore Audio Tapsで取得する。時間を指定したプローブは入力別のCAF（非圧縮PCM）へ保存し、通常の会議録音は[録音仕様](../../docs/spec/recording.md)に従って復旧用の分割CAFへ保存する。ScreenCaptureKitは全体・単一アプリ、Core Audio Tapsは指定した複数のAudio Processを対象にする。会議サービス固有APIには依存しない。両方式を同じ条件で比べ、権限・同期・欠損と対象外音声の混入を確認する。
+MinutesOnの録音ヘルパーとして、マイクを入力専用のAUHAL、PCの再生音をScreenCaptureKitまたはCore Audio Tapsで取得する。時間を指定したプローブは入力別のCAF（非圧縮PCM）へ保存し、通常の会議録音と5秒テストは[録音仕様](../../docs/spec/recording.md)に従ってWAVへ保存する。ScreenCaptureKitは全体・単一アプリ、Core Audio Tapsは指定した複数のAudio Processを対象にする。会議サービス固有APIには依存しない。両方式を同じ条件で比べ、権限・同期・欠損と対象外音声の混入を確認する。
 
 マイク用AUHALは入力のbus 1を有効、出力のbus 0を無効にしてから選択したデバイスへ接続する。録音用に出力ストリームを開始せず、OSの既定出力や出力形式を設定しない。Bluetooth機器側の通話プロファイル変更自体を防ぐものではないため、同じBluetooth機器をマイク・スピーカーに使う構成と、出力先を切り替える構成を実機で確認する。
 
@@ -47,7 +47,7 @@ Core Audio Taps方式では、現在音声を扱っているプロセスのPID�
 
 時間を指定した検証で明示停止も受け付ける場合は`--stop-on-file`を付ける。このモードでは`--duration`（省略時30秒）を上限として録音し、出力ディレクトリ内に`stop.request`が作成されると、通常の監視間隔約200msで停止・CAF確定を開始する。停止完了までの時間を保証する値ではない。ファイルを置くだけで録音成功にはならず、プロセス終了と`manifest.json`の`state`、両CAFの検証を待つ。既定動作は従来どおり指定時間で停止する。
 
-Tauriからの会議録音は`--until-stopped --stop-on-file --parent-pid <親PID>`で起動する。4時間の期限では止めず、停止ファイルまたは親プロセスの消失で停止・確定を開始する。`--until-stopped`には両方の停止手段が必須で、`--duration`との併用は拒否する。時間上限を要求していないため、このモードのmanifestでは`requestedDurationSeconds`を省略する。正式評価の時間指定プローブを置き換えるものではない。異常終了後のファイルはアプリの回復処理で確認するまで保存済み扱いにしない。
+Tauriからの会議録音は`--until-stopped --stop-on-file --parent-pid <親PID> --input-level-owner <録音のUUID> --capture-format wav-v1 --backend coreaudio`で起動する。4時間の期限では止めず、停止ファイルまたは親プロセスの消失で停止・確定を開始する。`--until-stopped`には両方の停止手段と`--input-level-owner`・`--capture-format wav-v1`が必須で、`--duration`との併用は拒否する。時間上限を要求していないため、このモードのmanifestでは`requestedDurationSeconds`を省略する。正式評価の時間指定プローブを置き換えるものではない。異常終了後のファイルはアプリの回復処理で確認するまで保存済み扱いにしない。
 
 既存の署名済みヘルパーを使う開発環境では、アプリとヘルパーを同じソースへ再ビルドする。古いヘルパーは新しい引数を拒否するため、以前のバイナリで制限撤廃を検証したことにはならない。
 

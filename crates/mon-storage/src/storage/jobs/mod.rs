@@ -1,6 +1,7 @@
 // 公開範囲が pub(crate)・pub(in …) の関数が、同じモジュール階層の内側だけで使う、より狭い可視性の型を受け渡す。
 // 型は呼び出し側の階層でしか構築できないため、可視性は広げずにこの警告だけ対象外にする。
 #![allow(private_interfaces)]
+use super::work_states::{executing_jobs, sql_list, unfinished_jobs, RECORDING_ACTIVE};
 use super::*;
 use rusqlite::TransactionBehavior;
 use serde_json::Value;
@@ -55,6 +56,50 @@ pub struct NotificationOutput {
     /// 話者分離だけ。反映後の自動の声の照合・話者補完の状態（`pending`・`completed`・`failed`）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub follow_up: Option<String>,
+}
+
+/// 処理の ID ごとに、その処理を含む解析工程を返す。再実行の元をたどるか、自動の後続処理の印で結び付ける。
+/// 近い時刻や同じ会議というだけでは結び付けない。
+fn analysis_operations(
+    connection: &Connection,
+    job_ids: &str,
+) -> Result<std::collections::HashMap<String, AnalysisOperation>, String> {
+    let mut query = connection
+        .prepare(
+            "WITH RECURSIVE targets(id) AS (SELECT value FROM json_each(?1)),
+             parents(job,id,depth) AS (
+               SELECT id,id,0 FROM targets
+               UNION ALL
+               SELECT p.job,j.retry_of_job_id,p.depth+1 FROM processing_jobs j JOIN parents p ON j.id=p.id WHERE j.retry_of_job_id IS NOT NULL AND p.depth<64)
+             SELECT p.job,f.id,f.created_at FROM parents p
+               JOIN processing_jobs j ON j.id=p.job
+               JOIN analysis_flows f ON f.meeting_id=j.meeting_id AND (f.transcription_job_id=p.id OR f.diarization_job_id=p.id)
+             UNION
+             SELECT j.id,f.id,f.created_at FROM targets t
+               JOIN processing_jobs j ON j.id=t.id
+               JOIN analysis_flows f ON f.meeting_id=j.meeting_id
+               JOIN processing_jobs d ON d.id=f.diarization_job_id
+               WHERE json_extract(j.parameters_json,'$.automaticAnalysisProgress')=1 AND (j.input_analysis_id=d.output_analysis_id OR EXISTS(
+                 SELECT 1 FROM analysis_revisions m WHERE m.id=j.input_analysis_id AND m.meeting_id=j.meeting_id AND json_extract(m.config_json,'$.jobId')=d.id) OR EXISTS(
+                 SELECT 1 FROM analysis_revisions r JOIN processing_jobs c ON c.id=json_extract(r.config_json,'$.speakerCompletion.jobId')
+                 WHERE r.id=j.input_analysis_id AND r.meeting_id=j.meeting_id AND c.meeting_id=j.meeting_id AND c.kind='speaker_completion' AND c.state='succeeded'
+                 AND json_extract(c.parameters_json,'$.automaticAnalysisProgress')=1 AND c.input_analysis_id=d.output_analysis_id))",
+        )
+        .map_err(|e| e.to_string())?;
+    let operations = query
+        .query_map([job_ids], |row| {
+            Ok((
+                row.get(0)?,
+                AnalysisOperation {
+                    id: row.get(1)?,
+                    started_at_ms: row.get(2)?,
+                },
+            ))
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(operations)
 }
 
 impl Storage {
@@ -182,11 +227,11 @@ impl Storage {
         )?;
         let audio_jobs = unreserved_audio_job_sql(&transaction, "processing_jobs")?;
         let recording_active: bool = transaction.query_row(
-            &format!("SELECT EXISTS(SELECT 1 FROM recording_sessions WHERE state IN ('preparing', 'recording', 'stopping'){unreserved} AND {recording_allowed})"),
+            &format!("SELECT EXISTS(SELECT 1 FROM recording_sessions WHERE state IN ({RECORDING_ACTIVE}){unreserved} AND {recording_allowed})"),
             [], |row| row.get(0),
         ).map_err(|error| error.to_string())?;
         let job_active: bool = transaction.query_row(
-            &format!("SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE state IN ('running', 'pausing'){unreserved}{audio_jobs})"),
+            &format!("SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE state IN ({}){unreserved}{audio_jobs})", executing_jobs()),
             [], |row| row.get(0),
         ).map_err(|error| error.to_string())?;
         if recording_active || job_active {
@@ -401,60 +446,55 @@ impl Storage {
             .connection
             .lock()
             .map_err(|_| "DBロックを取得できません")?;
-        let mut query = connection.prepare(
+        let kinds = sql_list(JobKind::ALL, |_| true);
+        let unfinished = unfinished_jobs();
+        let mut query = connection.prepare(&format!(
             "WITH ranked AS (
                 SELECT id, ROW_NUMBER() OVER (PARTITION BY meeting_id, kind ORDER BY created_at DESC, rowid DESC) AS position
-                FROM processing_jobs WHERE kind IN ('transcription', 'diarization', 'minutes_generation', 'voice_registration', 'voice_matching', 'speaker_completion')
+                FROM processing_jobs WHERE kind IN ({kinds})
             )
             SELECT j.id, j.meeting_id, j.kind, j.state, j.operation_id, j.input_hash, j.spec_hash,
                 j.completed_units, j.total_units, j.error_code, j.created_at, j.updated_at,
                 j.output_analysis_id, j.pause_reason, j.retry_of_job_id, j.attempt,
-                j.kind='transcription' AND json_extract(j.parameters_json, '$.mode') IS 'whisperWholeInput', m.title
+                j.kind='transcription' AND json_extract(j.parameters_json, '$.mode') IS 'whisperWholeInput', m.title,
+                j.parameters_json
             FROM processing_jobs j JOIN meetings m ON m.id = j.meeting_id
-            WHERE j.kind IN ('transcription', 'diarization', 'minutes_generation', 'voice_registration', 'voice_matching', 'speaker_completion') AND (
-                j.state IN ('queued', 'running', 'pausing', 'paused', 'interrupted')
+            WHERE j.kind IN ({kinds}) AND (
+                j.state IN ({unfinished})
                 OR j.id IN (SELECT id FROM ranked WHERE position = 1)
                 OR j.id IN (SELECT value FROM json_each(?1))
             ) ORDER BY j.created_at DESC, j.rowid DESC"
-        ).map_err(|error| error.to_string())?;
+        )).map_err(|error| error.to_string())?;
         let rows = query
             .query_map(params![watched], |row| {
-                Ok(NotificationJob {
-                    job: job_from_row(row)?,
-                    meeting_title: row.get(17)?,
-                    analysis_operation: None,
-                    follow_up_of: None,
-                })
+                Ok((
+                    NotificationJob {
+                        job: job_from_row(row)?,
+                        meeting_title: row.get(17)?,
+                        analysis_operation: None,
+                        follow_up_of: None,
+                    },
+                    row.get::<_, String>(18)?,
+                ))
             })
             .map_err(|error| error.to_string())?;
-        let mut jobs = rows
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())?;
-        for job in &mut jobs {
-            let parameters: String = connection
-                .query_row(
-                    "SELECT parameters_json FROM processing_jobs WHERE id=?1",
-                    [&job.job.id],
-                    |r| r.get(0),
-                )
-                .map_err(|e| e.to_string())?;
+        let mut jobs = Vec::new();
+        for row in rows {
+            let (job, parameters) = row.map_err(|e| e.to_string())?;
             crate::current_formats::job(
                 &job.job.kind,
                 &serde_json::from_str(&parameters).map_err(|e| e.to_string())?,
             )?;
-            // Follow immutable retry ancestry and explicit automatic-stage tags;
-            // a nearby timestamp or the same meeting never proves ownership.
-            job.analysis_operation=connection.query_row(
-                "WITH RECURSIVE parents(id,depth) AS (SELECT ?1,0 UNION ALL SELECT j.retry_of_job_id,p.depth+1 FROM processing_jobs j JOIN parents p ON j.id=p.id WHERE j.retry_of_job_id IS NOT NULL AND p.depth<64)
-                 SELECT f.id,f.created_at FROM analysis_flows f WHERE f.meeting_id=?2 AND (
-                   f.transcription_job_id IN (SELECT id FROM parents) OR f.diarization_job_id IN (SELECT id FROM parents)
-                   OR EXISTS(SELECT 1 FROM processing_jobs j JOIN processing_jobs d ON d.id=f.diarization_job_id WHERE j.id=?1 AND json_extract(j.parameters_json,'$.automaticAnalysisProgress')=1 AND (j.input_analysis_id=d.output_analysis_id OR EXISTS(
-                     SELECT 1 FROM analysis_revisions m WHERE m.id=j.input_analysis_id AND m.meeting_id=j.meeting_id AND json_extract(m.config_json,'$.jobId')=d.id) OR EXISTS(
-                     SELECT 1 FROM analysis_revisions r JOIN processing_jobs c ON c.id=json_extract(r.config_json,'$.speakerCompletion.jobId')
-                     WHERE r.id=j.input_analysis_id AND r.meeting_id=j.meeting_id AND c.meeting_id=j.meeting_id AND c.kind='speaker_completion' AND c.state='succeeded'
-                     AND json_extract(c.parameters_json,'$.automaticAnalysisProgress')=1 AND c.input_analysis_id=d.output_analysis_id)))) LIMIT 1",
-                params![job.job.id,job.job.meeting_id],|r|Ok(AnalysisOperation{id:r.get(0)?,started_at_ms:r.get(1)?})).optional().map_err(|e|e.to_string())?;
-            job.follow_up_of = follow_up::follow_up_of(&connection, &job.job)?;
+            jobs.push(job);
+        }
+        // 対応の問い合わせは、処理の ID をまとめて渡して1回ずつにする。
+        let ids = serde_json::to_string(&jobs.iter().map(|job| &job.job.id).collect::<Vec<_>>())
+            .map_err(|error| error.to_string())?;
+        let mut operations = analysis_operations(&connection, &ids)?;
+        let mut owners = follow_up::follow_up_owners(&connection, &ids)?;
+        for job in &mut jobs {
+            job.analysis_operation = operations.remove(&job.job.id);
+            job.follow_up_of = owners.remove(&job.job.id);
             self.job_store.decorate_execution_progress(&mut job.job);
         }
         Ok(jobs)

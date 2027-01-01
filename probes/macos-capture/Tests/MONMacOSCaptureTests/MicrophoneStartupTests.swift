@@ -98,7 +98,7 @@ private final class SilentMicrophoneEngine: MicrophoneCaptureEngine, @unchecked 
   private var objectID: AudioObjectID?
   private var observer: (@Sendable () -> Void)?
   private var tap: (@Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void)?
-  private var starts = 0, stops = 0, removals = 0, verifies = 0
+  private var starts = 0, stops = 0, removals = 0, verifies = 0, runningReads = 0
   private var inNotification = false, controlInNotification = false
   private var proofPending = false
   var onPrepare: (@Sendable (SilentMicrophoneEngine) -> Void)?
@@ -107,7 +107,13 @@ private final class SilentMicrophoneEngine: MicrophoneCaptureEngine, @unchecked 
   var onVerify: (@Sendable (SilentMicrophoneEngine, Int) -> Void)?
   var onStop: (@Sendable () throws -> Void)?
   var inputFormat: AVAudioFormat { lock.withLock { format } }
-  var isRunning: Bool { lock.withLock { running } }
+  var isRunning: Bool {
+    lock.withLock {
+      runningReads += 1
+      return running
+    }
+  }
+  var runningReadCount: Int { lock.withLock { runningReads } }
   var startCount: Int { lock.withLock { starts } }
   var stopCount: Int { lock.withLock { stops } }
   var removalCount: Int { lock.withLock { removals } }
@@ -223,6 +229,7 @@ private final class SilentMicrophoneEngine: MicrophoneCaptureEngine, @unchecked 
 }
 
 final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
+  private var storage: SharedWavInput?
   private static func devices() -> CaptureInputDevices {
     CaptureInputDevices(
       microphonePermission: "authorized",
@@ -247,9 +254,13 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     let factory = StartupFactory([old, next])
     let control = StartupControlClock()
     let time = StartupClock()
+    storage = try SharedWavInput(dir, lane: "microphone")
     let recorder = MicrophoneRecorder(
-      outputURL: dir.appendingPathComponent("microphone.caf"), clock: try time.domain(),
-      microphoneUID: nil, controlNow: control.read, makeEngine: factory.make,
+      writer: (storage?.raw as (any MicrophoneTrackWriter)?)
+        ?? ContinuousMicrophoneFile(dir.appendingPathComponent("microphone.caf")),
+      clock: try time.domain(),
+      microphoneUID: nil, controlNow: control.read,
+      makeEngine: factory.make,
       devices: catalog.read, permission: { .authorized },
       requestPermission: {
         XCTFail("synthetic microphone switching must not request OS permission")
@@ -262,7 +273,7 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     let retiredCallback = try XCTUnwrap(old.savedTap())
     let originalEpoch = try XCTUnwrap(recorder.snapshot().microphoneRecovery?.sourceEpoch)
     XCTAssertEqual(recorder.deviceUID, "first")
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
 
     catalog.setDefault("second")
     control.advance()
@@ -272,26 +283,135 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     XCTAssertFalse(old.isRunning)
     let stale = try SilentMicrophoneEngine.pcm(format: old.inputFormat)
     retiredCallback(stale, AVAudioTime(hostTime: 1_020_000_000, sampleTime: 480, atRate: 48000))
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
     control.settle(recorder)
     time.set(1_030_000_000)
     try next.emit(host: 1_030_000_000)
-    XCTAssertEqual(recorder.snapshot().frames, 960)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 2)
     XCTAssertGreaterThan(
       try XCTUnwrap(recorder.snapshot().microphoneRecovery?.sourceEpoch), originalEpoch)
-    XCTAssertEqual(
-      try AVAudioFile(forReading: dir.appendingPathComponent("microphone.caf")).length, 960)
+    recorder.stop()
+    try assertSaved(recorder, frames: 320)
+  }
+
+  private final class SilentAutomaticChoice: @unchecked Sendable {
+    private let lock = NSLock()
+    private var uid = "first"
+    private var evaluations = 0
+    func use(_ uid: String) { lock.withLock { self.uid = uid } }
+    var count: Int { lock.withLock { evaluations } }
+    func choose(_ devices: [CaptureInputDevice]) throws -> InputDevices.AutomaticChoice {
+      let uid = lock.withLock {
+        evaluations += 1
+        return self.uid
+      }
+      return InputDevices.AutomaticChoice(
+        device: try InputDevices.choose(uid, from: devices), source: .application)
+    }
+  }
+
+  func testAutomaticChoiceAndDeviceProofRunAboutOncePerSecondAndStillFollowASwitch() async throws {
+    let dir = try directory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let old = SilentMicrophoneEngine()
+    let next = SilentMicrophoneEngine()
+    let catalog = StartupDeviceCatalog()
+    let choice = SilentAutomaticChoice()
+    let factory = StartupFactory([old, next])
+    let control = StartupControlClock()
+    let time = StartupClock()
+    storage = try SharedWavInput(dir, lane: "microphone")
+    let recorder = MicrophoneRecorder(
+      writer: (storage?.raw as (any MicrophoneTrackWriter)?)
+        ?? ContinuousMicrophoneFile(dir.appendingPathComponent("microphone.caf")),
+      clock: try time.domain(),
+      microphoneUID: nil, controlNow: control.read,
+      makeEngine: factory.make,
+      devices: catalog.read, permission: { .authorized }, automaticChoice: choice.choose)
+    defer { recorder.stop() }
+    try await recorder.start()
+    control.settle(recorder)
+    try old.emit(host: 1_000_000_000)
+    let evaluations = choice.count
+    // 制御ループ（maintain）の中の読み取りだけを数える。
+    var verifications = 0
+    var runningReads = 0
+    // 3 秒ぶんの制御ループ。PCM は届き続ける。
+    for index in 1...30 {
+      control.advance()
+      let verified = old.verificationCount
+      let read = old.runningReadCount
+      recorder.maintain()
+      verifications += old.verificationCount - verified
+      runningReads += old.runningReadCount - read
+      let host = Int64(1_000_000_000 + index * 10_000_000)
+      time.set(host)
+      try old.emit(sampleTime: Int64(index * 480), host: UInt64(host))
+    }
+    XCTAssertLessThanOrEqual(choice.count - evaluations, 3, "process enumeration")
+    XCTAssertLessThanOrEqual(verifications, 3, "device property reads")
+    XCTAssertLessThanOrEqual(runningReads, 3, "running state reads")
+    XCTAssertEqual(factory.calls, 1)
+
+    // 会議アプリが使うマイクの切り替えには、最大 1 秒で追従する。
+    choice.use("second")
+    for _ in 0..<10 where recorder.deviceUID == "first" {
+      control.advance()
+      recorder.maintain()
+    }
+    XCTAssertEqual(recorder.deviceUID, "second")
+    XCTAssertEqual(factory.calls, 2)
+  }
+
+  func testInputChangeWithoutANotificationIsFoundWithinOneSecond() async throws {
+    let dir = try directory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let old = SilentMicrophoneEngine()
+    let next = SilentMicrophoneEngine()
+    let control = StartupControlClock()
+    let time = StartupClock()
+    let factory = StartupFactory([old, next])
+    let recorder = recorder(dir, old, clock: try time.domain(), factory: factory, control: control)
+    defer { recorder.stop() }
+    try await recorder.start()
+    control.settle(recorder)
+    try old.emit(host: 1_000_000_000)
+    recorder.maintain()
+    old.setFormat(AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)!)
+    control.advance(1000)
+    recorder.maintain()
+    XCTAssertEqual(factory.calls, 2)
+    XCTAssertFalse(old.isRunning)
+  }
+
+  /// PC 音声が再取得しない経路（5秒テストと計測用の probe）では、マイクも再取得しない。
+  func testARecorderThatDoesNotRetryInputsKeepsItsFirstAcquisition() async throws {
+    let dir = try directory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let old = SilentMicrophoneEngine()
+    let next = SilentMicrophoneEngine()
+    let control = StartupControlClock()
+    let time = StartupClock()
+    let factory = StartupFactory([old, next])
+    let recorder = recorder(
+      dir, old, clock: try time.domain(), factory: factory, control: control, retries: false)
+    defer { recorder.stop() }
+    try await recorder.start()
+    control.settle(recorder)
+    try old.emit(host: 1_000_000_000)
+    recorder.maintain()
+    old.setFormat(AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)!)
+    control.advance(1000)
+    recorder.maintain()
+    XCTAssertEqual(factory.calls, 1)
   }
 
   func testInvalidMicrophonePCMReacquiresWithoutPoisoningWriterOrAcceptingOldCallbacks()
     async throws
   {
     for value in [Float.nan, .infinity, 17] {
-      let created = try directory()
-      defer { try? FileManager.default.removeItem(at: created) }
-      let canonical = try XCTUnwrap(realpath(created.path, nil))
-      defer { free(canonical) }
-      let dir = URL(fileURLWithPath: String(cString: canonical), isDirectory: true)
+      let dir = try directory()
+      defer { try? FileManager.default.removeItem(at: dir) }
       let old = SilentMicrophoneEngine()
       let next = SilentMicrophoneEngine()
       let third = SilentMicrophoneEngine()
@@ -299,13 +419,12 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
       let catalog = StartupDeviceCatalog()
       let control = StartupControlClock()
       let time = StartupClock()
-      let commits = RawSegmentCommitWorker()
-      let raw = try RawRecordingSegments(
-        output: dir, owner: "735027d4-a03e-43d3-830a-21e767dfaf88", lane: "microphone",
-        commits: commits)
+      storage = try SharedWavInput(dir, lane: "microphone")
+      let raw = try XCTUnwrap(storage).raw
+      let commits = try XCTUnwrap(storage).commits
       let recorder = MicrophoneRecorder(
-        outputURL: dir.appendingPathComponent("microphone.caf"),
-        clock: try time.domain(), rawSegments: raw, controlNow: control.read,
+        writer: raw,
+        clock: try time.domain(), controlNow: control.read,
         makeEngine: factory.make, devices: catalog.read, permission: { .authorized })
       defer { recorder.stop() }
       try await recorder.start()
@@ -345,18 +464,15 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
       XCTAssertEqual(factory.calls, 3)
       control.settle(recorder)
       recorder.stop()
-      XCTAssertEqual(recorder.snapshot().frames, 320)
-      XCTAssertNil(raw.snapshot().failure)
+      try assertSaved(recorder, frames: 320)
+      XCTAssertNil(raw.failureDetail)
       XCTAssertEqual(commits.pending(lane: "microphone").nanoseconds, 0)
       try raw.verifyClosed(expected: recorder.snapshot())
     }
   }
 
   func testAutomaticDifferentRateNormalizesIntoTheExistingMicrophoneTrack() async throws {
-    let created = try directory()
-    let canonical = try XCTUnwrap(realpath(created.path, nil))
-    defer { free(canonical) }
-    let dir = URL(fileURLWithPath: String(cString: canonical), isDirectory: true)
+    let dir = try directory()
     defer { try? FileManager.default.removeItem(at: dir) }
     let old = SilentMicrophoneEngine()
     let next = SilentMicrophoneEngine()
@@ -365,14 +481,13 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     let factory = StartupFactory([old, next])
     let control = StartupControlClock()
     let time = StartupClock()
-    let commits = RawSegmentCommitWorker()
-    let raw = try RawRecordingSegments(
-      output: dir, owner: "735027d4-a03e-43d3-830a-21e767dfaf88", lane: "microphone",
-      commits: commits)
+    storage = try SharedWavInput(dir, lane: "microphone")
+    let raw = try XCTUnwrap(storage).raw
+    let commits = try XCTUnwrap(storage).commits
     let recorder = MicrophoneRecorder(
-      outputURL: dir.appendingPathComponent("microphone.caf"),
-      clock: try time.domain(), microphoneUID: nil,
-      rawSegments: raw, controlNow: control.read, makeEngine: factory.make,
+      writer: raw,
+      clock: try time.domain(), microphoneUID: nil, controlNow: control.read,
+      makeEngine: factory.make,
       devices: catalog.read, permission: { .authorized },
       requestPermission: {
         XCTFail("synthetic microphone switching must not request OS permission")
@@ -407,21 +522,17 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     recorder.stop()
     let recorded = recorder.snapshot().frames
     XCTAssertEqual(recorded, 3360)
-    XCTAssertNil(raw.snapshot().failure)
-    XCTAssertEqual(raw.snapshot().sealedFrames, recorded)
+    XCTAssertNil(raw.failureDetail)
+    let saved = try XCTUnwrap(storage).savedSamples()
     XCTAssertEqual(commits.pending(lane: "microphone").nanoseconds, 0)
     XCTAssertFalse(
       FileManager.default.fileExists(atPath: dir.appendingPathComponent("microphone.caf").path))
     try raw.verifyClosed(expected: recorder.snapshot())
-    let file = try AVAudioFile(
-      forReading: dir.appendingPathComponent("raw-microphone-00000001.caf"))
-    XCTAssertEqual(file.length, recorded)
-    let saved = try XCTUnwrap(
-      AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(recorded))
-    )
-    try file.read(into: saved)
-    XCTAssertEqual(saved.frameLength, AVAudioFrameCount(recorded))
-    XCTAssertEqual(try XCTUnwrap(saved.floatChannelData)[0][600], 0.125, accuracy: 0.005)
+    // 受け付けた音声はすべて保存先にある。2台の間の 20 ms は無音で、端の標本は値が変わる。
+    XCTAssertEqual(saved.count, 3_680)
+    XCTAssertEqual(
+      saved.filter { abs(Int($0) - 4096) <= 164 }.count, Int(recorded), accuracy: 32)
+    XCTAssertEqual(Int(saved[600]), 4096, accuracy: 164)
   }
 
   @MainActor
@@ -429,29 +540,17 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     async throws
   {
     for failSystemStop in [false, true] {
-      let created = try directory()
-      defer { try? FileManager.default.removeItem(at: created) }
-      let canonical = try XCTUnwrap(realpath(created.path, nil))
-      defer { free(canonical) }
-      let dir = URL(fileURLWithPath: String(cString: canonical), isDirectory: true)
+      let dir = try directory()
+      defer { try? FileManager.default.removeItem(at: dir) }
       let time = StartupClock()
       let clock = try time.domain()
-      let native = RawRecordingSegments.StorageIO()
-      let raw = try RawRecordingSegments(
-        output: dir, owner: UUID().uuidString.lowercased(), lane: "microphone",
-        storageIO: .init(
-          write: native.write,
-          synchronize: { descriptor in
-            // Simulate two minutes spent in durable IO without sleeping. Native
-            // closure receipts must already be frozen before this callback runs.
-            time.set(121_100_000_000)
-            try native.synchronize(descriptor)
-          }))
+      storage = try SharedWavInput(dir, lane: "microphone")
+      let raw = try XCTUnwrap(storage).raw
       let engine = SilentMicrophoneEngine()
       let control = StartupControlClock()
       let microphone = MicrophoneRecorder(
-        outputURL: dir.appendingPathComponent("microphone.caf"), clock: clock,
-        microphoneUID: "frozen-mic", rawSegments: raw, controlNow: control.read,
+        writer: raw, clock: clock,
+        microphoneUID: "frozen-mic", controlNow: control.read,
         makeEngine: { engine }, devices: Self.devices, permission: { .authorized },
         requestPermission: { false })
       defer { microphone.stop() }
@@ -466,7 +565,7 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
         systemClosure = try await CaptureSession.stopInputs(microphone: microphone) {
           XCTAssertFalse(engine.isRunning)
           XCTAssertNotNil(microphone.captureClosure)
-          XCTAssertFalse(raw.snapshot().producerClosed)
+          XCTAssertFalse(raw.producerClosed)
           XCTAssertEqual(time.read().continuousNs, 1_100_000_510)
           if failSystemStop { throw ProbeError.capture("synthetic system stop failed") }
           return try clock.close(.system)
@@ -477,9 +576,10 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
         XCTAssertTrue(String(describing: error).contains("synthetic system stop failed"))
       }
       // Failure of the other stop still drains the accepted microphone tail.
-      XCTAssertTrue(raw.snapshot().producerClosed)
-      XCTAssertEqual(raw.snapshot().sealedFrames, 160)
-      XCTAssertEqual(time.read().continuousNs, 121_100_000_510)
+      XCTAssertTrue(raw.producerClosed)
+      // Two minutes spent in durable IO must not move the frozen native closures.
+      time.set(121_100_000_000)
+      try assertSaved(microphone, frames: 160)
       let inspectionSystem: CaptureClosure
       if let systemClosure {
         inspectionSystem = systemClosure
@@ -504,9 +604,13 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     let control = StartupControlClock()
     let time = StartupClock()
     let catalog = StartupDeviceCatalog()
+    storage = try SharedWavInput(dir, lane: "microphone")
     let recorder = MicrophoneRecorder(
-      outputURL: dir.appendingPathComponent("microphone.caf"), clock: try time.domain(),
-      microphoneUID: nil, controlNow: control.read, makeEngine: factory.make,
+      writer: (storage?.raw as (any MicrophoneTrackWriter)?)
+        ?? ContinuousMicrophoneFile(dir.appendingPathComponent("microphone.caf")),
+      clock: try time.domain(),
+      microphoneUID: nil, controlNow: control.read,
+      makeEngine: factory.make,
       devices: catalog.read, permission: { .authorized },
       requestPermission: {
         XCTFail("synthetic microphone switching must not request OS permission")
@@ -525,7 +629,7 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     obsolete(
       try SilentMicrophoneEngine.pcm(format: first.inputFormat),
       AVAudioTime(hostTime: 1_010_000_000))
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
     control.settle(recorder)
     time.set(1_030_000_000)
     try second.emit(host: 1_030_000_000)
@@ -536,8 +640,9 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     control.settle(recorder)
     time.set(1_060_000_000)
     try returnToDefault.emit(host: 1_060_000_000)
-    XCTAssertEqual(recorder.snapshot().frames, 1_440)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 3)
     recorder.stop()
+    try assertSaved(recorder, frames: 480)
     XCTAssertThrowsError(try recorder.selectInput("second"))
   }
   private func recorder(
@@ -546,11 +651,19 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     testWindow: CaptureTestWindow? = nil, factory: StartupFactory? = nil,
     control: StartupControlClock? = nil,
     request: (@Sendable () async -> Bool)? = nil,
-    devices: (@Sendable () throws -> CaptureInputDevices)? = nil
+    devices: (@Sendable () throws -> CaptureInputDevices)? = nil,
+    retries: Bool = true
   ) -> MicrophoneRecorder {
-    MicrophoneRecorder(
-      outputURL: directory.appendingPathComponent("microphone.caf"), clock: clock,
-      microphoneUID: "frozen-mic", testWindow: testWindow, mayContinue: conditions.mayContinue,
+    // 時計のある録音は製品の録音と5秒テストで、共通 WAV へ保存する。時計のないものは計測プローブ。
+    storage = clock.map { _ in
+      try! SharedWavInput(directory, lane: "microphone", testWindow: testWindow != nil)
+    }
+    return MicrophoneRecorder(
+      writer: (storage?.raw as (any MicrophoneTrackWriter)?)
+        ?? ContinuousMicrophoneFile(directory.appendingPathComponent("microphone.caf")),
+      clock: clock,
+      microphoneUID: "frozen-mic", testWindow: testWindow, retries: retries,
+      mayContinue: conditions.mayContinue,
       controlNow: { control?.read() ?? .now },
       makeEngine: { try factory?.make() ?? engine }, devices: devices ?? Self.devices,
       permission: conditions.permission,
@@ -558,6 +671,17 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
         conditions.requestedPermission()
         return false
       })
+  }
+  /// 受け付けた音声が、製品の保存先の WAV にすべて残っている。`voiced` は 0.125 の標本の数。
+  private func assertSaved(
+    _ recorder: MicrophoneRecorder, frames: Int, voiced: Int? = nil,
+    file: StaticString = #filePath, line: UInt = #line
+  ) throws {
+    XCTAssertEqual(recorder.snapshot().frames, Int64(frames), file: file, line: line)
+    let samples = try XCTUnwrap(storage).savedSamples()
+    let saved = samples.filter { abs(Int($0) - 4096) <= 2 }.count
+    XCTAssertEqual(
+      saved, voiced ?? frames, accuracy: voiced == nil ? 0 : 32, file: file, line: line)
   }
   private func expectFailure(
     _ recorder: MicrophoneRecorder, contains text: String,
@@ -677,7 +801,7 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     control.settle(recorder)
     try engine.emit(host: 1_000_000_000)
     let stats = recorder.snapshot()
-    XCTAssertEqual(stats.frames, 480)
+    XCTAssertEqual(stats.callbackCount, 1)
     let status = try XCTUnwrap(stats.microphoneRecovery)
     XCTAssertTrue(InputStatusReport.validStatus(status, input: "microphone"))
     XCTAssertTrue(stats.inputEventHistory?.matches(status) == true)
@@ -710,7 +834,7 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     recorder.maintain()
     control.settle(recorder)
     try second.emit(host: 1_000_000_000)
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
     XCTAssertEqual(recorder.deviceUID, "frozen-mic")
     XCTAssertEqual(second.selectedBinding?.uid, "frozen-mic")
     XCTAssertEqual(conditions.requests, 0)
@@ -753,7 +877,7 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     recorder.maintain()
     control.settle(recorder)
     try engine.emit(host: 1_000_000_000)
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
     XCTAssertEqual(conditions.requests, 1)
     XCTAssertEqual(factory.calls, 1)
   }
@@ -799,12 +923,13 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     for index in 0..<30 {
       control.advance(100)
       let packetHost = host + 10_000_000 + UInt64(index) * 100_000_000
-      time.set(Int64(packetHost))
+      // PCM は取り込みの後に届く。共通 WAV は観測の時刻より後の音声を持てない。
+      time.set(Int64(packetHost) + 100_000_000)
       try stable.emit(frames: 4800, sampleTime: 480 + Int64(index) * 4800, host: packetHost)
       recorder.maintain()
     }
-    let accepted = recorder.snapshot().frames
-    XCTAssertEqual(accepted, 7 * 480 + 30 * 4800)
+    let accepted = recorder.snapshot().callbackCount
+    XCTAssertEqual(accepted, 7 + 30)
     control.advance(3000)
     recorder.maintain()
     control.advance(999)
@@ -814,11 +939,11 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     recorder.maintain()
     XCTAssertEqual(
       factory.calls, 9, "three seconds of real PCM resets the next delay to one second")
-    XCTAssertEqual(recorder.snapshot().frames, accepted)
+    XCTAssertEqual(recorder.snapshot().callbackCount, accepted)
     XCTAssertNil(recorder.snapshot().captureFailure)
     recorder.stop()
-    XCTAssertEqual(
-      try AVAudioFile(forReading: dir.appendingPathComponent("microphone.caf")).length, accepted)
+    // 無音の7個は WAV にも無音で残り、0.125 の30個はすべて残る。変換の端の標本だけ値が変わる。
+    try assertSaved(recorder, frames: (7 * 480 + 30 * 4800) / 3, voiced: 30 * 1600)
   }
 
   func testTimedOutSynchronousNativeStartCannotMintClosureOrStopEngineInParallel() async throws {
@@ -885,16 +1010,11 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
   func testDeniedMicrophoneClosesEmptyRawProducerWithoutCAFOrInventedPCM() async throws {
     let dir = try directory()
     defer { try? FileManager.default.removeItem(at: dir) }
-    let owner = UUID().uuidString.lowercased()
-    let canonical = try XCTUnwrap(realpath(dir.path, nil))
-    defer { free(canonical) }
-    let raw = try RawRecordingSegments(
-      output: URL(fileURLWithPath: String(cString: canonical), isDirectory: true), owner: owner,
-      lane: "microphone")
+    storage = try SharedWavInput(dir, lane: "microphone")
+    let raw = try XCTUnwrap(storage).raw
     let time = StartupClock()
     let recorder = MicrophoneRecorder(
-      outputURL: dir.appendingPathComponent("microphone.caf"), clock: try time.domain(),
-      rawSegments: raw,
+      writer: raw, clock: try time.domain(),
       makeEngine: {
         XCTFail("permission denied")
         return SilentMicrophoneEngine()
@@ -916,8 +1036,8 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     XCTAssertNil(stats.captureFailure)
     XCTAssertNotNil(recorder.captureClosure)
     XCTAssertEqual(stats.microphoneRecovery?.state, "stopped")
-    XCTAssertTrue(raw.snapshot().producerClosed)
-    XCTAssertEqual(raw.snapshot().sealedFrames, 0)
+    XCTAssertTrue(raw.producerClosed)
+    XCTAssertEqual(try XCTUnwrap(storage).savedSamples(), [])
     XCTAssertFalse(
       FileManager.default.fileExists(atPath: dir.appendingPathComponent("microphone.caf").path))
   }
@@ -1179,10 +1299,10 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     XCTAssertEqual(recorder.snapshot().frames, 0, "closed test window admitted PCM")
     try window.open(at: 1_000_000_500)
     try engine.emit(host: 1_000_000_000)
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
     engine.notify(stopped: true)
     try engine.emit(sampleTime: 480, host: 1_000_000_000)
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
     XCTAssertEqual(recorder.snapshot().appendFailures, 1)
     XCTAssertThrowsError(try recorder.snapshot().requireWritable()) { error in
       XCTAssertTrue(String(describing: error).contains("microphone_configuration_changed"))
@@ -1209,7 +1329,7 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
       try await recorder.openTestWindow(now: { 1_000_000_500 }, pause: {})
       try engine.emit(host: 1_000_000_000)
       XCTAssertEqual(recorder.snapshot().appendFailures, 0)
-      XCTAssertEqual(recorder.snapshot().frames, 480)
+      XCTAssertEqual(recorder.snapshot().callbackCount, 1)
       XCTAssertEqual(recorder.deviceUID, "frozen-mic")
       XCTAssertNoThrow(try recorder.snapshot().requireWritable())
       XCTAssertEqual(engine.startCount, tapFirst ? 1 : 2)
@@ -1238,7 +1358,7 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     XCTAssertEqual(engine.selectedBinding?.uid, "frozen-mic")
     XCTAssertEqual(window.metadata().windowEndNs, 6_000_000_500)
     try engine.emit(host: 1_000_000_000)
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
     engine.notify(stopped: true)
     XCTAssertThrowsError(try recorder.snapshot().requireWritable())
     XCTAssertEqual(recorder.snapshot().appendFailures, 1)
@@ -1449,7 +1569,7 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     XCTAssertEqual(recorder.snapshot().microphoneRecovery?.state, "reconnecting")
     XCTAssertEqual(recorder.snapshot().inputEventHistory?.events.count, 0)
     try engine.emit(host: 1_000_000_000)
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
     XCTAssertEqual(recorder.snapshot().microphoneRecovery?.state, "connected")
     XCTAssertFalse(engine.controlledInNotification)
   }
@@ -1474,7 +1594,7 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
       control.advance()
       recorder.maintain()
       try current.emit(host: 1_030_000_000)
-      XCTAssertEqual(recorder.snapshot().frames, 480)
+      XCTAssertEqual(recorder.snapshot().callbackCount, 1)
       XCTAssertEqual(recorder.snapshot().inputEventHistory?.events.map(\.kind), ["interrupted"])
     }
     control.settle(recorder)
@@ -1484,7 +1604,7 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     time.set(1_030_000_000)
     try current.emit(host: 1_030_000_000)
     let stats = recorder.snapshot()
-    XCTAssertEqual(stats.frames, 960)
+    XCTAssertEqual(stats.callbackCount, 2)
     XCTAssertEqual(stats.inputEventHistory?.events.map(\.kind), ["interrupted", "recovered"])
     XCTAssertTrue(stats.inputEventHistory!.matches(stats.microphoneRecovery!))
   }
@@ -1517,7 +1637,7 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     XCTAssertEqual(engine.startCount, 1)
     XCTAssertEqual(engine.stopCount, 0)
     XCTAssertEqual(engine.removalCount, 0)
-    XCTAssertEqual(recorder.snapshot().frames, 41 * 480)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 41)
     XCTAssertEqual(recorder.snapshot().microphoneRecovery?.sourceEpoch, epoch)
     XCTAssertEqual(recorder.snapshot().microphoneRecovery?.interruptions, 0)
     XCTAssertEqual(recorder.snapshot().microphoneRecovery?.state, "connected")
@@ -1545,14 +1665,14 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     recorder.maintain()
     XCTAssertEqual(factory.calls, 2)
     XCTAssertFalse(old.isRunning)
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
     control.settle(recorder)
     time.set(1_030_000_000)
     try next.emit(host: 1_030_000_000)
     stale(
       try SilentMicrophoneEngine.pcm(format: old.inputFormat),
       AVAudioTime(hostTime: 1_040_000_000, sampleTime: 160, atRate: 16000))
-    XCTAssertEqual(recorder.snapshot().frames, 960)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 2)
     XCTAssertEqual(recorder.snapshot().microphoneRecovery?.state, "connected")
   }
 
@@ -1580,12 +1700,12 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     XCTAssertEqual(factory.calls, 1)
     XCTAssertEqual(engine.stopCount, 0)
     XCTAssertEqual(recorder.snapshot().microphoneRecovery?.interruptions, 0)
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
     engine.setProofPending(false)
     recorder.maintain()
     time.set(1_020_000_000)
     try engine.emit(sampleTime: 960, host: 1_020_000_000)
-    XCTAssertEqual(recorder.snapshot().frames, 960)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 2)
     XCTAssertEqual(recorder.snapshot().microphoneRecovery?.state, "connected")
   }
 
@@ -1635,15 +1755,15 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     stale(
       try SilentMicrophoneEngine.pcm(format: engine.inputFormat),
       AVAudioTime(hostTime: 1_030_000_000, sampleTime: 480, atRate: 48000))
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
     XCTAssertEqual(factory.calls, 1)
     engine.onStop = nil
     time.set(1_050_000_000)
     recorder.stopAcquisition()
     XCTAssertFalse(engine.isRunning)
     XCTAssertNotNil(recorder.captureClosure)
-    XCTAssertEqual(
-      try AVAudioFile(forReading: dir.appendingPathComponent("microphone.caf")).length, 480)
+    recorder.stop()
+    try assertSaved(recorder, frames: 160)
   }
 
   func testRebindTapFailureRetainsSavedPCMAndRetriesWithoutEndingRecording() async throws {
@@ -1667,7 +1787,7 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     recorder.maintain()
     XCTAssertEqual(recorder.snapshot().microphoneRecovery?.state, "unavailable")
     XCTAssertEqual(recorder.snapshot().microphoneRecovery?.reason, "restart_failed")
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
     XCTAssertNil(recorder.snapshot().captureFailureDetail)
     XCTAssertFalse(rejected.hasObserver)
     XCTAssertFalse(rejected.hasTap)
@@ -1681,11 +1801,10 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     try current.emit(host: 1_030_000_000)
     XCTAssertEqual(factory.calls, 3)
     XCTAssertEqual(recorder.snapshot().microphoneRecovery?.state, "connected")
-    XCTAssertEqual(recorder.snapshot().frames, 960)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 2)
     time.set(1_050_000_000)
     recorder.stop()
-    let file = try AVAudioFile(forReading: dir.appendingPathComponent("microphone.caf"))
-    XCTAssertEqual(file.length, 960)
+    try assertSaved(recorder, frames: 320)
     XCTAssertEqual(recorder.snapshot().appendFailures, 0)
   }
 
@@ -1727,16 +1846,15 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
         try SilentMicrophoneEngine.pcm(format: old.inputFormat),
         AVAudioTime(hostTime: 1_000_000_000, sampleTime: 480, atRate: 48000))
       XCTAssertEqual(recorder.snapshot().frames, frames)
-      time.set(4_500_000_000)
+      time.set(4_510_000_000)
       try current.emit(host: 4_500_000_000)
       XCTAssertEqual(recorder.snapshot().microphoneRecovery?.state, "connected")
-      XCTAssertEqual(recorder.snapshot().frames, receivedFirst ? 960 : 480)
+      XCTAssertEqual(recorder.snapshot().callbackCount, receivedFirst ? 2 : 1)
       XCTAssertEqual(
         recorder.snapshot().inputEventHistory?.events.map(\.kind), ["interrupted", "recovered"])
       time.set(4_600_000_000)
       recorder.stop()
-      let file = try AVAudioFile(forReading: dir.appendingPathComponent("microphone.caf"))
-      XCTAssertEqual(file.length, receivedFirst ? 960 : 480)
+      try assertSaved(recorder, frames: receivedFirst ? 320 : 160)
       XCTAssertEqual(recorder.snapshot().appendFailures, 0)
     }
   }
@@ -1766,14 +1884,14 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     }
     XCTAssertEqual(factory.calls, 1)
     XCTAssertNil(recorder.snapshot().microphoneFlowTimeouts)
-    XCTAssertEqual(recorder.snapshot().frames, 2400)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 5)
     time.set(11_000_000_000)
     recorder.stop()
     control.advance(10000)
     callback(silence, AVAudioTime(hostTime: 11_000_000_000))
     recorder.maintain()
     XCTAssertEqual(factory.calls, 1)
-    XCTAssertEqual(recorder.snapshot().frames, 2400)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 5)
   }
 
   func testRetiredPCMDoesNotExtendReplacementDeadlineOrAnnounceRepeatedRecoveries() async throws {
@@ -1813,7 +1931,7 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     recorder.maintain()
     XCTAssertEqual(factory.calls, 3)
     XCTAssertEqual(recorder.snapshot().microphoneFlowTimeouts, 2)
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
     XCTAssertEqual(recorder.snapshot().inputEventHistory?.events.map(\.kind), ["interrupted"])
   }
 
@@ -1910,9 +2028,10 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     control.settle(recorder)
     engine.setFormat(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!)
     try engine.emit(host: 1_000_000_000)
-    XCTAssertEqual(recorder.snapshot().frames, 0)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 0)
     XCTAssertEqual(recorder.snapshot().microphoneRecovery?.state, "unavailable")
-    XCTAssertEqual(recorder.snapshot().microphoneRecovery?.reason, "format_changed")
+    XCTAssertEqual(recorder.snapshot().microphoneRecovery?.reason, "invalid_audio_data")
+    XCTAssertNil(recorder.snapshot().captureFailure)
     XCTAssertFalse(
       recorder.snapshot().inputEventHistory!.events.contains { $0.kind == "recovered" })
   }
@@ -1933,7 +2052,7 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     XCTAssertEqual(recorder.snapshot().microphoneRecovery?.state, "connected")
     XCTAssertEqual(recorder.snapshot().microphoneRecovery?.interruptions, 0)
     XCTAssertEqual(engine.startCount, 2)
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
   }
 
   func testNormalInvalidFirstClockCannotAnnounceRecovery() async throws {
@@ -1946,9 +2065,10 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     try await recorder.start()
     control.settle(recorder)
     try engine.emit()
-    XCTAssertEqual(recorder.snapshot().frames, 0)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 0)
     XCTAssertNotEqual(recorder.snapshot().microphoneRecovery?.state, "connected")
-    XCTAssertThrowsError(try recorder.snapshot().requireWritable())
+    XCTAssertEqual(recorder.snapshot().microphoneRecovery?.reason, "invalid_audio_data")
+    XCTAssertNil(recorder.snapshot().captureFailure)
     XCTAssertFalse(
       recorder.snapshot().inputEventHistory!.events.contains { $0.kind == "recovered" })
   }
@@ -1975,32 +2095,26 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     XCTAssertEqual(recorder.snapshot().microphoneRecovery?.state, "reconnecting")
     control.settle(recorder)
     XCTAssertEqual(current.selectedBinding?.epoch, 2)
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
     lateNotification()
     latePCM(
       try SilentMicrophoneEngine.pcm(format: old.inputFormat),
       AVAudioTime(hostTime: 1_000_000_000, sampleTime: 480, atRate: 48000))
-    XCTAssertEqual(recorder.snapshot().frames, 480)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 1)
     XCTAssertEqual(recorder.snapshot().appendFailures, 0)
     try current.emit(host: 1_030_000_000)
     XCTAssertEqual(recorder.snapshot().microphoneRecovery?.state, "connected")
     time.set(1_050_000_000)
     recorder.stop()
-    XCTAssertEqual(recorder.snapshot().frames, 960)
+    XCTAssertEqual(recorder.snapshot().callbackCount, 2)
     XCTAssertEqual(recorder.snapshot().appendFailures, 0)
     XCTAssertNil(recorder.snapshot().captureFailureDetail)
-    let file = try AVAudioFile(forReading: dir.appendingPathComponent("microphone.caf"))
-    XCTAssertEqual(file.length, 960)
-    let buffer = try XCTUnwrap(
-      AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 960))
-    try file.read(into: buffer)
-    XCTAssertEqual(buffer.frameLength, 960)
-    XCTAssertTrue((0..<960).allSatisfy { buffer.floatChannelData![0][$0] == 0.125 })
+    try assertSaved(recorder, frames: 320)
     XCTAssertEqual(old.removalCount, 1)
     XCTAssertEqual(old.stopCount, 1)
   }
 
-  func testChangedRebindFormatRetainsExistingCAFAndCannotBecomeConnected() async throws {
+  func testChangedRebindFormatKeepsSavedAudioAndRecordsTheNewFormat() async throws {
     let dir = try directory()
     defer { try? FileManager.default.removeItem(at: dir) }
     let old = SilentMicrophoneEngine()
@@ -2015,18 +2129,17 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     control.settle(recorder)
     try old.emit(host: 1_000_000_000)
     old.notify(stopped: true)
+    time.set(1_030_000_000)
     recorder.maintain()
     XCTAssertEqual(factory.calls, 2)
-    XCTAssertEqual(recorder.snapshot().microphoneRecovery?.state, "unavailable")
-    XCTAssertEqual(recorder.snapshot().microphoneRecovery?.reason, "format_changed")
-    XCTAssertEqual(recorder.snapshot().frames, 480)
-    XCTAssertFalse(changed.hasTap)
-    XCTAssertFalse(changed.hasObserver)
-    XCTAssertEqual(changed.startCount, 0)
-    XCTAssertEqual(changed.stopCount, 1)
+    control.settle(recorder)
+    try changed.emit(frames: 441, host: 1_030_000_000)
+    XCTAssertEqual(recorder.snapshot().microphoneRecovery?.state, "connected")
+    XCTAssertEqual(recorder.snapshot().microphoneRecovery?.sourceEpoch, 2)
+    time.set(1_050_000_000)
     recorder.stop()
-    XCTAssertEqual(
-      try AVAudioFile(forReading: dir.appendingPathComponent("microphone.caf")).length, 480)
+    try assertSaved(recorder, frames: 320)
     XCTAssertEqual(recorder.snapshot().appendFailures, 0)
+    XCTAssertNil(recorder.snapshot().captureFailure)
   }
 }

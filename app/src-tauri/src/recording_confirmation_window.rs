@@ -94,112 +94,130 @@ pub fn focus(app: &AppHandle) {
 pub fn get_recording_confirmation(
     window: WebviewWindow,
 ) -> Result<StopDecision, mon_contracts::AppError> {
-    let result: Result<StopDecision, String> = (|| {
-        if !matches!(window.label(), "main" | "recorder" | LABEL) {
-            return Err("録音画面から状態を確認してください".into());
-        }
-        Ok(session_changed(
-            window.app_handle(),
-            &window.state::<SessionStore>().snapshot(),
-        ))
-    })();
+    let result: Result<StopDecision, String> = Ok(session_changed(
+        window.app_handle(),
+        &window.state::<SessionStore>().snapshot(),
+    ));
     result.map_err(|message| {
         mon_contracts::AppError::from_command("get_recording_confirmation", message)
     })
 }
 #[tauri::command]
-pub fn request_recording_confirmation(
+pub async fn request_recording_confirmation(
     window: WebviewWindow,
     quit: Option<bool>,
     anchor: Option<PopupAnchor>,
 ) -> Result<StopDecision, mon_contracts::AppError> {
-    let result: Result<StopDecision, String> = (|| {
-        if !matches!(window.label(), "main" | "recorder") {
-            return Err("録音画面から確認してください".into());
-        }
-        let app = window.app_handle();
-        let recording = app.state::<SessionStore>().snapshot();
-        session_changed(app, &recording);
-        let title = recording
-            .meeting_id
-            .as_deref()
-            .map(|id| app.state::<Storage>().get_meeting(id))
-            .transpose()?
-            .flatten()
-            .map(|meeting| meeting.title)
-            .unwrap_or_else(|| "現在の録音".into());
-        let store = app.state::<StopDecisionStore>();
-        let (value, created) = if quit.unwrap_or(false) {
-            store.request_for_exit(&recording, window.label(), title, true)?
-        } else {
-            store.request(&recording, window.label(), title)?
+    // DB の読み取りだけを専用のスレッドで行う。ウィンドウの操作は、録音パネルの
+    // 同期と同じ画面のスレッドで行う。
+    let app = window.app_handle().clone();
+    let titled = crate::command::blocking("request_recording_confirmation", move || {
+        let Some(id) = app.state::<SessionStore>().snapshot().meeting_id else {
+            return Ok(None);
         };
-        if !value.visible() {
-            return Ok(value);
-        }
-        let present = || -> Result<(), String> {
-            let popup = app
-                .get_webview_window(LABEL)
-                .ok_or("録音確認ウィンドウがありません")?;
-            if created {
-                let monitor = window
-                    .current_monitor()
-                    .map_err(|e| e.to_string())?
-                    .ok_or("録音画面のモニターを確認できません")?;
-                let area = monitor.work_area();
-                let (width, height) =
-                    fitted_size((area.size.width, area.size.height), monitor.scale_factor())?;
-                let source = window.outer_position().map_err(|e| e.to_string())?;
-                let source_size = window.outer_size().map_err(|e| e.to_string())?;
-                // CSS coordinates belong to the source WebView. Its active DPI can
-                // differ from the selected monitor during a display transition.
-                let source_scale = window.scale_factor().unwrap_or(monitor.scale_factor());
-                let anchor = physical_anchor(&window, anchor, source_scale);
-                let (x, y) = popup_position(
-                    (area.position.x, area.position.y),
-                    (area.size.width, area.size.height),
-                    (source.x, source.y),
-                    (source_size.width, source_size.height),
-                    anchor,
-                    (width, height),
-                    window.label() == "recorder",
-                    monitor.scale_factor(),
-                );
-                popup
-                    .set_position(PhysicalPosition::new(x, y))
-                    .map_err(|e| e.to_string())?;
-                popup
-                    .set_size(PhysicalSize::new(width, height))
-                    .map_err(|e| e.to_string())?;
-            }
-            popup.set_always_on_top(true).map_err(|e| e.to_string())?;
-            popup.show().map_err(|e| e.to_string())?;
-            popup.set_focus().map_err(|e| e.to_string())?;
-            // A panel failure must not block the stop confirmation itself.
-            let _ = crate::recorder_panel::synchronize(app);
-            Ok(())
-        };
-        if let Err(error) = present() {
-            if let Some(current) = created
-                .then(|| value.id.as_deref().and_then(|id| store.dismiss(id).ok()))
-                .flatten()
-            {
-                emit(app, &current);
-                restore(app, &current, false);
-            }
-            return Err(format!(
-            "録音確認を表示できません。新しい停止は送っていません。確認ウィンドウの状態を再確認してください: {error}"
-        ));
-        }
-        if created {
-            emit(app, &value);
-        }
-        let current = session_changed(app, &app.state::<SessionStore>().snapshot());
-        Ok(current)
-    })();
+        let meeting = app.state::<Storage>().get_meeting(&id)?;
+        Ok(meeting.map(|meeting| (id, meeting.title)))
+    })
+    .await?;
+    let (sender, mut receiver) = tauri::async_runtime::channel(1);
+    let source = window.clone();
+    let result: Result<StopDecision, String> = async {
+        window
+            .run_on_main_thread(move || {
+                let _ = sender.try_send(present_confirmation(source, quit, anchor, titled));
+            })
+            .map_err(|e| e.to_string())?;
+        receiver
+            .recv()
+            .await
+            .ok_or("録音確認の表示を完了できませんでした")?
+    }
+    .await;
     result.map_err(|message| {
         mon_contracts::AppError::from_command("request_recording_confirmation", message)
     })
+}
+fn present_confirmation(
+    window: WebviewWindow,
+    quit: Option<bool>,
+    anchor: Option<PopupAnchor>,
+    titled: Option<(String, String)>,
+) -> Result<StopDecision, String> {
+    let app = window.app_handle();
+    let recording = app.state::<SessionStore>().snapshot();
+    session_changed(app, &recording);
+    // 名前を読んだ後に録音が入れ替わった場合は、別の会議の名前を出さない。
+    let title = titled
+        .filter(|(id, _)| recording.meeting_id.as_deref() == Some(id))
+        .map_or_else(|| "現在の録音".into(), |(_, title)| title);
+    let store = app.state::<StopDecisionStore>();
+    let (value, created) = if quit.unwrap_or(false) {
+        store.request_for_exit(&recording, window.label(), title, true)?
+    } else {
+        store.request(&recording, window.label(), title)?
+    };
+    if !value.visible() {
+        return Ok(value);
+    }
+    let present = || -> Result<(), String> {
+        let popup = app
+            .get_webview_window(LABEL)
+            .ok_or("録音確認ウィンドウがありません")?;
+        if created {
+            let monitor = window
+                .current_monitor()
+                .map_err(|e| e.to_string())?
+                .ok_or("録音画面のモニターを確認できません")?;
+            let area = monitor.work_area();
+            let (width, height) =
+                fitted_size((area.size.width, area.size.height), monitor.scale_factor())?;
+            let source = window.outer_position().map_err(|e| e.to_string())?;
+            let source_size = window.outer_size().map_err(|e| e.to_string())?;
+            // CSS coordinates belong to the source WebView. Its active DPI can
+            // differ from the selected monitor during a display transition.
+            let source_scale = window.scale_factor().unwrap_or(monitor.scale_factor());
+            let anchor = physical_anchor(&window, anchor, source_scale);
+            let (x, y) = popup_position(
+                (area.position.x, area.position.y),
+                (area.size.width, area.size.height),
+                (source.x, source.y),
+                (source_size.width, source_size.height),
+                anchor,
+                (width, height),
+                window.label() == "recorder",
+                monitor.scale_factor(),
+            );
+            popup
+                .set_position(PhysicalPosition::new(x, y))
+                .map_err(|e| e.to_string())?;
+            popup
+                .set_size(PhysicalSize::new(width, height))
+                .map_err(|e| e.to_string())?;
+        }
+        popup.set_always_on_top(true).map_err(|e| e.to_string())?;
+        popup.show().map_err(|e| e.to_string())?;
+        popup.set_focus().map_err(|e| e.to_string())?;
+        // A panel failure must not block the stop confirmation itself.
+        let _ = crate::recorder_panel::synchronize(app);
+        Ok(())
+    };
+    if let Err(error) = present() {
+        if let Some(current) = created
+            .then(|| value.id.as_deref().and_then(|id| store.dismiss(id).ok()))
+            .flatten()
+        {
+            emit(app, &current);
+            restore(app, &current, false);
+        }
+        return Err(format!(
+        "録音確認を表示できません。新しい停止は送っていません。確認ウィンドウの状態を再確認してください: {error}"
+    ));
+    }
+    if created {
+        emit(app, &value);
+    }
+    let current = session_changed(app, &app.state::<SessionStore>().snapshot());
+    Ok(current)
 }
 #[tauri::command]
 pub async fn decide_recording_confirmation(
@@ -209,9 +227,6 @@ pub async fn decide_recording_confirmation(
     expected_preparing: bool,
 ) -> Result<StopDecision, mon_contracts::AppError> {
     let result: Result<StopDecision, String> = async move {
-        if window.label() != LABEL {
-            return Err("録音確認ウィンドウから決定してください".into());
-        }
         let app = window.app_handle().clone();
         tauri::async_runtime::spawn_blocking(move || {
             decide_recording_confirmation_blocking(&app, &id, stop, expected_preparing)

@@ -30,8 +30,6 @@ final class InputEventJournalFile {
   enum Leaf: String {
     case journal = "input-events.json"
     case status = "input-journal-status.json"
-    case rawMicrophone = "raw-microphone.json"
-    case rawSystem = "raw-system.json"
     case singleWav = "single-wav.json"
     case singleWavOwner = "single-wav-owner.json"
     case captureManifest = "manifest.json"

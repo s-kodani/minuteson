@@ -66,6 +66,16 @@ pub enum Kind {
     ModelDeletion,
 }
 
+impl Kind {
+    /// 何かを削除する操作か。
+    fn deletes(self) -> bool {
+        match self {
+            Kind::Backup | Kind::Restore => false,
+            Kind::Deletion | Kind::AudioDeletion | Kind::ModelDeletion => true,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
@@ -194,30 +204,59 @@ struct HistoryOperation {
     accepted_at: i64,
 }
 
-fn history_prefix(kind: Option<Kind>) -> Option<(&'static str, &'static str, &'static str)> {
-    match kind {
-        Some(Kind::Backup) => Some(("backup", "すべての会議", "backup")),
-        Some(Kind::Restore) => Some(("restore", "バックアップから復元", "restore")),
-        Some(Kind::Deletion) => Some(("deletion", "会議 1件", "deletion")),
-        Some(Kind::AudioDeletion) => Some(("audio_deletion", "会議の音声 1件", "audioDeletion")),
-        Some(Kind::ModelDeletion) => Some(("model_deletion", "モデル 1件", "modelDeletion")),
-        _ => None,
+fn history_target(kind: Option<Kind>) -> Option<(&'static str, &'static str)> {
+    Some(match kind? {
+        Kind::Backup => ("backup", "すべての会議"),
+        Kind::Restore => ("restore", "バックアップから復元"),
+        Kind::Deletion => ("deletion", "会議 1件"),
+        Kind::AudioDeletion => ("audio_deletion", "会議の音声 1件"),
+        Kind::ModelDeletion => ("model_deletion", "モデル 1件"),
+    })
+}
+
+/// 確認画面が持つ、操作のIDと対象の会議。バックアップは確認済みのtokenで見分ける。
+fn previewed(snapshot: &Snapshot) -> (Option<&str>, Option<&str>) {
+    match snapshot.kind {
+        Some(Kind::Restore) => (
+            snapshot
+                .restore_preview
+                .as_ref()
+                .map(|p| p.batch_id.as_str()),
+            None,
+        ),
+        #[cfg(any(unix, windows))]
+        Some(Kind::Deletion) => (
+            snapshot
+                .deletion_preview
+                .as_ref()
+                .map(|p| p.operation_id.as_str()),
+            None,
+        ),
+        #[cfg(any(unix, windows))]
+        Some(Kind::AudioDeletion) => snapshot
+            .audio_deletion_preview
+            .as_ref()
+            .map_or((None, None), |p| {
+                (Some(&p.operation_id), Some(&p.meeting_id))
+            }),
+        #[cfg(any(unix, windows))]
+        Some(Kind::ModelDeletion) => (
+            snapshot
+                .model_deletion_preview
+                .as_ref()
+                .map(|p| p.operation_id.as_str()),
+            None,
+        ),
+        _ => (None, None),
     }
 }
 
 fn history_operation(snapshot: &Snapshot) -> Option<HistoryOperation> {
-    let (kind, _, prefix) = history_prefix(snapshot.kind)?;
-    let value = serde_json::to_value(snapshot).ok()?;
-    let preview = &value[format!("{prefix}Preview")];
-    let id = preview["operationId"]
-        .as_str()
-        .or_else(|| preview["batchId"].as_str())
-        .or(snapshot.token.as_deref())?;
+    history_target(snapshot.kind)?;
+    let (id, meeting_id) = previewed(snapshot);
     Some(HistoryOperation {
-        id: id.into(),
-        meeting_id: (kind == "audio_deletion")
-            .then(|| preview["meetingId"].as_str().map(str::to_owned))
-            .flatten(),
+        id: id.or(snapshot.token.as_deref())?.into(),
+        meeting_id: meeting_id.map(str::to_owned),
         accepted_at: chrono::Utc::now().timestamp_millis(),
     })
 }
@@ -229,7 +268,7 @@ fn history_entry(state: &State, snapshot: &Snapshot) -> Option<crate::storage::j
         return None;
     }
     let operation = state.history_operation.as_ref()?;
-    let (kind, target, prefix) = history_prefix(snapshot.kind)?;
+    let (kind, target) = history_target(snapshot.kind)?;
     let outcome = match snapshot.phase.as_str() {
         "completed" => "succeeded",
         "failed" => "failed",
@@ -245,18 +284,21 @@ fn history_entry(state: &State, snapshot: &Snapshot) -> Option<crate::storage::j
         outcome,
     );
     entry.accepted_at = Some(operation.accepted_at);
-    entry.detail = if ["deletion", "audio_deletion", "model_deletion"].contains(&kind) {
+    entry.detail = if snapshot.kind.is_some_and(Kind::deletes) {
         (outcome == "failed" || outcome == "attention")
             .then(|| "削除結果の確認が必要です。設定から現在の状態を確認してください。".into())
     } else {
         snapshot.error_message.clone()
     };
-    let value = serde_json::to_value(snapshot).ok()?;
-    let receipt = &value[format!("{prefix}Receipt")];
-    if let Some(ids) = receipt["meetingIds"].as_array() {
-        entry.target = format!("会議 {}件", ids.len());
-    }
-    if let Some(count) = receipt["meetingCount"].as_u64() {
+    let meetings = match snapshot.kind {
+        Some(Kind::Backup) => snapshot.backup_receipt.as_ref().map(|r| r.meeting_count),
+        Some(Kind::Restore) => snapshot
+            .restore_receipt
+            .as_ref()
+            .map(|r| r.meeting_ids.len()),
+        _ => None,
+    };
+    if let Some(count) = meetings {
         entry.target = format!("会議 {count}件");
     }
     Some(entry)
@@ -544,13 +586,12 @@ impl DataController {
         if !allowed {
             return Err("確認した対象と実行する操作が一致しません".into());
         }
-        if matches!(
-            s.snapshot.kind,
-            Some(Kind::Deletion | Kind::AudioDeletion | Kind::ModelDeletion)
-        ) && matches!(
-            request.action,
-            Action::Publish | Action::DeleteIncludingUnregistered
-        ) && s.snapshot.phase != "ready"
+        if s.snapshot.kind.is_some_and(Kind::deletes)
+            && matches!(
+                request.action,
+                Action::Publish | Action::DeleteIncludingUnregistered
+            )
+            && s.snapshot.phase != "ready"
         {
             return Err("削除確認が失効しています。残りの状態を再検査してください".into());
         }

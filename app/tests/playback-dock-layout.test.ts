@@ -11,8 +11,10 @@ test("initial meeting bar is present without mounting a second playback entry or
   assert.match(meeting,/get_meeting_audio_summary/);
   assert.match(meeting,/preferredMeetingPlaybackMode\(summary.modes\)/);
   assert.match(player,/const idleMeeting = meetingScope && options.idleMeetingMode && !surface\?\.occupied/);
-  assert.match(player,/\(selected \|\| idleMeeting\) && <div className="audio-player"/);
-  assert.match(player,/if \(locked \|\| preparing\) return;\s*if \(info\) toggle\(\); else if \(options.idleMeetingMode\) void startMeeting\(options.idleMeetingMode\)/);
+  assert.match(player,/\(selected \|\| idleMeeting\) && <PlayerControls /);
+  assert.match(player,/return <div className="audio-player"/);
+  assert.match(player,/idleMeetingMode=\{options.idleMeetingMode\}[\s\S]*?startIdle=\{mode => void startMeeting\(mode\)\}/);
+  assert.match(player,/if \(locked \|\| preparing\) return;\s*if \(info\) toggle\(\); else if \(idleMeetingMode\) startIdle\(idleMeetingMode\)/);
   assert.match(player,/disabled=\{!info \|\| preparing \|\| locked\}/);
   assert.match(player,/"0:00 \/ --:--"/);
 });

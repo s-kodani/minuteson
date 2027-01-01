@@ -84,12 +84,64 @@ impl Storage {
     }
 }
 
-#[cfg(test)]
+/// このトランザクションで、中身と保存済みハッシュの一致を確かめた版。作ったばかりの版を含む。
+/// 版を写して使う処理はこの値を受け取り、同じトランザクションで照合し直さない。
+pub(super) struct VerifiedRevision {
+    id: String,
+    hash: String,
+}
+
+impl VerifiedRevision {
+    pub(super) fn id(&self) -> &str {
+        &self.id
+    }
+    pub(super) fn hash(&self) -> &str {
+        &self.hash
+    }
+}
+
+/// 版の中身全体を読み、保存済みハッシュと照合する。版を写す・固定する・確定する前に使う。
+/// 版の行は確定後にトリガーで変えられないため、表示と版の比較は保存済みハッシュで足りる。
+pub(super) fn verify_revision(
+    transaction: &Transaction<'_>,
+    id: &str,
+    hash: &str,
+    changed: &str,
+) -> Result<VerifiedRevision, String> {
+    if analysis_content_hash(transaction, id)? != hash {
+        return Err(changed.into());
+    }
+    Ok(VerifiedRevision {
+        id: id.to_owned(),
+        hash: hash.to_owned(),
+    })
+}
+
+/// 組み立てた版の中身からハッシュを作り、公開状態を確定する。
+pub(super) fn seal_revision(
+    transaction: &Transaction<'_>,
+    id: &str,
+    state: &str,
+) -> Result<VerifiedRevision, String> {
+    let hash = analysis_content_hash(transaction, id)?;
+    transaction
+        .execute(
+            "UPDATE analysis_revisions SET content_hash = ?1, publication_state = ?3 WHERE id = ?2 AND publication_state = 'building'",
+            params![hash, id, state],
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(VerifiedRevision {
+        id: id.to_owned(),
+        hash,
+    })
+}
+
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static CONTENT_HASHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 /// このスレッドで解析版の内容全体のハッシュを計算した回数。
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn content_hashes() -> usize {
     CONTENT_HASHES.get()
 }
@@ -98,7 +150,7 @@ pub(super) fn analysis_content_hash(
     transaction: &Transaction<'_>,
     revision_id: &str,
 ) -> Result<String, String> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     CONTENT_HASHES.set(CONTENT_HASHES.get() + 1);
     let mut hasher = Sha256::new();
     hasher.update(b"mon-analysis-content-v1");

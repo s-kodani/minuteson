@@ -818,3 +818,65 @@ fn saving_text_and_publishing_minutes_leave_the_meeting_list_unchanged() {
         .unwrap();
     assert_ne!(list(), before);
 }
+
+// 解析版の内容全体のハッシュは、固定するとき・読むとき・公開するときにだけ計算する。
+#[test]
+fn creating_minutes_hashes_the_transcript_only_when_fixing_reading_and_publishing_it() {
+    let root = tempfile::tempdir().unwrap();
+    let storage = Storage::open(root.path().into()).unwrap();
+    let source = generation_source(&storage);
+    let before = super::super::test_support::content_hashes();
+    storage
+        .preview_minutes_optimization_input(&source.meeting_id)
+        .unwrap();
+    // 「作成」の確認画面の前は計算しない。
+    assert_eq!(super::super::test_support::content_hashes() - before, 0);
+    let job = completed_generation(&storage, &source, None, "# 議事録\n");
+    // 受付の、元の版の照合と固定した版の確定の2回。
+    assert_eq!(super::super::test_support::content_hashes() - before, 2);
+    storage.load_minutes_input(&job.id).unwrap();
+    storage
+        .finish_minutes_markdown(&job.id, 1, "# 議事録\n".into())
+        .unwrap();
+    // 実行の開始時の読み出しと、公開の確定で1回ずつ。
+    assert_eq!(super::super::test_support::content_hashes() - before, 4);
+}
+
+// 表示では気付かない直接の書き換えも、議事録の受付では拒む。
+#[test]
+fn a_transcript_changed_outside_the_app_is_shown_but_not_accepted_for_minutes() {
+    let root = tempfile::tempdir().unwrap();
+    let storage = Storage::open(root.path().into()).unwrap();
+    let source = generation_source(&storage);
+    {
+        let db = storage.connection.lock().unwrap();
+        db.execute_batch("DROP TRIGGER utterances_frozen_update;")
+            .unwrap();
+        db.execute(
+            "UPDATE utterances SET effective_text = '書き換え' WHERE analysis_revision_id = ?1",
+            [&source.expected_analysis_id],
+        )
+        .unwrap();
+    }
+    assert!(storage
+        .load_current_analysis_presentation(&source.meeting_id)
+        .unwrap()
+        .is_some());
+    let error = storage
+        .enqueue_markdown_minutes_job_configured(
+            source,
+            serde_json::json!({"engine":"synthetic-markdown"}),
+            GenerationTarget {
+                schema_version: 1,
+                expected: None,
+            },
+            |_| {
+                Ok((
+                    serde_json::json!({"schemaVersion":9,"format":"markdown"}),
+                    Some(1),
+                ))
+            },
+        )
+        .unwrap_err();
+    assert_eq!(error, "現在版の内容が変更されています");
+}

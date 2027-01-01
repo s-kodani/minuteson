@@ -52,6 +52,7 @@ jobs:
       full: true
       seed_windows_runtime_cache: true
       build_release: true
+      restore_cache_only: true
   security:
     needs: guard
     if: needs.guard.outputs.reuse == 'false'
@@ -63,6 +64,7 @@ jobs:
     with:
       source_ref: ${{ needs.guard.outputs.source_sha }}
       full: true
+      restore_cache_only: true
   windows-runtime-cache:
     needs: [guard, ci]
     if: needs.guard.outputs.build == 'true'

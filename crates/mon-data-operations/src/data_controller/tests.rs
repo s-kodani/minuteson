@@ -459,3 +459,82 @@ fn data_jobs_keep_terminal_results_until_dismissed_and_do_not_queue() {
         .unwrap();
     assert!(DataController::default().list_jobs().unwrap().is_empty());
 }
+
+#[test]
+fn history_takes_batch_identity_and_meeting_counts_from_typed_results() {
+    let restoring = Snapshot {
+        token: Some("request".into()),
+        kind: Some(Kind::Restore),
+        phase: "completed".into(),
+        restore_preview: Some(RestorePreview {
+            confirmation_id: "confirmation".into(),
+            batch_id: "batch".into(),
+            archive_id: "archive".into(),
+            meeting_titles: vec![],
+            deleted_audio_meeting_count: 0,
+            deleted_audio_asset_count: 0,
+            required_bytes: 0,
+            available_bytes: 0,
+            registry: Default::default(),
+        }),
+        restore_receipt: Some(RestoreReceipt {
+            batch_id: "batch".into(),
+            archive_id: "archive".into(),
+            meeting_ids: vec!["first".into(), "second".into()],
+            deleted_audio_meeting_count: 0,
+            deleted_audio_asset_count: 0,
+            already_published: false,
+            registry: Default::default(),
+        }),
+        ..Default::default()
+    };
+    let backup = Snapshot {
+        token: Some("request".into()),
+        kind: Some(Kind::Backup),
+        phase: "completed".into(),
+        backup_receipt: Some(BackupReceipt {
+            archive_id: "archive".into(),
+            meeting_count: 3,
+            asset_count: 0,
+            deleted_audio_meeting_count: 0,
+            deleted_audio_asset_count: 0,
+            size: 0,
+            sha256: String::new(),
+        }),
+        ..Default::default()
+    };
+    for (snapshot, id, target) in [
+        (restoring, "restore:batch", "会議 2件"),
+        (backup, "backup:request", "会議 3件"),
+    ] {
+        let state = State {
+            snapshot: snapshot.clone(),
+            history_operation: history_operation(&snapshot),
+            ..Default::default()
+        };
+        let entry = history_entry(&state, &snapshot).unwrap();
+        assert_eq!(entry.id, id);
+        assert_eq!(entry.target, target);
+    }
+}
+
+#[test]
+fn every_data_operation_kind_can_be_written_to_the_history() {
+    // 種類を足すと、この `match` がコンパイルで止まる。
+    let next = |kind: Kind| match kind {
+        Kind::Backup => Some(Kind::Restore),
+        Kind::Restore => Some(Kind::Deletion),
+        Kind::Deletion => Some(Kind::AudioDeletion),
+        Kind::AudioDeletion => Some(Kind::ModelDeletion),
+        Kind::ModelDeletion => None,
+    };
+    for kind in std::iter::successors(Some(Kind::Backup), |kind| next(*kind)) {
+        let (history, _) = history_target(Some(kind)).unwrap();
+        assert!(
+            crate::storage::job_history::known_kind(history),
+            "{history}"
+        );
+        assert_eq!(kind.deletes(), history.ends_with("deletion"), "{history}");
+    }
+    assert!(history_target(None).is_none());
+}

@@ -1,6 +1,7 @@
 import {invoke,isTauri} from "./ipc.ts";
 import {createContext,useContext,useEffect,useRef,useState,type ReactNode} from "react";
 import {useRecordingSession} from "./session";
+import {isCapturingPhase} from "./recording-phase";
 import {RecordingInputSession,checkedInputStatus,inputLabel,type InputKind,type VisibleInput} from "./recording-input-state";
 import {InputJournalSession,InputJournalFailures,checkedJournalReport,type JournalView} from "./input-journal-state";
 import "./recording-input-status.css";
@@ -30,7 +31,7 @@ class JournalSessionAdapter{
 }
 
 export function RecordingInputProvider({children,windowLabel}:{children:ReactNode;windowLabel:"main"|"recorder"}){
-  const recording=useRecordingSession(),owner=recording.kind==="ready"&&["preparing","recording"].includes(recording.snapshot.phase)?recording.snapshot.sessionId:null;
+  const recording=useRecordingSession(),owner=recording.kind==="ready"&&isCapturingPhase(recording.snapshot.phase)?recording.snapshot.sessionId:null;
   const phaseRef=useRef(recording.kind==="ready"?recording.snapshot.phase:"idle");phaseRef.current=recording.kind==="ready"?recording.snapshot.phase:"idle";
   const [view,setView]=useState<View>(empty());
   useEffect(()=>{

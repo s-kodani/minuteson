@@ -108,7 +108,7 @@ try {
         $signature = Get-AuthenticodeSignature -LiteralPath $installer.FullName
         if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $env:MON_WINDOWS_CERTIFICATE_THUMBPRINT -or -not $signature.TimeStamperCertificate) { throw 'Public installer signature verification failed.' }
     }
-    & $ctest.Source --test-dir (Join-Path $PSScriptRoot '../probes/windows-capture/build') -C Release --output-on-failure --no-tests=error
+    & python (Join-Path $PSScriptRoot '../tools/mon_windows_preparation.py') capture-tests --ctest $ctest.Source
     if ($LASTEXITCODE -ne 0) { throw 'Native capture tests failed; previous installer retained.' }
     $nativeApp = Join-Path $releaseDirectory 'mon-desktop.exe'
     $captureHelper = Join-Path $PSScriptRoot 'src-tauri/binaries/mon-windows-capture-x86_64-pc-windows-msvc.exe'

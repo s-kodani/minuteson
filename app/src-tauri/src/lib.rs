@@ -13,7 +13,7 @@ mod capture_inputs;
 mod capture_scope;
 mod capture_test;
 mod change_events;
-mod command_roles;
+mod command;
 mod credits;
 mod data_controller;
 mod diarization;
@@ -123,7 +123,7 @@ mod test_profile_guards {
 
 use analysis_flow::commands::{
     get_analysis_flow, get_analysis_preparations, get_current_analysis, get_meeting_analysis_audio,
-    get_ready_analysis_flows, separate_speakers,
+    get_ready_analysis_flows, get_speakers_separated, separate_speakers,
 };
 use analysis_worker::commands::{
     cancel_analysis_job, get_analysis_jobs, get_analysis_notification_jobs,
@@ -136,7 +136,6 @@ use capture_test::commands::{
     cancel_capture_test, discard_capture_test, get_capture_test_levels, get_capture_test_snapshot,
     prepare_capture_test_playback, reconcile_capture_test_start, start_capture_test,
 };
-use data_controller::commands::data_app;
 #[cfg(any(target_os = "macos", windows))]
 use data_controller::commands::get_storage_bootstrap;
 use data_controller::commands::{
@@ -154,7 +153,6 @@ use data_controller::commands::{
 use data_controller::DataController;
 use diarization::commands::{get_diarization_backends, get_diarization_preferences};
 use exports::commands::{export_plain_minutes_markdown, get_plain_minutes_export_status};
-use generation::commands::minutes_app;
 use generation::commands::{
     get_meeting_body_for_review, get_minutes_markdown, get_minutes_preferences,
     get_minutes_prompt_preferences, get_minutes_source, save_minutes_markdown,
@@ -470,12 +468,14 @@ pub fn run() {
         })
         .invoke_handler(|invoke| {
             let webview = invoke.message.webview();
-            if !command_roles::permits(invoke.message.command(), webview.label()) {
+            let Some(policy) = mon_contracts::command_policy(invoke.message.command())
+                .filter(|policy| policy.permits(webview.label()))
+            else {
                 invoke
                     .resolver
                     .reject("この画面では許可されていない操作です");
                 return true;
-            }
+            };
             if let Err(error) = webview
                 .state::<startup_attention::Startup>()
                 .admit_command(webview.label(), invoke.message.command())
@@ -483,23 +483,13 @@ pub fn run() {
                 invoke.resolver.reject(error);
                 return true;
             }
-            if webview.state::<startup_reset::Reset>().busy()
-                && !matches!(
-                    invoke.message.command(),
-                    "get_window_environment"
-                        | "get_startup_report"
-                        | "get_startup_reset_state"
-                        | "start_startup_reset"
-                )
-            {
+            if webview.state::<startup_reset::Reset>().busy() && !policy.during_reset {
                 invoke
                     .resolver
                     .reject("データを初期化しています。完了をお待ちください");
                 return true;
             }
-            if webview.state::<startup_salvage::Salvage>().engaged()
-                && !startup_salvage::allowed_while_engaged(invoke.message.command())
-            {
+            if webview.state::<startup_salvage::Salvage>().engaged() && !policy.during_salvage {
                 invoke
                     .resolver
                     .reject("通常操作を停止しています。データ復元画面を確認してください");

@@ -36,7 +36,7 @@ struct MicrophoneRecovery {
   private var epoch: UInt64 { lifecycle.epoch }
   private var interruptions: UInt64 { lifecycle.interruptions }
   private var state: String { lifecycle.state }
-  private var reason: String?
+  private var reason: MicrophoneInterruption?
   private var binding: Binding?
   private var stopped: Bool { lifecycle.stopped }
   private(set) var history = InputEventHistory()
@@ -51,7 +51,8 @@ struct MicrophoneRecovery {
   }
 
   var status: Status {
-    Status(state: state, sourceEpoch: epoch, interruptions: interruptions, reason: reason)
+    Status(
+      state: state, sourceEpoch: epoch, interruptions: interruptions, reason: reason?.rawValue)
   }
 
   func device(from devices: [CaptureInputDevice]) throws -> CaptureInputDevice {
@@ -112,16 +113,16 @@ struct MicrophoneRecovery {
 
   // A control-loop retry retires the engine but is not a new diagnosis.
   mutating func interruptForRetry() {
-    if reason == "invalid_audio_data" {
-      interrupt("invalid_audio_data", unavailable: true)
-    } else if reason == "format_changed" {
-      interrupt("format_changed", unavailable: true)
+    if reason == .invalidAudioData {
+      interrupt(.invalidAudioData, unavailable: true)
+    } else if reason == .formatChanged {
+      interrupt(.formatChanged, unavailable: true)
     } else {
-      interrupt(reason == "clock_changed" ? "clock_changed" : "engine_changed")
+      interrupt(reason == .clockChanged ? .clockChanged : .engineChanged)
     }
   }
 
-  mutating func interrupt(_ reason: String, unavailable: Bool = false) {
+  mutating func interrupt(_ reason: MicrophoneInterruption, unavailable: Bool = false) {
     guard !stopped else { return }
     guard let first = lifecycle.interrupt(unavailable: unavailable) else { return }
     self.reason = reason

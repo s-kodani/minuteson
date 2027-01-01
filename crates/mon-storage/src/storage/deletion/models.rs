@@ -359,7 +359,10 @@ fn usages(db: &Connection, package: &str) -> Result<(u64, u64, u64), String> {
     let jobs = db.query_row("SELECT count(*) FROM processing_jobs WHERE json_extract(profile_snapshot_json,'$.managedModel.package.packageId')=?1",params![package],|r|r.get::<_, i64>(0)).map_err(|e|e.to_string())?;
     let active = db
         .query_row(
-            "SELECT count(*) FROM processing_jobs WHERE state IN ('running','pausing')",
+            &format!(
+                "SELECT count(*) FROM processing_jobs WHERE state IN ({})",
+                crate::storage::work_states::executing_jobs()
+            ),
             [],
             |r| r.get::<_, i64>(0),
         )

@@ -11,6 +11,10 @@ on:
       full:
         type: boolean
         default: false
+      restore_cache_only:
+        description: 'Restore the shared build cache without saving it'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -143,7 +147,7 @@ jobs:
     timeout-minutes: 60
     env:
       TAURI_CONFIG: '{"bundle":{"resources":null,"externalBin":null,"active":false}}'
-      MON_SAVE_CI_CACHE: ${{ github.ref == 'refs/heads/main' && github.workflow != 'Release build' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (inputs.source_ref == '' || inputs.source_ref == github.sha) }}
+      MON_SAVE_CI_CACHE: ${{ github.ref == 'refs/heads/main' && inputs.restore_cache_only != true && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (inputs.source_ref == '' || inputs.source_ref == github.sha) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

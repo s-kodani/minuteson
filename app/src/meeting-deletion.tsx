@@ -70,7 +70,7 @@ export function useMeetingDeletion({ operation, locked, withSavedEdits, onDelete
     await protect(async () => {
       await stopMeetingPlayback(pendingReview ? preview?.meetingId ?? listing?.items.find(item => item.operationId === id)?.meetingId ?? "" : id); opener.current = active; setOpen(false); setToast("");
       await exchange.review({ id, pending: pendingReview, revision: latest.current.operation.getSnapshot()?.revision ?? -1 }, async () => {
-        latest.current.operation.accept(await invoke<DataSnapshot>(pendingReview ? "review_pending_deletion" : "review_meeting_deletion", pendingReview ? { operationId: id } : { meetingId: id }));
+        latest.current.operation.accept(await (pendingReview ? invoke<DataSnapshot>("review_pending_deletion", { operationId: id }) : invoke<DataSnapshot>("review_meeting_deletion", { meetingId: id })));
       }, () => { void availability.refresh(); });
     });
   };
@@ -127,7 +127,8 @@ export function useMeetingDeletion({ operation, locked, withSavedEdits, onDelete
   const cancel = async () => {
     const now = latest.current.operation.getSnapshot();
     if (running.current || now?.kind !== "deletion" || !now.token) return;
-    await run(async () => { latest.current.operation.accept(await invoke<DataSnapshot>("cancel_data_operation", { token: now.token })); pending.current = null; choice.current = null; setUnknown(false); setOpen(false); });
+    const token = now.token;
+    await run(async () => { latest.current.operation.accept(await invoke<DataSnapshot>("cancel_data_operation", { token })); pending.current = null; choice.current = null; setUnknown(false); setOpen(false); });
   };
   const dismiss = async () => {
     if (rpcBusy || unknown || s?.busy) return;

@@ -1,4 +1,5 @@
 import {invoke} from "./ipc.ts";
+import type { CommandArgs } from "./generated/commands";
 
 export type InputReadStage="live-status"|"live-journal"|"live-journal-notice"|"live-levels"|"test-levels"|"archived-page"|"archived-rows"|"archived-validation"|"archived-window"|"archived-subscribe";
 export type InputDiagnosticKind="failed"|"stalled"|"hung"|"clock-reversed"|"recovered";
@@ -10,8 +11,8 @@ export class InputDiagnosticLog {
   private counts=new Map<string,number>();
   private disposed=false;
   private windowLabel:"main"|"recorder"|null=null;
-  private send:(payload:object)=>Promise<unknown>;
-  constructor(send:(payload:object)=>Promise<unknown>=payload=>invoke("record_input_diagnostic_log",payload as Record<string,unknown>)){this.send=send;}
+  private send:(payload:CommandArgs<"record_input_diagnostic_log">)=>Promise<unknown>;
+  constructor(send:(payload:CommandArgs<"record_input_diagnostic_log">)=>Promise<unknown>=payload=>invoke("record_input_diagnostic_log",payload)){this.send=send;}
   bindWindow(label:"main"|"recorder"){this.windowLabel=label;}
   dispose(){this.disposed=true;}
   private key(stage:InputReadStage,owner:string|null){return stage==="live-levels"||stage==="test-levels"?JSON.stringify([stage,owner,this.windowLabel]):JSON.stringify([stage,owner]);}

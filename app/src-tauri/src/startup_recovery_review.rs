@@ -19,10 +19,10 @@ fn require_ready_main(window: &WebviewWindow, command: &str) -> Result<(), Strin
 }
 
 #[tauri::command]
-pub(crate) fn recheck_startup_recovery(
+pub(crate) async fn recheck_startup_recovery(
     window: WebviewWindow,
 ) -> Result<RecheckRecoveryReviewResult, mon_contracts::AppError> {
-    let result: Result<RecheckRecoveryReviewResult, String> = (|| {
+    crate::command::blocking("recheck_startup_recovery", move || {
         require_ready_main(&window, "recheck_startup_recovery")?;
         let app = window.app_handle();
         let bootstrap = app.state::<crate::bootstrap::Bootstrap>();
@@ -40,10 +40,8 @@ pub(crate) fn recheck_startup_recovery(
             review_required,
             reasons,
         })
-    })();
-    result.map_err(|message| {
-        mon_contracts::AppError::from_command("recheck_startup_recovery", message)
     })
+    .await
 }
 
 #[tauri::command]

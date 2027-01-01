@@ -83,12 +83,21 @@ pub fn sync_handle(file: &File) -> io::Result<()> {
 }
 #[cfg(unix)]
 pub type Metadata = std::fs::Metadata;
+/// 実体・リンク数・サイズ・更新日時。所有者とアクセス権は持たない。開いて信頼した後の
+/// 「変わっていないか」の比較に使う。
+#[cfg(unix)]
+pub type FileState = std::fs::Metadata;
 #[cfg(windows)]
 #[derive(Clone, Debug)]
-pub struct Metadata {
+pub struct FileState {
     inner: std::fs::Metadata,
     identity: crate::windows_files::Identity,
     links: u64,
+}
+#[cfg(windows)]
+#[derive(Clone, Debug)]
+pub struct Metadata {
+    state: FileState,
     owner: u32,
     private: bool,
     others_can_write: bool,
@@ -110,13 +119,20 @@ pub fn others_can_write(metadata: &Metadata) -> bool {
 }
 #[cfg(windows)]
 impl std::ops::Deref for Metadata {
+    type Target = FileState;
+    fn deref(&self) -> &Self::Target {
+        &self.state
+    }
+}
+#[cfg(windows)]
+impl std::ops::Deref for FileState {
     type Target = std::fs::Metadata;
     fn deref(&self) -> &Self::Target {
         &self.inner
     }
 }
 #[cfg(windows)]
-impl Metadata {
+impl FileState {
     pub fn dev(&self) -> u64 {
         self.identity.device
     }
@@ -126,6 +142,21 @@ impl Metadata {
     pub fn nlink(&self) -> u64 {
         self.links
     }
+    pub fn mtime(&self) -> i64 {
+        self.time(self.modified()).0
+    }
+    pub fn mtime_nsec(&self) -> i64 {
+        self.time(self.modified()).1
+    }
+    fn time(&self, t: io::Result<std::time::SystemTime>) -> (i64, i64) {
+        t.ok()
+            .and_then(|v| v.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|v| (v.as_secs() as i64, v.subsec_nanos().into()))
+            .unwrap_or((-1, 0))
+    }
+}
+#[cfg(windows)]
+impl Metadata {
     pub fn uid(&self) -> u32 {
         self.owner
     }
@@ -146,18 +177,6 @@ impl Metadata {
         } else {
             0o777
         }
-    }
-    pub fn mtime(&self) -> i64 {
-        self.time(self.modified()).0
-    }
-    pub fn mtime_nsec(&self) -> i64 {
-        self.time(self.modified()).1
-    }
-    fn time(&self, t: io::Result<std::time::SystemTime>) -> (i64, i64) {
-        t.ok()
-            .and_then(|v| v.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|v| (v.as_secs() as i64, v.subsec_nanos().into()))
-            .unwrap_or((-1, 0))
     }
 }
 pub trait MetadataSource {
@@ -196,7 +215,8 @@ impl MetadataSource for std::path::PathBuf {
 pub fn metadata(value: &(impl MetadataSource + ?Sized)) -> io::Result<Metadata> {
     value.native_metadata()
 }
-fn file_metadata(file: &File) -> io::Result<Metadata> {
+/// `metadata` から所有者とアクセス権の取得を除いたもの。
+pub fn state(file: &File) -> io::Result<FileState> {
     #[cfg(unix)]
     {
         file.metadata()
@@ -208,12 +228,24 @@ fn file_metadata(file: &File) -> io::Result<Metadata> {
             .map_err(io::Error::other)?
             .2
             .into();
-        let (owner, private, others_can_write) =
-            crate::windows_files::access_metadata(file).map_err(io::Error::other)?;
-        Ok(Metadata {
+        Ok(FileState {
             inner: file.metadata()?,
             identity,
             links,
+        })
+    }
+}
+fn file_metadata(file: &File) -> io::Result<Metadata> {
+    #[cfg(unix)]
+    {
+        file.metadata()
+    }
+    #[cfg(windows)]
+    {
+        let (owner, private, others_can_write) =
+            crate::windows_files::access_metadata(file).map_err(io::Error::other)?;
+        Ok(Metadata {
+            state: state(file)?,
             owner,
             private,
             others_can_write,
@@ -281,7 +313,7 @@ pub fn remove_owned(path: &Path, observed: &Metadata) -> io::Result<()> {
     }
     #[cfg(windows)]
     {
-        crate::windows_files::remove_owned(path, &observed.identity, observed.is_dir())
+        crate::windows_files::remove_owned(path, &observed.state.identity, observed.is_dir())
             .map_err(io::Error::other)
     }
 }

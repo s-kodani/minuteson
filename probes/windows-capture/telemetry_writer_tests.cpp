@@ -5,6 +5,7 @@
 // for a reader that has stopped draining.
 #include "json.hpp"
 #include "audio_priority.h"
+#include "../../crates/mon-capture-ffi/include/mon_capture.h"
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>

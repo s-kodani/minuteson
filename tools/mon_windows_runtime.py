@@ -320,7 +320,8 @@ def catalog(redist_files=None, *, redist_source=None):
 def build_helper(name, source, index):
     """Build, sign and pin one app helper executable."""
     helper=PACKAGE/name
-    subprocess.run(['rustc','--edition=2021','-C','opt-level=2','-C','panic=abort',
+    # The settings build.sh and check.sh use, so the tested helper is the shipped one.
+    subprocess.run(['rustc','@'+str(ROOT/'probes/diarization-helper/rustc.args'),
                     str(ROOT/source),'-o',str(helper)],check=True)
     sign(helper)
     (PACKAGE/index).write_text(json.dumps(dict(schemaVersion=1,name=helper.name,

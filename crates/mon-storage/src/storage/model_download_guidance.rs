@@ -14,15 +14,7 @@ pub(super) fn seed(db: &Connection) -> Result<(), String> {
     Ok(())
 }
 fn load(db: &Connection) -> Result<Guidance, String> {
-    let row: Option<(String, String)> = db
-        .query_row(
-            "SELECT value_json,content_hash FROM app_settings WHERE key=?1",
-            [KEY],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()
-        .map_err(|e| e.to_string())?;
-    let Some((json, hash)) = row else {
+    let Some((json, hash, _)) = super::app_settings::read(db, KEY)? else {
         return Ok(Guidance { pending: false });
     };
     if json.len() > 128 || mon_core::hash::sha256_hex(json.as_bytes()) != hash {

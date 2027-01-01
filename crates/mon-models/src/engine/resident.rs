@@ -12,6 +12,181 @@ use std::path::{Path, PathBuf};
 pub const MISSING_RUNTIME: &str =
     "この処理は以前の形式で作成されたため実行できません。新しい処理として実行し直してください";
 
+listed!(
+    /// Which inference worker a saved identity names. Saved jobs and the
+    /// runtime index hold [`WorkerEngine::id`].
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    WorkerEngine {
+        AsrTransducer,
+        Llama,
+        Sherpa,
+        Whisper
+    }
+);
+
+listed!(
+    /// A kind of request that a resident worker answers. The workers receive
+    /// [`RequestKind::id`].
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    RequestKind {
+        AsrTransducer,
+        Embedding,
+        Llama,
+        LlamaMemory,
+        LlamaPrefix,
+        LlamaTokenize,
+        Sherpa,
+        Whisper
+    }
+);
+
+/// Whether a request runs in the Vulkan worker of a job that has one. Only
+/// Windows carries Vulkan workers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GpuChoice {
+    /// The same choice as the worker that the job has already started.
+    AsStartedWorker,
+    /// When the engine arguments ask for GPU layers.
+    FromArguments,
+    Never,
+}
+
+impl WorkerEngine {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::AsrTransducer => "asr-transducer",
+            Self::Llama => "llama",
+            Self::Sherpa => "sherpa",
+            Self::Whisper => "whisper",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Result<Self, String> {
+        Self::ALL
+            .into_iter()
+            .find(|engine| engine.id() == id)
+            .ok_or_else(|| "未知の常駐推論エンジンです".into())
+    }
+
+    /// The name of the executable, without the suffix of the platform.
+    pub const fn binary_name(self) -> &'static str {
+        match self {
+            Self::AsrTransducer => "mon-transducer-worker",
+            Self::Llama => "mon-llama-worker",
+            Self::Sherpa => "mon-sherpa-worker",
+            Self::Whisper => "mon-whisper-worker",
+        }
+    }
+
+    /// The name of its Vulkan worker, when it has one.
+    pub const fn vulkan_name(self) -> Option<&'static str> {
+        match self {
+            Self::Llama => Some("mon-llama-vulkan-worker.exe"),
+            Self::Whisper => Some("mon-whisper-vulkan-worker.exe"),
+            Self::AsrTransducer | Self::Sherpa => None,
+        }
+    }
+
+    /// Whether it may load DLLs from its own folder.
+    pub const fn allows_libraries(self) -> bool {
+        match self {
+            Self::Llama | Self::Whisper => true,
+            Self::AsrTransducer | Self::Sherpa => false,
+        }
+    }
+
+    /// Whether the app still carries this worker. Whisper's is only named by
+    /// saved jobs.
+    pub const fn bundled(self) -> bool {
+        match self {
+            Self::AsrTransducer | Self::Llama | Self::Sherpa => true,
+            Self::Whisper => false,
+        }
+    }
+
+    /// The request that is named after the engine.
+    pub const fn request(self) -> RequestKind {
+        match self {
+            Self::AsrTransducer => RequestKind::AsrTransducer,
+            Self::Llama => RequestKind::Llama,
+            Self::Sherpa => RequestKind::Sherpa,
+            Self::Whisper => RequestKind::Whisper,
+        }
+    }
+}
+
+impl Serialize for WorkerEngine {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.id())
+    }
+}
+
+impl RequestKind {
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::AsrTransducer => "asr-transducer",
+            Self::Embedding => "embedding",
+            Self::Llama => "llama",
+            Self::LlamaMemory => "llama_memory",
+            Self::LlamaPrefix => "llama_prefix",
+            Self::LlamaTokenize => "llama_tokenize",
+            Self::Sherpa => "sherpa",
+            Self::Whisper => "whisper",
+        }
+    }
+
+    /// The engine whose worker answers it.
+    pub const fn engine(self) -> WorkerEngine {
+        match self {
+            Self::AsrTransducer => WorkerEngine::AsrTransducer,
+            Self::Llama | Self::LlamaMemory | Self::LlamaPrefix | Self::LlamaTokenize => {
+                WorkerEngine::Llama
+            }
+            Self::Embedding | Self::Sherpa => WorkerEngine::Sherpa,
+            Self::Whisper => WorkerEngine::Whisper,
+        }
+    }
+
+    /// Whether it generates text, and so leaves the model and context resident.
+    pub const fn generates(self) -> bool {
+        match self {
+            Self::Llama | Self::LlamaPrefix => true,
+            Self::AsrTransducer
+            | Self::Embedding
+            | Self::LlamaMemory
+            | Self::LlamaTokenize
+            | Self::Sherpa
+            | Self::Whisper => false,
+        }
+    }
+
+    /// Whether the worker must read sample ranges of the common WAV.
+    pub const fn reads_pcm_ranges(self) -> bool {
+        match self {
+            Self::Embedding | Self::Sherpa => true,
+            Self::AsrTransducer
+            | Self::Llama
+            | Self::LlamaMemory
+            | Self::LlamaPrefix
+            | Self::LlamaTokenize
+            | Self::Whisper => false,
+        }
+    }
+
+    pub const fn gpu(self) -> GpuChoice {
+        match self {
+            Self::LlamaTokenize => GpuChoice::AsStartedWorker,
+            Self::Llama | Self::LlamaPrefix => GpuChoice::FromArguments,
+            // The memory estimate chooses the worker itself.
+            Self::AsrTransducer
+            | Self::Embedding
+            | Self::LlamaMemory
+            | Self::Sherpa
+            | Self::Whisper => GpuChoice::Never,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Accelerated {
@@ -78,37 +253,25 @@ const WINDOWS_CONTINUOUS_VAD_LIBRARIES: [&str; 3] = [
 ];
 
 impl Snapshot {
+    /// The engine that the saved `engine` field names.
+    pub fn engine_kind(&self) -> Result<WorkerEngine, String> {
+        WorkerEngine::from_id(&self.engine)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
-        let asr_binary = super::asr::worker_binary(&self.engine).map(|n| {
-            if cfg!(windows) {
-                format!("{n}.exe")
-            } else {
-                n.to_owned()
-            }
-        });
-        let name = match self.engine.as_str() {
-            #[cfg(windows)]
-            "whisper" => "mon-whisper-worker.exe",
-            #[cfg(windows)]
-            "llama" => "mon-llama-worker.exe",
-            #[cfg(windows)]
-            "sherpa" => "mon-sherpa-worker.exe",
-            #[cfg(not(windows))]
-            "whisper" => "mon-whisper-worker",
-            #[cfg(not(windows))]
-            "llama" => "mon-llama-worker",
-            #[cfg(not(windows))]
-            "sherpa" => "mon-sherpa-worker",
-            _ => asr_binary.as_deref().ok_or("未知の常駐推論エンジンです")?,
+        let engine = self.engine_kind()?;
+        // Saved worker names are portable provenance. Resolution still requires
+        // the original binary; restoring a job never changes its OS or engine.
+        let portable_name = engine.binary_name();
+        let name = if cfg!(windows) {
+            format!("{portable_name}.exe")
+        } else {
+            portable_name.to_owned()
         };
-        let accelerated_name = match self.engine.as_str() {
-            "whisper" => "mon-whisper-vulkan-worker.exe",
-            "llama" => "mon-llama-vulkan-worker.exe",
-            _ => "",
-        };
+        let accelerated_name = engine.vulkan_name().unwrap_or("");
         if self
             .whisper_whole_input
-            .is_some_and(|version| self.engine != "whisper" || !matches!(version, 1 | 2))
+            .is_some_and(|version| engine != WorkerEngine::Whisper || !matches!(version, 1 | 2))
         {
             return Err("Whisper 全体入力ワーカーのプロトコルが不正です".into());
         }
@@ -126,21 +289,13 @@ impl Snapshot {
                             .libraries
                             .keys()
                             .any(|name| self.libraries.contains_key(name))))
-                || gpu
-                    .whisper_whole_input
-                    .is_some_and(|version| self.engine != "whisper" || !matches!(version, 1 | 2))
+                || gpu.whisper_whole_input.is_some_and(|version| {
+                    engine != WorkerEngine::Whisper || !matches!(version, 1 | 2)
+                })
             {
                 return Err("固定Vulkanワーカーの定義が不正です".into());
             }
         }
-        // Saved worker names are portable provenance. Resolution still requires
-        // the original binary; restoring a job never changes its OS or engine.
-        let portable_name = match self.engine.as_str() {
-            "whisper" => "mon-whisper-worker",
-            "llama" => "mon-llama-worker",
-            "sherpa" => "mon-sherpa-worker",
-            _ => super::asr::worker_binary(&self.engine).unwrap_or(""),
-        };
         let windows_vad = self.name == "mon-transducer-worker.exe";
         let valid_vad = match &self.windows_continuous_vad_libraries {
             Some(libraries) => {
@@ -156,13 +311,13 @@ impl Snapshot {
             None => !self.continuous_vad || self.name == "mon-transducer-worker",
         };
         let valid_libraries = self.libraries.is_empty()
-            || (matches!(self.engine.as_str(), "whisper" | "llama")
+            || (engine.allows_libraries()
                 && self.libraries.len() <= 32
                 && self.libraries.iter().all(valid_library));
         if self.protocol != 1
             || !valid_libraries
             || !valid_vad
-            || (self.continuous_vad && self.engine != "asr-transducer")
+            || (self.continuous_vad && engine != WorkerEngine::AsrTransducer)
             || (self.name != name
                 && self.name != portable_name
                 && self.name != format!("{portable_name}.exe")
@@ -201,13 +356,9 @@ impl Snapshot {
             libraries,
         })
     }
-    pub fn accepts(&self, kind: &str) -> Result<(), String> {
+    pub fn accepts(&self, kind: RequestKind) -> Result<(), String> {
         self.validate()?;
-        if kind != self.engine
-            && !(self.engine == "sherpa" && kind == "embedding")
-            && !(self.engine == "llama"
-                && matches!(kind, "llama_tokenize" | "llama_prefix" | "llama_memory"))
-        {
+        if kind.engine() != self.engine_kind()? {
             return Err("ジョブと推論エンジンが一致しません".into());
         }
         Ok(())
@@ -699,6 +850,108 @@ mod portable_metadata_tests {
             saved.gpu = None;
             saved.protocol = 2;
             assert!(saved.validate().is_err());
+        }
+    }
+}
+
+#[cfg(test)]
+mod worker_list_tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    fn saved(engine: &str, name: &str) -> Snapshot {
+        Snapshot {
+            protocol: 1,
+            engine: engine.into(),
+            name: name.into(),
+            bytes: 1,
+            sha256: "a".repeat(64),
+            gpu: None,
+            continuous_vad: false,
+            whisper_whole_input: None,
+            windows_continuous_vad_libraries: None,
+            libraries: Default::default(),
+        }
+    }
+
+    #[test]
+    fn saved_workers_of_every_engine_stay_valid_and_accept_their_own_requests() {
+        // The engine and executable names that saved jobs hold.
+        let engines = [
+            (
+                "asr-transducer",
+                "mon-transducer-worker",
+                &["asr-transducer"][..],
+            ),
+            (
+                "llama",
+                "mon-llama-worker",
+                &["llama", "llama_memory", "llama_prefix", "llama_tokenize"],
+            ),
+            ("sherpa", "mon-sherpa-worker", &["embedding", "sherpa"]),
+            ("whisper", "mon-whisper-worker", &["whisper"]),
+        ];
+        assert_eq!(
+            WorkerEngine::ALL.map(WorkerEngine::id),
+            engines.map(|engine| engine.0)
+        );
+        for (engine, binary, requests) in engines {
+            for name in [binary.to_owned(), format!("{binary}.exe")] {
+                let snapshot = saved(engine, &name);
+                snapshot.validate().unwrap();
+                for kind in RequestKind::ALL {
+                    assert_eq!(
+                        snapshot.accepts(kind).is_ok(),
+                        requests.contains(&kind.id()),
+                        "{engine} {}",
+                        kind.id()
+                    );
+                }
+            }
+        }
+        assert!(saved("future", "mon-future-worker").validate().is_err());
+    }
+
+    /// The request names that a C++ worker compares its `kind` with.
+    fn compared_kinds(source: &str) -> BTreeSet<&str> {
+        source
+            .match_indices("kind")
+            .filter_map(|(at, word)| {
+                let rest = source[at + word.len()..].trim_start();
+                let rest = rest
+                    .strip_prefix("==")
+                    .or_else(|| rest.strip_prefix("!="))?;
+                rest.trim_start().strip_prefix('"')?.split('"').next()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_bundled_workers_and_their_build_know_the_same_requests_and_names() {
+        let build = include_str!("../../../../tools/mon_inference_runtime.py");
+        for engine in WorkerEngine::ALL {
+            let source = match engine {
+                WorkerEngine::AsrTransducer => Some(include_str!(
+                    "../../../../probes/inference-worker/transducer-main.cpp"
+                )),
+                WorkerEngine::Llama => Some(include_str!(
+                    "../../../../probes/inference-worker/llama-main.cpp"
+                )),
+                WorkerEngine::Sherpa => Some(include_str!(
+                    "../../../../probes/inference-worker/sherpa.cpp"
+                )),
+                WorkerEngine::Whisper => None,
+            };
+            assert_eq!(source.is_some(), engine.bundled());
+            let Some(source) = source else { continue };
+            let requests: BTreeSet<_> = RequestKind::ALL
+                .into_iter()
+                .filter(|kind| kind.engine() == engine)
+                .map(RequestKind::id)
+                .collect();
+            assert_eq!(compared_kinds(source), requests, "{}", engine.id());
+            let named = format!("\"{}\": \"{}\"", engine.id(), engine.binary_name());
+            assert!(build.contains(&named), "{named}");
         }
     }
 }

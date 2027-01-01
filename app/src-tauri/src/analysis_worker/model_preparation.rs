@@ -2,6 +2,7 @@
 //! wait events and waking the worker after the lease is released.
 use super::*;
 use mon_admission::model_preparation::ModelPreparationLease;
+use std::cell::Cell;
 
 struct WakeWorker<'a>(&'a AppHandle);
 
@@ -14,13 +15,15 @@ impl Drop for WakeWorker<'_> {
 }
 
 impl AnalysisController {
+    /// `stopped_by_app` には、録音の開始か終了がこの準備を止めたかを残す。
     pub(crate) fn with_model_preparation<T>(
         app: &AppHandle,
         operation_id: Option<&str>,
         cancelled: &impl Fn() -> bool,
+        stopped_by_app: &Cell<bool>,
         work: impl FnOnce(&ModelPreparationLease<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
-        Self::with_preparation(app, operation_id, cancelled, false, work)
+        Self::with_preparation(app, operation_id, cancelled, stopped_by_app, false, work)
     }
 
     pub(crate) fn with_model_download<T>(
@@ -29,13 +32,21 @@ impl AnalysisController {
         cancelled: &impl Fn() -> bool,
         work: impl FnOnce(&ModelPreparationLease<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
-        Self::with_preparation(app, Some(operation_id), cancelled, true, work)
+        Self::with_preparation(
+            app,
+            Some(operation_id),
+            cancelled,
+            &Cell::new(false),
+            true,
+            work,
+        )
     }
 
     fn with_preparation<T>(
         app: &AppHandle,
         operation_id: Option<&str>,
         cancelled: &impl Fn() -> bool,
+        stopped_by_app: &Cell<bool>,
         resumable: bool,
         work: impl FnOnce(&ModelPreparationLease<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
@@ -62,25 +73,29 @@ impl AnalysisController {
                     resumable,
                 )?;
                 app.state::<Storage>().require_global_data_writable()?;
-                lease.wait_for_worker(cancelled, |waiting| {
-                    crate::internal_logs::phase(
-                        "model",
-                        operation_id.map(str::to_owned),
-                        None,
-                        if waiting { "waiting" } else { "preparing" },
-                        None,
-                    );
-                    if let Some(operation_id) = operation_id {
-                        let _ = app.emit(
-                            "model-preparation-wait",
-                            serde_json::json!({
-                                "operationId": operation_id, "waiting": waiting,
-                            }),
+                let result = (|| {
+                    lease.wait_for_worker(cancelled, |waiting| {
+                        crate::internal_logs::phase(
+                            "model",
+                            operation_id.map(str::to_owned),
+                            None,
+                            if waiting { "waiting" } else { "preparing" },
+                            None,
                         );
-                    }
-                })?;
-                app.state::<Storage>().require_model_storage()?;
-                work(&lease)
+                        if let Some(operation_id) = operation_id {
+                            let _ = app.emit(
+                                "model-preparation-wait",
+                                serde_json::json!({
+                                    "operationId": operation_id, "waiting": waiting,
+                                }),
+                            );
+                        }
+                    })?;
+                    app.state::<Storage>().require_model_storage()?;
+                    work(&lease)
+                })();
+                stopped_by_app.set(lease.cancelled());
+                result
             },
         )
     }

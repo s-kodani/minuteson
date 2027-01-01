@@ -153,7 +153,7 @@ impl<'a> RestoreIds<'a> {
         batch: &str,
         cancelled: &impl Fn() -> bool,
     ) -> Result<Self, String> {
-        Self::prepare_inner(archive, parent, batch, None, cancelled)
+        Self::prepare_inner(archive, parent, batch, None, false, cancelled)
     }
 
     fn prepare_inner(
@@ -161,6 +161,7 @@ impl<'a> RestoreIds<'a> {
         parent: &Path,
         batch: &str,
         destination: Option<&Connection>,
+        reserve_existing: bool,
         cancelled: &impl Fn() -> bool,
     ) -> Result<Self, String> {
         if !Uuid::parse_str(batch).is_ok_and(|id| id.to_string() == batch) {
@@ -280,10 +281,11 @@ impl<'a> RestoreIds<'a> {
         if let Some(destination) = destination {
             plan.check_destination_capacity(destination)?;
             plan.load_saved(destination, cancelled)?;
-            if plan
-                .saved
-                .as_ref()
-                .is_none_or(|s| s.state == super::ledger::BatchState::Prepared)
+            if reserve_existing
+                && plan
+                    .saved
+                    .as_ref()
+                    .is_none_or(|s| s.state == super::ledger::BatchState::Prepared)
             {
                 plan.reserve_destination(destination, cancelled)?;
             }

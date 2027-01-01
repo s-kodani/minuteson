@@ -5,7 +5,8 @@ use mon_history::{BackfillSource, Callbacks, Page, Query};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 pub(crate) use mon_history::{
-    analysis, clear, clear_for_new_workspace, flush, model_stage, record, remove_meeting, Entry,
+    analysis, clear, clear_for_new_workspace, flush, model_check_stage, model_stage, record,
+    remove_meeting, Entry,
 };
 
 /// The backfill reads the meeting data of the running application.
@@ -41,7 +42,7 @@ pub(crate) async fn list_job_history(
     query: Query,
 ) -> Result<Page, mon_contracts::AppError> {
     let result = async move {
-        let app = crate::minutes_app(&window)?;
+        let app = window.app_handle().clone();
         tauri::async_runtime::spawn_blocking(move || {
             let storage = app.state::<Storage>();
             mon_history::list(&storage, query, backfill_source(&app))

@@ -13,11 +13,11 @@ import { useActionConfirmation } from "./confirmation-service";
 import { SavedEditsCancelled, withConfirmedEdits } from "./confirmed-action";
 import type { RegenerationRequest, RegenerationTarget, SeparationRequest } from "./transcription-regeneration";
 import { diarizationBackend, diarizationInstalled, type DiarizationPreferences } from "./diarization-state";
-import type { Analysis } from "./transcript-state";
 import { transcriptionAdmissions } from "./transcription-admission";
 import { LoadingOverlay } from "./loading-overlay";
 import { errorMessage } from "./app-error";
 import { useStableState } from "./stable-state";
+import { canPauseJob, isActiveJobState, isStoppedJobState } from "./job-states.ts";
 
 type Step = "文字起こし" | "話者分離";
 type MeetingRead = <T>(step: "get_meeting" | "list_meetings", work: () => Promise<T>) => Promise<T>;
@@ -53,6 +53,8 @@ export function AnalysisPanel({ meetingId, meetingTitle, hasTranscript = false, 
     let disposed = false;
     let previousFlow: string | undefined;
     const failures = new Map<string, string>();
+    // 文字起こし欄が操作中で反映を待つ結果がある間は、確認を続ける。
+    let waiting = false;
     const diagnose = async <T,>(
       step: Parameters<MeetingRead>[0] | "subscribe_analysis_events" | "get_analysis_flow" | "flush_pending_transcript_edits",
       work: () => Promise<T>,
@@ -80,6 +82,7 @@ export function AnalysisPanel({ meetingId, meetingTitle, hasTranscript = false, 
           if (previousFlow === undefined) setFlowHistoryOnly(true);
           else if (previousFlow !== receipt) setFlowHistoryOnly(false);
           previousFlow = receipt;
+          waiting = false;
           setFlow(next);
           const output = next?.stage === "review" ? next.diarizationJob?.outputAnalysisId ?? next.transcriptionJob?.outputAnalysisId : null;
           if (output && completed.current !== output) {
@@ -94,6 +97,7 @@ export function AnalysisPanel({ meetingId, meetingTitle, hasTranscript = false, 
             if (!ready) {
               // The read succeeded. Retry the pending output on the next refresh
               // without remounting an editor that is still applying an operation.
+              waiting = true;
               setRefreshError("");
               return;
             }
@@ -105,8 +109,10 @@ export function AnalysisPanel({ meetingId, meetingTitle, hasTranscript = false, 
           // Otherwise a late failed poll survives a successful new generation.
           setRefreshError("");
       },
-      subscribe: notify => diagnose("subscribe_analysis_events", () => subscribeInvalidations(["analysis-flow-changed", "analysis-job-changed"], notify)),
+      // 一時停止・取消などの受付は、解析の表の変化として届く。
+      subscribe: notify => diagnose("subscribe_analysis_events", () => subscribeInvalidations(["analysis-flow-changed", "analysis-job-changed", "analysis-records-changed"], notify)),
       error: cause => { if (!disposed) setRefreshError(String(cause)); },
+      unsettled: () => waiting,
       intervalMs: 3000, schedule: browserSchedule, focus: browserFocus,
     });
     refreshRef.current = async () => { await resource.refresh(); };
@@ -154,7 +160,7 @@ export function AnalysisPanel({ meetingId, meetingTitle, hasTranscript = false, 
   };
   const sendRegeneration = (request: RegenerationRequest) => invoke("regenerate_transcription", { request });
   const sendSeparation = (request: SeparationRequest) => invoke("separate_speakers", { request });
-  const speakersSeparated = async () => (await invoke<Analysis | null>("get_current_analysis", { meetingId }))?.speakersSeparated !== false;
+  const speakersSeparated = () => invoke<boolean>("get_speakers_separated", { meetingId });
   const regenerate = (initial = false) => run("文字起こし", async () => {
     if (!sourceAvailable.current) return;
     if (await resumeIntent(regeneration, "transcription", sendRegeneration)) return;
@@ -201,7 +207,7 @@ export function AnalysisPanel({ meetingId, meetingTitle, hasTranscript = false, 
   const separating = flow?.stage === "diarization";
   const jobName = separating ? "話者分離" : "生成";
   const jobStep: Step = separating ? "話者分離" : "文字起こし";
-  const jobAction = (command: string) => {
+  const jobAction = (command: "pause_analysis_job" | "resume_analysis_job") => {
     if (!active || command === "resume_analysis_job" && !sourceAvailable.current) return;
     void run(jobStep, async () => { await invoke(command, { jobId: active.id }); }, command !== "resume_analysis_job");
   };
@@ -214,7 +220,7 @@ export function AnalysisPanel({ meetingId, meetingTitle, hasTranscript = false, 
         action: async () => {
           const current = await invoke<AnalysisFlow | null>("get_analysis_flow", { meetingId });
           const currentJob = current?.stage === "diarization" ? current.diarizationJob : current?.transcriptionJob;
-          if (current?.id !== flow?.id || currentJob?.id !== jobId || !["queued", "running", "pausing", "paused", "interrupted"].includes(currentJob.state)) {
+          if (current?.id !== flow?.id || currentJob?.id !== jobId || !isActiveJobState(currentJob.state)) {
             throw Error("生成の状態が変わりました。現在の状態を確認して、もう一度操作してください。");
           }
           await invoke("cancel_analysis_job", { jobId });
@@ -232,9 +238,9 @@ export function AnalysisPanel({ meetingId, meetingTitle, hasTranscript = false, 
         </RowMenu></span>
         : (flow?.stage === "review" || flow?.replacementRequested || regeneration.current) && <button type="button" title={sourceReason} disabled={redoDisabled} onClick={() => void regenerate()}>文字起こしを再生成</button>}
       {flow?.replacementReady && <button type="button" disabled={locked || busy || recordingActive} onClick={() => void onReplaceGenerated(flow)}>生成結果に置き換える</button>}
-      {pending && active && ["queued", "running", "pausing", "paused", "interrupted"].includes(active.state) && <div className="analysis-actions">
-        {["queued", "running"].includes(active.state) && <IconButton label={`${jobName}を一時停止`} icon="pause" disabled={locked || busy} onClick={() => jobAction("pause_analysis_job")} />}
-        {["paused", "interrupted"].includes(active.state) && <button type="button" title={sourceReason} disabled={locked || busy || recordingActive || audioDeleted !== false} onClick={() => jobAction("resume_analysis_job")}>{jobName}を再開</button>}
+      {pending && active && isActiveJobState(active.state) && <div className="analysis-actions">
+        {canPauseJob(active.state) && <IconButton label={`${jobName}を一時停止`} icon="pause" disabled={locked || busy} onClick={() => jobAction("pause_analysis_job")} />}
+        {isStoppedJobState(active.state) && <button type="button" title={sourceReason} disabled={locked || busy || recordingActive || audioDeleted !== false} onClick={() => jobAction("resume_analysis_job")}>{jobName}を再開</button>}
         <IconButton label={`${jobName}を取り消す`} icon="close" disabled={locked || busy} onClick={cancelJob} />
       </div>}
   </>;

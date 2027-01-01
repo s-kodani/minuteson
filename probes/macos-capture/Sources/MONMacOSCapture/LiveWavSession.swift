@@ -172,14 +172,11 @@ final class LiveWavSession: @unchecked Sendable {
       }
       if lane == 1 {
         // 無音の観測は現在より手前で止まる。そこから再開した PCM の開始までも再生がない。
-        // 時刻の検査で除かれる PCM の開始まで進めると、WAV の確定位置が変わるため進めない。
-        if quietFrontier, continuesQuiet, start > ends[1],
-          Self.passesClockCheck(frames: pcm.count, start: start, end: end, observed: observed)
-        {
-          guard mon_wav_mixer_advance_quiet(mixer, lane, sequence[1], start, true) else {
-            throw WavInputError(code: MonWavOrder)
-          }
-          ends[1] = start
+        if quietFrontier, continuesQuiet {
+          let advanced = mon_wav_mixer_extend_quiet(
+            mixer, sequence[1], pcm.count, start, end, observed)
+          guard advanced >= 0 else { throw WavInputError(code: MonWavOrder) }
+          if advanced == 1 { ends[1] = start }
         }
         quietFrontier = false
       }
@@ -236,16 +233,6 @@ final class LiveWavSession: @unchecked Sendable {
   }
 
   private func laneName(_ index: UInt32) -> String { index == 0 ? "microphone" : "system" }
-
-  /// 共通ミキサーの `push_recording` が時刻を理由に除かない入力かを、同じ上限で判定する。
-  private static func passesClockCheck(frames: Int, start: Int64, end: Int64, observed: Int64)
-    -> Bool
-  {
-    let nominal = Int64(frames) * 62_500
-    let width = end - start
-    return observed >= 0 && width > 0 && end <= observed + 60_000_000_000
-      && width <= nominal * 64 && nominal <= width * 64
-  }
 
   /// A FIFO observation follows every PCM callback already admitted by this
   /// lane. It must never be issued by a timer directly against the mixer.
@@ -429,7 +416,7 @@ final class LiveWavSession: @unchecked Sendable {
       session.callbackError = error
       return -1
     }
-    if session.reserveOutput() { return 64_000 - session.active.count / 2 }
+    if session.reserveOutput() { return CaptureCore.checkpointFrames - session.active.count / 2 }
     let edge =
       (session.origin ?? 0) + Int64(session.emittedFrames * 62_500) + session.omittedNanoseconds
     mon_capture_pressure(2, 0, edge, edge, 0)
@@ -479,7 +466,7 @@ final class LiveWavSession: @unchecked Sendable {
     var consumed = 0
     while consumed < pcm.count {
       try requireOutput()
-      let count = min(pcm.count - consumed, 64_000 - active.count / 2)
+      let count = min(pcm.count - consumed, CaptureCore.checkpointFrames - active.count / 2)
       if coverage & 1 != 0 { activeCoverage[0] += UInt64(count) }
       if coverage & 2 != 0 { activeCoverage[1] += UInt64(count) }
       if coverage == 0 {
@@ -500,7 +487,7 @@ final class LiveWavSession: @unchecked Sendable {
       emittedFrames += UInt64(count)
       consumed += count
       collectCredits(through: origin + Int64(emittedFrames * 62_500) + omittedNanoseconds)
-      if active.count == 128_000 { try flush() }
+      if active.count == CaptureCore.checkpointFrames * 2 { try flush() }
     }
   }
 

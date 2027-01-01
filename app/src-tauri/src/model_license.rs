@@ -24,14 +24,11 @@ pub(crate) struct PackageTarget {
     expected_review_hash: String,
 }
 #[tauri::command]
-pub(crate) fn get_model_license_review(
+pub(crate) async fn get_model_license_review(
     window: WebviewWindow,
     target: LicenseTarget,
 ) -> Result<serde_json::Value, mon_contracts::AppError> {
-    let result: Result<serde_json::Value, String> = (|| {
-        if window.label() != "main" {
-            return Err("モデル利用条件はメイン画面で確認してください".into());
-        }
+    crate::command::blocking("get_model_license_review", move || {
         let review = match target {
             LicenseTarget::Recipe(target) => {
                 if !mon_core::hash::is_sha256_hex(&target.recipe_hash) {
@@ -64,10 +61,8 @@ pub(crate) fn get_model_license_review(
             }
         };
         serde_json::to_value(review).map_err(|e| e.to_string())
-    })();
-    result.map_err(|message| {
-        mon_contracts::AppError::from_command("get_model_license_review", message)
     })
+    .await
 }
 
 #[cfg(test)]

@@ -507,9 +507,12 @@ fn windows_real_speaker_embedding_cpu_and_resident_reuse() {
     fs::write(root.join("input.wav"), bytes).unwrap();
     let wave = Fingerprint::capture(&root.join("input.wav"), &|| false).unwrap();
     let mut vectors = Vec::new();
-    let snapshot = crate::local_engine::resident::prepare_installed(&root, "sherpa")
-        .unwrap()
-        .unwrap();
+    let snapshot = crate::local_engine::resident::prepare_installed(
+        &root,
+        crate::local_engine::resident::WorkerEngine::Sherpa,
+    )
+    .unwrap()
+    .unwrap();
     // 同じワーカーでの繰り返しと、起動し直したワーカーで同じ結果になること。
     for start in 0..2 {
         let _scope = crate::local_engine::resident::Scope::enter(&root, Some(&snapshot)).unwrap();
@@ -543,7 +546,7 @@ fn windows_real_speaker_embedding_cpu_and_resident_reuse() {
     );
 }
 #[test]
-#[ignore = "requires --raw-four-hour-fixture output in MON_WINDOWS_RAW_FIXTURE"]
+#[ignore = "requires mon-windows-raw-commit-tests --raw-four-hour-fixture output in MON_WINDOWS_RAW_FIXTURE"]
 fn windows_four_hour_raw_prefix_sha_clock_and_bounded_groups() {
     let directory = PathBuf::from(std::env::var_os("MON_WINDOWS_RAW_FIXTURE").unwrap())
         .canonicalize()
@@ -562,12 +565,12 @@ fn windows_four_hour_raw_prefix_sha_clock_and_bounded_groups() {
     )
     .unwrap()
     .unwrap();
-    assert_eq!(prefix.frames(), 691200000);
+    assert_eq!(prefix.frames(), 230_400_000);
     let groups = prefix.flac_groups(9_000_000_000_000).unwrap();
     assert_eq!(groups.len(), 240);
     assert!(groups
         .iter()
-        .all(|group| group.frames <= 48000 * 60 && group.clock_segments.len() <= 1024));
+        .all(|group| group.frames <= 16000 * 60 && group.clock_segments.len() <= 1024));
     prefix.verify_unchanged(&|| false).unwrap();
     eprintln!(
         "Verified 4-hour raw PCM SHA chain, exact clocks and {} bounded FLAC groups",

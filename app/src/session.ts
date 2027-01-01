@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
 import { SnapshotResource, type SnapshotResourceState } from "./snapshot-resource";
 import { sameData } from "./same-data.ts";
+import { isRecordingPhase } from "./recording-phase.ts";
 import { browserRecoveryFocus, browserSchedule } from "./snapshot-browser";
 import type { StageProgress } from "./stage-progress";
 
@@ -34,7 +35,7 @@ const recordingResource = new SnapshotResource<RecordingSnapshot>({
   subscribe: accept => listen<RecordingSnapshot>("session-changed", event => accept(event.payload)),
   accept: (current, value) => {
     if (!value || !Number.isSafeInteger(value.revision) || value.revision < 0
-      || !["idle", "preparing", "recording", "stopping", "saving", "error"].includes(value.phase)
+      || !isRecordingPhase(value.phase)
       || !Number.isFinite(value.elapsedMs) || value.elapsedMs < 0
       || typeof value.microphoneConnected !== "boolean" || typeof value.systemAudioConnected !== "boolean"
       || ![value.meetingId, value.sessionId, value.errorMessage].every(field => field === null || typeof field === "string")) {

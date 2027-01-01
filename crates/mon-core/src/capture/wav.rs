@@ -17,7 +17,7 @@ pub const TIP_NAME: &str = "single-wav.json";
 pub const MIX_POLICY: &str = "meeting_live_wav_pcm16_16000_interval_gain_v1";
 const INVALID: &str = "invalid single WAV recording evidence";
 const MAX_BLOCK: usize = 4096;
-pub const MAX_CHECKPOINT_FRAMES: u64 = RATE as u64 * 4 + MAX_BLOCK as u64;
+pub const MAX_CHECKPOINT_FRAMES: u64 = limits::CHECKPOINT_FRAMES + MAX_BLOCK as u64;
 const MAX_HALO: usize = 1100;
 const FRAME_NANOSECONDS: i64 = 1_000_000_000 / RATE as i64;
 const RECORDING_GRACE_FRAMES: u64 = 5 * RATE as u64;
@@ -139,6 +139,66 @@ impl Default for WavPrefix {
     }
 }
 
+impl WavTip {
+    /// 最初の音声の時刻（`end` なら末尾の時刻、ns）。省略区間がある録音は
+    /// WAV の位置と時刻が対応しないので返さない。
+    pub fn audio_point(&self, end: bool) -> Option<u64> {
+        if self.has_omissions {
+            return None;
+        }
+        let start = u64::try_from(self.capture_origin_nanoseconds?).ok()?;
+        if end {
+            start.checked_add(self.frames.checked_mul(FRAME_NANOSECONDS as u64)?)
+        } else {
+            Some(start)
+        }
+    }
+}
+
+/// 確定記録のうち、音声の範囲を確定する項目。
+pub struct WavRange<'a> {
+    pub schema_version: u32,
+    pub owner_id: &'a str,
+    pub sequence: u32,
+    pub frame_start: u64,
+    pub frames: u64,
+    pub pcm_sha256: &'a str,
+    pub previous_entry_sha256: Option<&'a str>,
+    pub omitted: bool,
+}
+
+impl WavRange<'_> {
+    /// `checkpoints` 件・`frames` フレーム・末尾ハッシュ `previous` まで確定した
+    /// `owner` の音声に続く範囲なら、確定後のフレーム数を返す。
+    ///
+    /// 書く側・録音中の確認・復旧で同じ条件を使う。時刻原点・欠損・取得数・省略区間の
+    /// 中身は含めない。復旧はこれらが壊れていても音声を残し、診断情報を不明にする。
+    pub fn end_after(
+        &self,
+        owner: &str,
+        checkpoints: u32,
+        frames: u64,
+        previous: Option<&str>,
+    ) -> Option<u64> {
+        let end = frames
+            .checked_add(self.frames)
+            .filter(|end| *end <= limits::SAFE_INTEGER)?;
+        // 0フレームは、音声の後で無音を省略した記録だけ。
+        let empty_is_omission = self.frames > 0
+            || (frames > 0 && self.omitted && self.pcm_sha256 == crate::hash::sha256_hex([]));
+        (self.schema_version == 1
+            && self.owner_id == owner
+            && checkpoints < MAX_CHECKPOINTS
+            && self.sequence == checkpoints + 1
+            && self.frame_start == frames
+            && self.frames <= MAX_CHECKPOINT_FRAMES
+            && empty_is_omission
+            && valid_hash(self.pcm_sha256)
+            && self.previous_entry_sha256 == previous)
+            .then_some(end)
+    }
+}
+
 pub struct PreparedWavCommit {
     pub next: WavPrefix,
     pub tip: Vec<u8>,
@@ -148,7 +208,8 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn valid_hash(value: &str) -> bool {
+/// 確定記録のハッシュの表記（小文字の SHA-256）。
+pub fn valid_hash(value: &str) -> bool {
     value.len() == 64
         && value
             .bytes()
@@ -196,11 +257,35 @@ impl WavPrefix {
     /// This only prepares evidence. Adopt `next` after PCM, receipt and tip
     /// have been synchronized in that order by the native save worker.
     pub fn prepare(&self, bytes: &[u8]) -> Result<PreparedWavCommit, &'static str> {
+        let (next, receipt) = self.accept(bytes)?;
+        let tip = next.tip(&receipt.owner_id, false)?;
+        Ok(PreparedWavCommit { next, tip })
+    }
+
+    /// 次の確定記録を検査し、受け付けた後の状態と記録を返す。書く側と録音中の
+    /// 確認が使う。PCM は呼び出し側が `pcmSHA256` と照合する。
+    pub fn accept(&self, bytes: &[u8]) -> Result<(Self, WavReceipt), &'static str> {
         if !self.valid() || bytes.len() > limits::MAX_ENTRY_BYTES as usize {
             return Err(INVALID);
         }
         let receipt: WavReceipt = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
-        let frames = self.frames.checked_add(receipt.frames).ok_or(INVALID)?;
+        let frames = WavRange {
+            schema_version: receipt.schema_version,
+            owner_id: &receipt.owner_id,
+            sequence: receipt.sequence,
+            frame_start: receipt.frame_start,
+            frames: receipt.frames,
+            pcm_sha256: &receipt.pcm_sha256,
+            previous_entry_sha256: receipt.previous_entry_sha256.as_deref(),
+            omitted: receipt.omitted_capture.is_some(),
+        }
+        .end_after(
+            &receipt.owner_id,
+            self.checkpoints,
+            self.frames,
+            self.hash().as_deref(),
+        )
+        .ok_or(INVALID)?;
         let metadata_bytes = self
             .metadata_bytes
             .checked_add(bytes.len() as u64)
@@ -212,26 +297,15 @@ impl WavPrefix {
             }
             previous_end = *end;
         }
-        if receipt.schema_version != 1
-            || !valid_owner(&receipt.owner_id)
-            || receipt.sequence != self.checkpoints + 1
-            || receipt.frame_start != self.frames
-            || (receipt.frames == 0
-                && (receipt.omitted_capture.is_none()
-                    || receipt.pcm_sha256 != crate::hash::sha256_hex([])))
+        if !valid_owner(&receipt.owner_id)
             || receipt
                 .omitted_capture
                 .is_some_and(|gap| !gap.valid_at(frames))
-            || receipt.frames > MAX_CHECKPOINT_FRAMES
-            || frames > limits::SAFE_INTEGER
             || receipt.capture_origin_nanoseconds < 0
             || receipt
                 .coverage_frames
                 .iter()
                 .any(|count| *count > receipt.frames)
-            || !valid_hash(&receipt.pcm_sha256)
-            || receipt.previous_entry_sha256 != self.hash()
-            || self.checkpoints >= MAX_CHECKPOINTS
             || metadata_bytes > limits::MAX_METADATA_BYTES - limits::TIP_RESERVE_BYTES
             || (self.checkpoints > 0
                 && (self.owner.as_slice() != receipt.owner_id.as_bytes()
@@ -251,8 +325,7 @@ impl WavPrefix {
             owner,
             has_omissions: self.has_omissions || receipt.omitted_capture.is_some(),
         };
-        let tip = next.tip(&receipt.owner_id, false)?;
-        Ok(PreparedWavCommit { next, tip })
+        Ok((next, receipt))
     }
 }
 
@@ -420,41 +493,8 @@ impl LiveMixer {
         if source.sequence.checked_add(1) != Some(sequence) || epoch < source.epoch {
             return Err(Error::Order);
         }
-        let width = end.checked_sub(start);
         let count = samples.len();
-        let (discarded, kept_from, issue) = match width {
-            Some(width) if start >= 0 && width > 0 => {
-                if observed >= 0 && end > observed.saturating_add(MAX_CLOCK_LEAD_NANOSECONDS) {
-                    (count, None, Some(Issue::FutureTime))
-                } else if !Self::valid_clock_ratio(count, width) {
-                    (count, None, Some(Issue::ClockRatio))
-                } else {
-                    let mixed =
-                        self.origin
-                            .filter(|_| self.capture_frame > 0)
-                            .map_or(0, |origin| {
-                                let end = i128::from(origin)
-                                    + i128::from(self.capture_frame)
-                                        * i128::from(FRAME_NANOSECONDS);
-                                i64::try_from(end).unwrap_or(i64::MAX)
-                            });
-                    let lane_end = source.last_end.unwrap_or(0);
-                    let boundary = mixed.max(lane_end);
-                    let skipped = ((boundary.saturating_sub(start).max(0) as u128) * count as u128)
-                        .div_ceil(width as u128)
-                        .min(count as u128) as usize;
-                    let kept = (skipped < count)
-                        .then(|| start + (width as u128 * skipped as u128 / count as u128) as i64);
-                    let issue = (skipped != 0).then_some(if mixed >= lane_end {
-                        Issue::MixedFrontier
-                    } else {
-                        Issue::LaneOverlap
-                    });
-                    (skipped, kept, issue)
-                }
-            }
-            _ => (count, None, Some(Issue::InvalidTime)),
-        };
+        let (discarded, kept_from, issue) = self.admission(lane, count, start, end, observed);
 
         if let Some(start) = kept_from {
             if !self.permits_pcm(count - discarded) {
@@ -493,6 +533,76 @@ impl LiveMixer {
             issue,
             through: self.lanes[lane as usize].through,
         })
+    }
+
+    /// 時刻と合成済みの位置だけで決まる扱い。除くフレーム数、残る PCM の開始、理由を返す。
+    fn admission(
+        &self,
+        lane: u32,
+        count: usize,
+        start: i64,
+        end: i64,
+        observed: i64,
+    ) -> (usize, Option<i64>, Option<RecordingInputIssue>) {
+        use RecordingInputIssue as Issue;
+
+        let Some(width) = end
+            .checked_sub(start)
+            .filter(|&width| start >= 0 && width > 0)
+        else {
+            return (count, None, Some(Issue::InvalidTime));
+        };
+        if observed >= 0 && end > observed.saturating_add(MAX_CLOCK_LEAD_NANOSECONDS) {
+            return (count, None, Some(Issue::FutureTime));
+        }
+        if !Self::valid_clock_ratio(count, width) {
+            return (count, None, Some(Issue::ClockRatio));
+        }
+        let mixed = self
+            .origin
+            .filter(|_| self.capture_frame > 0)
+            .map_or(0, |origin| {
+                let end = i128::from(origin)
+                    + i128::from(self.capture_frame) * i128::from(FRAME_NANOSECONDS);
+                i64::try_from(end).unwrap_or(i64::MAX)
+            });
+        let lane_end = self.lanes[lane as usize].last_end.unwrap_or(0);
+        let boundary = mixed.max(lane_end);
+        let skipped = ((boundary.saturating_sub(start).max(0) as u128) * count as u128)
+            .div_ceil(width as u128)
+            .min(count as u128) as usize;
+        let kept = (skipped < count)
+            .then(|| start + (width as u128 * skipped as u128 / count as u128) as i64);
+        let issue = (skipped != 0).then_some(if mixed >= lane_end {
+            Issue::MixedFrontier
+        } else {
+            Issue::LaneOverlap
+        });
+        (skipped, kept, issue)
+    }
+
+    /// 無音と確かめた位置の直後に PC 音声が再開するとき、受け付ける前に無音を `start` まで
+    /// 延ばして `true` を返す。両 OS の録音ヘルパーは、同じ取得が接続し続けていて受け付け
+    /// なかった音声がないと確かめた場合だけ呼ぶ。ミキサーがこの PCM を丸ごと除く場合は、
+    /// 除いたときの位置の進み方が変わって WAV が変わりうるため延ばさない。
+    pub fn extend_quiet(
+        &mut self,
+        sequence: u64,
+        samples: usize,
+        start: i64,
+        end: i64,
+        observed: i64,
+    ) -> Result<bool, &'static str> {
+        if samples == 0
+            || samples > MAX_BLOCK
+            || observed < 0
+            || start <= self.lanes[1].through
+            || self.admission(1, samples, start, end, observed).1.is_none()
+        {
+            return Ok(false);
+        }
+        self.advance_with_quiet(1, sequence, start, true)?;
+        Ok(true)
     }
 
     fn push_inner(
@@ -1630,6 +1740,79 @@ mod tests {
             .unwrap();
         assert_eq!(samples.len(), blocks as usize + 2);
         assert_eq!(&samples[blocks as usize - 1..], &[1, 0, 2]);
+    }
+
+    #[test]
+    fn quiet_reaches_resumed_pc_audio_only_when_the_mixer_keeps_it() {
+        const FRAME: i64 = FRAME_NANOSECONDS;
+        // マイクの短い区間を保持上限まで積み、PC 音声は時刻 0 まで無音と確かめた状態にする。
+        let mut mixer = LiveMixer::new();
+        for block in 0..limits::MAX_STORAGE_PENDING_JOBS {
+            let start = i64::from(block) * FRAME;
+            mixer
+                .push_recording(
+                    0,
+                    0,
+                    u64::from(block) + 1,
+                    &[1],
+                    start,
+                    start + FRAME,
+                    start,
+                )
+                .unwrap();
+        }
+        mixer.advance_with_quiet(1, 0, 0, true).unwrap();
+        let end = i64::from(limits::MAX_STORAGE_PENDING_JOBS) * FRAME;
+        // 保持上限では、届いた PC 音声を待たずに合成位置が先へ進む。
+        mixer
+            .drain_recording_available(
+                end,
+                0,
+                Some(PendingRecordingInput {
+                    lane: 1,
+                    samples: 1,
+                    start: FRAME,
+                    end: 2 * FRAME,
+                }),
+                &mut || Ok(MAX_BLOCK),
+                &mut |_, _, _, _| Ok(()),
+                &mut |_| panic!("unexpected omission"),
+                &mut |_, _, _, _| {},
+            )
+            .unwrap();
+        // 合成し終えた位置より丸ごと手前の PCM は、ミキサーが全部捨てる。無音は延ばさない。
+        assert!(!mixer.extend_quiet(0, 1, FRAME, 2 * FRAME, end).unwrap());
+        // 時刻の検査で除かれる PCM と、観測時刻がない場合も延ばさない。
+        let next = end + FRAME;
+        for (samples, start, stop, observed) in [
+            (1, 0, FRAME, end),
+            (1, next, next, end),
+            (1, next, next + 1_000_000_000, end),
+            (
+                1,
+                next + 61_000_000_000,
+                next + 61_000_000_000 + FRAME,
+                next,
+            ),
+            (1, next, next + FRAME, -1),
+            (0, next, next + FRAME, end),
+            (MAX_BLOCK + 1, next, next + FRAME, end),
+        ] {
+            assert!(
+                !mixer
+                    .extend_quiet(0, samples, start, stop, observed)
+                    .unwrap(),
+                "{samples} samples at {start}..{stop}, observed {observed}"
+            );
+        }
+        assert_eq!(mixer.quiet_through, None);
+        assert!(mixer.extend_quiet(0, 1, next, next + FRAME, next).unwrap());
+        assert_eq!(mixer.quiet_through, Some(next));
+        // 同じ位置へは二度延ばさない。
+        assert!(!mixer.extend_quiet(0, 1, next, next + FRAME, next).unwrap());
+        assert!(mixer
+            .extend_quiet(1, 1, next + FRAME, next + 2 * FRAME, next)
+            .is_err());
     }
 
     #[test]

@@ -1,0 +1,4 @@
+--edition=2021
+-Copt-level=2
+-Cdebug-assertions=yes
+-Coverflow-checks=yes

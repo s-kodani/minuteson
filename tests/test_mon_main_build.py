@@ -20,6 +20,10 @@ ISSUE_TEMPLATE_FILES = (
 )
 
 
+# The browser job runs the frontend unit tests, so no plan adds the separate job beside it.
+EVERY_CHECK = set(scope.CHECKS) - {'frontend'}
+
+
 class CandidateTests(unittest.TestCase):
     def provider(self, *, count=1, expired=False, conclusion='success', event='push'):
         api = Mock()
@@ -153,7 +157,7 @@ class ScopeTests(unittest.TestCase):
         for path in paths:
             with self.subTest(path=path):
                 result = scope.select([path])
-                self.assertTrue(all(result[key] for key in scope.CHECKS))
+                self.assertEqual({key for key in scope.CHECKS if result[key]}, EVERY_CHECK)
                 self.assertEqual(len(result['codeql']['include']), 6)
         for path in ('app/src/prompt.md', 'app/src-tauri/prompt.md',
                      'tests/fixtures/audio-import/manifest.json'):
@@ -170,7 +174,8 @@ class ScopeTests(unittest.TestCase):
                                          scope.select([path], main=on_main))
             with self.subTest(document=document, full=True):
                 result = scope.select([document], full=True)
-                self.assertTrue(all(result[key] for key in (*scope.CHECKS, 'code', 'has_codeql')))
+                self.assertEqual({key for key in scope.CHECKS if result[key]}, EVERY_CHECK)
+                self.assertTrue(result['code'] and result['has_codeql'])
                 self.assertEqual(len(result['codeql']['include']), 6)
 
     def test_python_frontend_rust_and_contracts_select_corresponding_languages(self):

@@ -7,6 +7,8 @@ mod journal;
 #[cfg(windows)]
 #[path = "capture_test/journal_windows.rs"]
 mod journal;
+#[cfg(any(target_os = "macos", windows))]
+mod records;
 pub mod recovery;
 #[cfg(test)]
 mod tests;
