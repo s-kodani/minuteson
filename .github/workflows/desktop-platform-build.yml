@@ -52,7 +52,6 @@ jobs:
       browser_grep: ${{ steps.scope.outputs.browser_grep }}
       python: ${{ steps.scope.outputs.python }}
       frontend: ${{ steps.scope.outputs.frontend }}
-      rust_selection: ${{ steps.scope.outputs.rust_selection }}
       capture_integration: ${{ steps.scope.outputs.capture_integration }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -70,13 +69,6 @@ jobs:
           if os.environ['MON_BUILD_RELEASE'] == 'true' and (os.environ['MON_CI_FULL'] != 'true' or os.environ['GITHUB_REF'] != 'refs/heads/main'):
               raise SystemExit('Final packaging requires full validation on main')
           PY
-      - name: Install pinned Cargo for the Rust test selection
-        # Without Cargo metadata the plan names no narrower selection, so every package runs.
-        if: github.event_name == 'pull_request' && inputs.source_ref == ''
-        continue-on-error: true
-        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master（toolchain 入力を使用）
-        with:
-          toolchain: '1.100.1'
       - id: scope
         env:
           MON_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -84,8 +76,6 @@ jobs:
           MON_MAIN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           MON_DESKTOP: 'true'
           MON_DESKTOP_PR: ${{ github.event_name == 'pull_request' && inputs.source_ref == '' }}
-          # PRs plan which crates' quick tests run; main, nightly and manual runs run every crate.
-          MON_RUST_SELECTION: 'true'
         run: python3 tools/mon_ci_scope.py
   python:
     needs: changes
@@ -532,7 +522,6 @@ jobs:
         if: env.MON_CI_FULL != 'true' && matrix.scope == 'desktop'
         env:
           TAURI_CONFIG: '{"bundle":{"resources":null,"externalBin":null,"active":false}}'
-          MON_RUST_SELECTION: ${{ needs.changes.outputs.rust_selection }}
         run: python tools/mon_ci_native_tests.py --suite quick --threads 8 --timings-json output/rust-tests/${{ runner.os }}.json
       - name: Windows capture regression tests without packaged resources
         # Rust-only quick checks do not execute WASAPI ownership, Bluetooth

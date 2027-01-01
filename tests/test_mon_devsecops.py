@@ -27,7 +27,6 @@ from urllib.parse import parse_qs, urlsplit
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-import mon_ci_rust_scope as rust_scope
 import mon_ci_scope as scope
 import mon_docs as docs
 import mon_macos_release as mac
@@ -271,7 +270,6 @@ class DesktopWorkflowTests(unittest.TestCase):
         for text in (step["run"], str(step.get("if"))):
             self.assertNotIn("prepare-windows", text)
             self.assertNotIn("ctest", text)
-        self.assertNotIn("MON_RUST_SELECTION", step["env"])
         self.assertEqual(self.workflow["jobs"]["changes"]["outputs"]["capture_integration"],
                          "${{ steps.scope.outputs.capture_integration }}")
         self.assertEqual(self.workflow["jobs"]["native"]["env"]["MON_CAPTURE_INTEGRATION"],
@@ -1022,7 +1020,7 @@ class SecurityPolicyTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as temporary, chdir(temporary):
                 root = Path(temporary)
                 values = {"MON_BASE": SHA, "MON_FULL": "false", "MON_MAIN": "false", "MON_DESKTOP": "true",
-                          "MON_DESKTOP_PR": "true", "MON_RUST_SELECTION": "", "MON_SECURITY_PR": "false",
+                          "MON_DESKTOP_PR": "true", "MON_SECURITY_PR": "false",
                           "GITHUB_OUTPUT": str(root / "output.txt"), "GITHUB_STEP_SUMMARY": str(root / "summary"),
                           **environment}
                 with patch.dict(os.environ, values), patch.object(scope, "pr_changes", return_value=changes), \
@@ -1307,12 +1305,12 @@ class SecurityPolicyTests(unittest.TestCase):
             self.assertIn("Diff unavailable", summary.read_text())
 
 
-class RustSelectionScopeTests(unittest.TestCase):
+class RustPullRequestScopeTests(unittest.TestCase):
     def run_scope(self, changes, **environment):
         with tempfile.TemporaryDirectory() as temporary, chdir(temporary):
             root = Path(temporary)
             values = {"MON_BASE": SHA, "MON_FULL": "false", "MON_MAIN": "false", "MON_DESKTOP": "true",
-                      "MON_DESKTOP_PR": "true", "MON_RUST_SELECTION": "true", "MON_SECURITY_PR": "false",
+                      "MON_DESKTOP_PR": "true", "MON_SECURITY_PR": "false",
                       "GITHUB_OUTPUT": str(root / "output.txt"), "GITHUB_STEP_SUMMARY": str(root / "summary"),
                       **environment}
             with patch.dict(os.environ, values), patch.object(scope, "pr_changes", return_value=changes), \
@@ -1323,17 +1321,11 @@ class RustSelectionScopeTests(unittest.TestCase):
             summary = root / "summary"
             return outputs, summary.read_text(encoding="utf-8") if summary.is_file() else ""
 
-    def test_pr_plans_the_rust_packages_without_narrowing_the_planned_jobs(self):
+    def test_pr_rust_sources_also_run_the_tests_that_read_them(self):
         change = [("M", "crates/mon-processing/src/generation.rs"), ("M", "docs/guides/testing.md")]
-        outputs, summary = self.run_scope(change)
-        # This directory is not a checkout, so the plan falls back to every package.
-        self.assertEqual(outputs["rust_selection"]["selection"], "all")
-        self.assertEqual(outputs["rust_selection"]["baseSha"], SHA)
-        self.assertEqual(outputs["rust_selection"]["candidatePackages"], [])
-        self.assertNotIn("mode", outputs["rust_selection"])
+        outputs, _ = self.run_scope(change)
         self.assertEqual(outputs["native_matrix"]["include"],
                          [{"os": label, "scope": "desktop"} for label in scope.NATIVE_OS])
-        self.assertIn("### Rust quick test selection", summary)
         # Tests outside Cargo's graph read Rust sources.
         self.assertEqual((outputs["python"], outputs["frontend"], outputs["browser"]), (True, True, False))
 
@@ -1354,57 +1346,16 @@ class RustSelectionScopeTests(unittest.TestCase):
                 self.assertEqual((outputs["native"], outputs["python"], outputs["browser"]), (True, True, True))
                 self.assertEqual(outputs["browser_suites"], [])
         outputs, _ = self.run_scope([("M", "app/src/main.ts")])
-        self.assertEqual((outputs["native"], outputs["rust_selection"]["selection"]), (False, "not-applicable"))
+        self.assertFalse(outputs["native"])
 
-    def test_unavailable_diff_and_planner_errors_leave_the_planned_jobs_alone(self):
-        outputs, _ = self.run_scope(None)
-        self.assertEqual({key for key in scope.CHECKS if outputs[key]}, EVERY_CHECK)
-        self.assertEqual(outputs["rust_selection"]["selection"], "all")
-        change = [("M", "crates/mon-processing/src/lib.rs")]
-        with patch.object(rust_scope, "plan", side_effect=RecursionError("unexpected")):
-            outputs, _ = self.run_scope(change)
-        self.assertNotIn("rust_selection", outputs)
-        self.assertEqual(len(outputs["native_matrix"]["include"]), 2)
-
-    def test_security_main_and_manual_runs_never_start_the_rust_selection(self):
-        change = [("M", "crates/mon-processing/src/lib.rs")]
-        for environment in ({"MON_DESKTOP": "false", "MON_SECURITY_PR": "true"},
-                            {"MON_DESKTOP_PR": "false", "MON_MAIN": "true"},
-                            {"MON_FULL": "true"}, {"MON_RUST_SELECTION": ""}):
-            with self.subTest(environment=environment), \
-                    patch.object(rust_scope, "plan", side_effect=AssertionError("must not run")) as plan:
-                outputs, _ = self.run_scope(change, **environment)
-                plan.assert_not_called()
-                self.assertNotIn("rust_selection", outputs)
-
-    def test_workflow_hands_the_plan_only_to_the_quick_run_and_keeps_the_gate(self):
+    def test_workflow_runs_every_workspace_library_and_keeps_the_gate(self):
         jobs = yaml.safe_load((release.ROOT / ".github/workflows/desktop-platform-build.yml")
                               .read_text(encoding="utf-8"))["jobs"]
-        changes, native = jobs["changes"], jobs["native"]
-        self.assertEqual(changes["outputs"]["rust_selection"], "${{ steps.scope.outputs.rust_selection }}")
-        classifier = next(step for step in changes["steps"] if step.get("id") == "scope")
-        self.assertEqual(classifier["env"]["MON_RUST_SELECTION"], "true")
-        toolchain = next(step for step in changes["steps"] if "rust-toolchain@" in step.get("uses", ""))
-        # Without Cargo the plan names no narrower selection, so every package runs.
-        self.assertIn("github.event_name == 'pull_request'", toolchain["if"])
-        self.assertTrue(toolchain["continue-on-error"])
-        self.assertEqual(toolchain["with"]["toolchain"], "1.100.1")
-        self.assertLess(changes["steps"].index(toolchain), changes["steps"].index(classifier))
-        self.assertFalse([step for step in changes["steps"] if "upload-artifact@" in step.get("uses", "")])
-        steps = {step.get("name"): step for step in native["steps"]}
+        native = jobs["native"]
         # Every workspace library is built and run by the native entry, once per job.
         self.assertFalse([step for step in native["steps"] if "cargo test" in step.get("run", "")])
         from mon_ci_native_tests import selection_arguments
         self.assertIn("--workspace", selection_arguments(release.ROOT, False))
-        self.assertEqual([step["name"] for step in native["steps"] if "MON_RUST_SELECTION" in step.get("env", {})],
-                         ["Quick native Rust tests without packaged resources"])
-        quick = steps["Quick native Rust tests without packaged resources"]
-        self.assertEqual(quick["env"]["MON_RUST_SELECTION"], "${{ needs.changes.outputs.rust_selection }}")
-        self.assertFalse([name for name in steps if name and "shadow" in name.lower()])
-        # Only the planned PR quick run narrows; no job or step condition may depend on the plan.
-        for definition in jobs.values():
-            for item in (definition, *definition.get("steps", [])):
-                self.assertNotIn("rust_selection", str(item.get("if", "")))
         self.assertEqual(jobs["gate"]["needs"], ["changes", "python", "frontend", "browser", "native"])
 
 

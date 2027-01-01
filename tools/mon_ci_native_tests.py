@@ -1,9 +1,6 @@
 #!/usr/bin/env python3
 """Build native tests once with Cargo; run quick, heavy, helper or full with cargo-nextest.
 
-A pull request may narrow the quick run to the packages its plan names. The build
-stays whole, so dependency features and cached artifacts match the main build.
-
 `helper` runs the heavy tests that need only the built Windows recording helper. The
 pull request job runs it after quick and the helper's CMake build, with the same
 environment, so Cargo reuses the quick run's test binaries.
@@ -32,8 +29,6 @@ DEDICATED_PACKAGES = ("mon-storage", "mon-startup", "mon-processing", "mon-histo
 # libraries' test build does not build binaries, so the runner builds this one.
 FAKE_WORKER_PACKAGE = "mon-test-worker"
 NEXTEST_CONFIG = Path(".config/nextest.toml")
-# The changes job writes the plan as data; the runner never runs anything from it.
-SELECTION_ENVIRONMENT = "MON_RUST_SELECTION"
 PROFILE = "ci"
 SWIFT_PACKAGE = "mon-storage"
 SWIFT_FIXTURES = (
@@ -125,11 +120,8 @@ def matched_tests(suite):
             if case["filter-match"]["status"] == "matches"}
 
 
-def check_selection(listing, packages, suite, only=None):
-    """Refuse to run unless nextest selects exactly the declared quick, heavy or full tests.
-
-    `only` names the packages a plan restricts the run to; every other package selects nothing.
-    """
+def check_selection(listing, packages, suite):
+    """Refuse to run unless nextest selects exactly the declared quick, heavy or full tests."""
     suites = suites_module()
     rules = suites.heavy_rules()
     targets = list(listing["rust-suites"].values())
@@ -146,8 +138,6 @@ def check_selection(listing, packages, suite, only=None):
             selected = set(suites.select_tests(names, suite, rules))
         else:
             selected = set() if suite in ("heavy", "helper") else set(names)
-        if only is not None and item["package-name"] not in only:
-            selected = set()
         differences = matched_tests(item) ^ (selected - ignored)
         if differences:
             raise ValueError(f"nextest selection differs from the declared {suite} suite in "
@@ -172,62 +162,6 @@ def check_helper_rules(targets, rules, suites):
                if "name" in rule and rule["name"] not in inventory]
     if missing:
         raise ValueError(f"helper-only rules match no test on this platform: {', '.join(missing[:5])}")
-
-
-def head_sha(repository):
-    try:
-        query = subprocess.run(["git", "-C", str(repository), "rev-parse", "HEAD"], capture_output=True,
-                               text=True, encoding="utf-8", errors="replace", timeout=10, check=False)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return query.stdout.strip() if query.returncode == 0 else None
-
-
-def planned_packages(repository, listing, suite):
-    """The packages a PR plan restricts the quick run to, or None; with the reason it was not used."""
-    raw = os.environ.get(SELECTION_ENVIRONMENT, "")
-    if suite != "quick" or not raw:
-        return None, None
-    try:
-        plan = json.loads(raw)
-    except ValueError:
-        return None, "the plan is not valid JSON"
-    if not isinstance(plan, dict):
-        return None, "the plan is not an object"
-    if plan.get("selection") != "candidates":
-        return None, f"the plan has no narrower selection ({plan.get('reason') or plan.get('selection')})"
-    candidates = plan.get("candidatePackages")
-    if not (isinstance(candidates, list) and candidates and all(isinstance(name, str) for name in candidates)):
-        return None, "the plan names no candidate packages"
-    if plan.get("sourceSha") != head_sha(repository):
-        return None, "the plan was made for another commit"
-    libraries = {item["package-name"] for item in listing["rust-suites"].values() if item["kind"] == "lib"}
-    if unknown := sorted(set(candidates) - libraries):
-        return None, f"candidate packages are not workspace libraries: {', '.join(unknown)}"
-    return sorted(set(candidates)), plan.get("reason")
-
-
-def report_selection(metrics, packages, reason):
-    narrowed = packages is not None
-    metrics["rustSelection"] = {"narrowed": narrowed, "packages": packages or [], "reason": reason}
-    if reason is None and not narrowed:
-        return
-    if narrowed:
-        print(f"[rust-tests] Running only the plan's packages: {', '.join(packages)} ({reason})", flush=True)
-    else:
-        print(f"[rust-tests] Running every package: {reason}", flush=True)
-    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
-        lines = [f"### Rust quick tests — {os.environ.get('RUNNER_OS', platform.system())}", ""]
-        if narrowed:
-            lines += ["- Ran the tests of: " + ", ".join(f"`{name}`" for name in packages) + f" ({reason}).",
-                      "- The other libraries run on the main push, where every package runs."]
-        else:
-            lines += [f"- Ran every package: {reason}."]
-        try:
-            with open(summary, "a", encoding="utf-8") as stream:
-                stream.write("\n".join(lines) + "\n\n")
-        except OSError as error:
-            print(f"[rust-tests] Cannot write the summary: {error}", file=sys.stderr)
 
 
 def junit_report(repository):
@@ -368,22 +302,12 @@ def _run_native_tests(repository, swift_fixture, suite, all_targets, threads, me
         filterset = suites_module().filterset(suite)
         selected = [] if filterset is None else ["--filterset", filterset]
         required = required_packages(repository)
-        no_tests = []
         with measured_phase(metrics, "inventory"):
             listing = list_tests(repository, selection, *selected)
             metrics["inventory"] = check_selection(listing, required, suite)
-            packages, reason = planned_packages(repository, listing, suite)
-            if packages is not None:
-                terms = " | ".join(f"package(={name})" for name in packages)
-                selected = ["--filterset", f"({filterset}) & ({terms})"]
-                listing = list_tests(repository, selection, *selected)
-                metrics["inventory"] = check_selection(listing, required, suite, only=set(packages))
-                # A plan may name only packages that have no quick tests.
-                no_tests = ["--no-tests", "pass"]
-            report_selection(metrics, packages, reason)
         concurrency = [] if threads is None else ["--test-threads", str(threads)]
         with measured_phase(metrics, "tests"):
-            code = run_tests(repository, selection, [*concurrency, *selected, *no_tests],
+            code = run_tests(repository, selection, [*concurrency, *selected],
                              report=report, destination=junit("tests"), metrics=metrics)
         if code:
             return code

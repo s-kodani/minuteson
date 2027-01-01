@@ -209,11 +209,13 @@ PRではRustとSwiftのCodeQLを実行せず、mainのpushと夜間で検査し�
 
 PRでは、対応表に登録したフロントエンドの既存ファイルだけを変更した場合、Nodeテストとビルドを実行し、両OSのブラウザー検査を代表シナリオと変更に対応するシナリオに絞ります。録音ヘルパーのテストソースだけを変更した場合は、該当OSでヘルパーの回帰を実行します。更新署名の検証CLI本体だけを変更した場合は、Cargoの逆依存がないことを確認して両OSでCLIのビルドと関連検査を実行します。共有コード、ファイルの追加・削除、複数領域にまたがる変更では、変更範囲に応じた通常の検査を実行します。差分が取得できない場合は全コンポーネントを検査します。Actionsの変更判定サマリーで選択理由、OS、ブラウザーのシナリオを確認できます。
 
+JavaScriptとPythonのテストはRustのソースを読むため、PRではネイティブの対象になるRustソースの変更で、Pythonの工具テストとNodeのテストも実行します。`Cargo.toml`や`.cargo/`などの共通ビルド設定の変更では、ブラウザーも実行します。Rustが読み込む`app/tests/fixtures/`・`tests/contracts/`・`tests/fixtures/`の変更（案内用の文書を除く）は、ネイティブも実行します。
+
 文書扱いには、`README.md`・`SECURITY.md`・`AGENTS.md`、`docs/`・`assets/readme/`、`evaluation/`のMarkdown、PRテンプレート、Issueフォーム3種類と選択画面の設定を含めます。Issue用ディレクトリ全体を除外せず、登録した4ファイルだけを対象にします。`.apm/skills/`・`.agents/skills/`・`.claude/skills/`配下のMarkdownと各スキルの`agents/openai.yaml`、APMの`apm.yml`・`apm.lock.yaml`も、アプリの検査・ビルドを必要としない作業説明・表示設定として扱います。
 
 音声取り込みfixtureと第三者資料の3ディレクトリ（`model-licenses`・`notices`・`runtime-notices`）の案内用`README.md`、`evaluation/runs/.gitkeep`、worktreeの準備設定（ルートの`orca.yaml`・`.worktreeinclude`）も軽い検査だけを行います。ライセンス本文・通知index・モデル定義・実行スクリプトまで一括除外せず、未知のファイルは引き続き全経路を検査します。文書とコードが混在する変更はコード側の検査を維持し、手動fullは文書だけでも全件を実行します。
 
-通常Rustは、ワークスペースの全ライブラリを1回のCargoコマンドでビルドし、cargo-nextestで実行ファイルをまたいで最大8件を同時に実行します。PRでは、実行するのは[候補のクレート](#rustテストのクレート単位の選別)のテストだけです。0件のバイナリテスト・doctestのための追加コンパイルを省き、実行ファイルのリンクは正式パッケージ生成で確認します。全件検証の同時実行数はCPU数です。実行方法は[テストガイド](testing.md#通常重い検証全件の使い分け)を参照してください。
+通常Rustは、ワークスペースの全ライブラリを1回のCargoコマンドでビルドし、cargo-nextestで実行ファイルをまたいで最大8件を同時に実行します。PRでも全ライブラリのquickを実行します。0件のバイナリテスト・doctestのための追加コンパイルを省き、実行ファイルのリンクは正式パッケージ生成で確認します。全件検証の同時実行数はCPU数です。実行方法は[テストガイド](testing.md#通常重い検証全件の使い分け)を参照してください。
 
 通常ネイティブ検証でも、macOSのSwift検査とWindowsの録音ヘルパーのCMake・CTestを実行します。WindowsのBluetooth再接続・停止待ち・単一WAVの回帰検査はPR段階で必須とし、推論資材やインストーラーを準備する全件検証まで先送りしません。
 
@@ -231,28 +233,6 @@ mainのコード変更では、[Main build](../../.github/workflows/main-validat
 [Desktop full validation](../../.github/workflows/desktop-daily.yml)は毎日03:20（日本時間）に、同じmainのSHAでネイティブ全件、Swift合成、代表モデル、所有境界、全ブラウザーと全セキュリティ検査を実行します。夜間はインストーラー作成・署名を省き、手動実行では従来のQAパッケージ検査を使えます。mainの定期実行と手動実行でWindowsの推論ランタイムを新しくビルドした場合は、全件検証の成功後に[来歴付きのキャッシュ](testing.md)を保存します。夜間の失敗や未実行を調べるときは、Actionsに表示された対象SHAと直近の成功日時を確認し、同じSHAで失敗箇所を再現して、PRの検査選択と照合します。手動の全件の検証は、候補を作らないSHAの確認と、QAパッケージの確認に使います。候補を作るSHAは、Release candidateが全件を検証します。
 
 Actionsの**Desktop platform validation → Run workflow**では`quick`／`full`を選びます。既定は`full`で、QAインストーラー・MSIXの内容検証を含みます。この診断用実行はバイナリを配布せず、JSON証跡と診断を残します。ローカルのコマンド・分類は[テストガイド](testing.md)を参照してください。
-
-### Rustテストのクレート単位の選別
-
-PRの**Desktop platform validation**は、変更したクレートと、それに依存するクレートを「候補」として計算します。ネイティブのquickは、ワークスペース全体を1回でビルドしたうえで、候補のクレートのテストだけを実行します。ビルドを絞らないのは、`-p`で絞ると依存のfeature（例：synの`fold`）が変わり、mainが保存した依存のキャッシュが使えなくなるためです。候補以外のクレートのテストは、mainのpushと夜間で確認します。main、夜間、手動実行、リリース候補は選別せず、全クレートのquick（夜間とリリース候補は全件）を実行します。
-
-候補を絞るのは、差分がワークスペースのライブラリクレートの`src/`配下の通常のRustソースだけの場合です。追加・削除・移動は、旧パスと新パスの両方の所有クレートを数えます。逆依存は`cargo metadata`の通常・dev・build・optionalの依存と、全OSの`cfg`の依存を合わせてたどり、両OSで同じ候補を使います。次の場合は候補を作らず、全クレートを実行します。
-
-- ルートやメンバーの`Cargo.toml`、`Cargo.lock`、`rust-toolchain.toml`、`.cargo/`、`build.rs`、CIの定義と工具、資材やfixtureなど、通常のソース以外を含む変更
-- クレートの外、バイナリのソース、ライブラリを持たないクレートの変更
-- 変更したソースで、`include!`・`include_str!`・`#[path]`・`CARGO_MANIFEST_DIR`・クレート外を指すパスの記述が増減または変化した場合
-- 差分やCargoのメタデータを取得できない場合、依存表に未知の辺がある場合、確認していないCargoのtargetがある場合
-
-実行する側（[ネイティブ検査の工具](../../tools/mon_ci_native_tests.py)）は、計画を次の場合に使わず、全クレートを実行して、ログに`Running every package: <理由>`を出します。計画がテスト対象のコミットのものでない場合、JSONが壊れている場合、候補がワークスペースのライブラリにない場合です。絞った場合は、nextestの一覧が「候補のクレートのquick」と一致することを実行前に確かめ、違えば失敗します。候補のquickのテストが0件でも成功します。
-
-判定の正本は[候補の計算](../../tools/mon_ci_rust_scope.py)です。Cargoの依存表に現れない入力を補うため、PRではネイティブの対象になるRustソースの変更でPythonの工具テストとNodeのテストも実行し、`.cargo/`などの共通ビルド設定の変更ではブラウザーも実行します。Rustが読み込む`app/tests/fixtures/`・`tests/contracts/`・`tests/fixtures/`の変更（案内用の文書を除く）は、ネイティブも実行します。
-
-| 記録 | 場所 | 内容 |
-| --- | --- | --- |
-| 候補の計画 | `changes`ジョブのサマリー「Rust quick test selection」 | 比較元と実行したSHA、`selection`（`candidates`／`all`／`not-applicable`）と理由、候補 |
-| 実行したクレート | 各OSのnativeジョブのサマリー「Rust quick tests — <OS>」と、成果物`rust-tests-<OS>`の時間のJSON（`rustSelection`） | 絞ったか、実行したクレート、理由 |
-
-選び漏れは、mainのpushのMain build（全クレートのquick）と夜間（全件）で見つけます。PRが通ったのにmainで候補外のテストが失敗した場合は、候補の計算の退行として、その変更の形を[候補の自動テスト](../../tests/test_mon_ci_rust_scope.py)に加えます。
 
 ## 文書を同じPRで更新する
 

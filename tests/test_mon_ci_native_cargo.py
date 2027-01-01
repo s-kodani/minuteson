@@ -1,4 +1,4 @@
-"""The quick run follows a PR's Rust plan, on a synthetic workspace built and run by the installed Cargo and nextest."""
+"""The native runner on a synthetic workspace built and run by the installed Cargo and nextest."""
 from contextlib import redirect_stderr, redirect_stdout
 import json
 import os
@@ -19,7 +19,6 @@ HEAVY = "bootstrap::placement::history::tests::"
 # The committed exact-name rule for a library outside the classified packages.
 SHARED_HEAVY = ("recording_segments::tests::"
                 "four_hour_raw_prefix_exceeds_legacy_chunk_count_without_unbounded_descriptors")
-SHA = "a" * 40
 EVERY_QUICK_TEST = {
     ("mon-core", "tests::passes"), ("mon-core", "tests::intentional"), ("mon-core", "tests::panics"),
     ("mon-desktop", "tests::passes"), ("mon-desktop", "tests::intentional"),
@@ -118,8 +117,7 @@ mod tests {
                        capture_output=True)
 
     def environment(self, fail=False):
-        values = {"CARGO_TERM_COLOR": "never", "CARGO_TARGET_DIR": str(self.root / "target"),
-                  "MON_RUST_SELECTION": ""}
+        values = {"CARGO_TERM_COLOR": "never", "CARGO_TARGET_DIR": str(self.root / "target")}
         if fail:
             values["MON_FIXTURE_FAIL"] = "1"
         context = patch.dict(os.environ, values)
@@ -127,10 +125,6 @@ mod tests {
         self.addCleanup(context.stop)
         if not fail:
             os.environ.pop("MON_FIXTURE_FAIL", None)
-
-    def plan(self, *packages, **values):
-        return json.dumps({"selection": "candidates", "candidatePackages": list(packages),
-                           "reason": "fixture", "sourceSha": SHA, **values})
 
     def run_quietly(self, action):
         # Child processes write to the inherited descriptors, so redirect those too.
@@ -169,7 +163,6 @@ mod tests {
         self.assertEqual(code, 0, output)
         # One build covers every workspace library, not only the classified ones.
         self.assertEqual(self.cases(report), EVERY_QUICK_TEST)
-        self.assertFalse(json.loads(report.read_text())["rustSelection"]["narrowed"])
         # The run reuses the one Cargo build: nextest must not compile anything again.
         self.assertEqual(output.count("Compiling mon-desktop"), 1, output)
 
@@ -181,37 +174,6 @@ mod tests {
         # No fail-fast: every test, including the other library's, still ran.
         self.assertEqual(self.cases(report), EVERY_QUICK_TEST)
         self.assertIn("FAIL", output)
-
-    def test_a_pr_plan_runs_only_its_packages_so_a_failure_elsewhere_waits_for_main(self):
-        self.environment(fail=True)
-        report = self.root / "reports/planned.json"
-        with patch.dict(os.environ, {"MON_RUST_SELECTION": self.plan("mon-storage")}), \
-                patch.object(native, "head_sha", return_value=SHA):
-            code, output = self.native_run(suite="quick", timings_json=report)
-        # mon-core and mon-desktop would fail here, but their tests are not part of the plan.
-        self.assertEqual(code, 0, output)
-        self.assertEqual(self.cases(report), {("mon-storage", "tests::passes"), ("mon-storage", "tests::parent")})
-        self.assertEqual(json.loads(report.read_text())["rustSelection"],
-                         {"narrowed": True, "packages": ["mon-storage"], "reason": "fixture"})
-
-    def test_a_plan_for_another_commit_runs_every_package(self):
-        self.environment(fail=True)
-        with patch.dict(os.environ, {"MON_RUST_SELECTION": self.plan("mon-storage")}), \
-                patch.object(native, "head_sha", return_value="b" * 40):
-            code, output = self.native_run(suite="quick")
-        self.assertEqual(code, 100, output)
-        self.assertIn("Running every package: the plan was made for another commit", output)
-
-    def test_a_plan_whose_packages_have_no_quick_tests_passes(self):
-        self.environment()
-        report = self.root / "reports/testless.json"
-        # A plan may name a package whose quick tests are all heavy or ignored: nothing runs, and that passes.
-        with patch.dict(os.environ, {"MON_RUST_SELECTION": self.plan("mon-storage")}), \
-                patch.object(native, "head_sha", return_value=SHA), \
-                patch.object(native.suites_module(), "heavy_rules", return_value=[
-                    {"prefix": "tests::", "reason": "fixture"}, {"prefix": "storage::", "reason": "fixture"}]):
-            code, output = self.native_run(suite="quick", timings_json=report)
-        self.assertEqual(code, 0, output)
 
     def test_heavy_runs_only_the_declared_tests(self):
         self.environment()
