@@ -16,8 +16,8 @@ final class CaptureManifestPublisherTests: XCTestCase {
 
   private func manifest() -> Manifest {
     Manifest(
-      schemaVersion: 5, scenario: "synthetic-manifest-publication", captureMode: "system",
-      backend: "coreaudio", targetPID: nil, targetPIDs: [], startedAtUTC: "synthetic",
+      schemaVersion: 5, scenario: "synthetic-manifest-publication", backend: "coreaudio",
+      startedAtUTC: "synthetic",
       requestedDurationSeconds: nil, osVersion: "synthetic", architecture: "arm64",
       state: "starting", microphone: TrackStats(), system: TrackStats(), errors: [])
   }

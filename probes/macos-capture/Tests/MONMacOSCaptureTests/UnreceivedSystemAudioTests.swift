@@ -46,8 +46,6 @@ private final class QuietControl: @unchecked Sendable {
 
 private final class QuietSource: SystemCaptureStream, @unchecked Sendable {
   let native: SCStream? = nil
-  let applicationName: String? = nil
-  let bundleIdentifier: String? = nil
   var starting: (() throws -> Void)?
   /// OS が示す再生の有無（既定は不明）。
   private let playingLock = NSLock()
@@ -223,8 +221,8 @@ final class UnreceivedSystemAudioTests: XCTestCase, @unchecked Sendable {
     var mic = TrackStats(callbackCount: 1, frames: 8000, sampleRate: 8000, channels: 2)
     mic.recordSavedClock(.timestamp(1_000_000_000), frames: 8000, sourceFrame: 0)
     let original = Manifest(
-      schemaVersion: 4, scenario: "synthetic-unreceived-test", captureMode: "system",
-      backend: "coreaudio", targetPID: nil, targetPIDs: [], startedAtUTC: "synthetic",
+      schemaVersion: 4, scenario: "synthetic-unreceived-test", backend: "coreaudio",
+      startedAtUTC: "synthetic",
       requestedDurationSeconds: 5, osVersion: "synthetic", architecture: "arm64", state: "saved",
       microphone: mic, system: TrackStats(), errors: [], captureTest: starting)
     XCTAssertFalse(original.captureTest!.completed)
@@ -295,7 +293,7 @@ final class UnreceivedSystemAudioTests: XCTestCase, @unchecked Sendable {
     let recording = try QuietRecording(root: root)
     recording.control.failAttempts(1)
     do {
-      try await recording.recorder.start(targetPID: nil)
+      try await recording.recorder.start()
       XCTFail("preparation must fail")
     } catch {}
     XCTAssertEqual(recording.state, "unavailable")
@@ -344,7 +342,7 @@ final class UnreceivedSystemAudioTests: XCTestCase, @unchecked Sendable {
     // 録音側は受け付けた PCM の後の観測を省くため、実際の時計に合わせる。
     let origin = try XCTUnwrap(PCMInputLevel.nowNanoseconds())
     let recording = try QuietRecording(root: root, origin: origin)
-    try await recording.recorder.start(targetPID: nil)
+    try await recording.recorder.start()
     // 波形の原点を録音の開始に置くため、PC 音声より先にマイクの音声を受け付ける。
     try recording.microphone(from: 0, to: 0.25)
     try recording.observe(through: 1 * second)
@@ -367,7 +365,7 @@ final class UnreceivedSystemAudioTests: XCTestCase, @unchecked Sendable {
     defer { try? FileManager.default.removeItem(at: root) }
     let origin = try XCTUnwrap(PCMInputLevel.nowNanoseconds())
     let recording = try QuietRecording(root: root, origin: origin)
-    try await recording.recorder.start(targetPID: nil)
+    try await recording.recorder.start()
     let source = try XCTUnwrap(recording.control.source)
     // 接続直後の最初の更新は無音ではない（空白）。その後は接続中の継続。
     try recording.observe(through: 1 * second)
@@ -424,7 +422,7 @@ final class UnreceivedSystemAudioTests: XCTestCase, @unchecked Sendable {
     defer { try? FileManager.default.removeItem(at: root) }
     let origin = try XCTUnwrap(PCMInputLevel.nowNanoseconds())
     let recording = try QuietRecording(root: root, origin: origin)
-    try await recording.recorder.start(targetPID: nil)
+    try await recording.recorder.start()
     // 波形の原点を録音の開始に置くため、PC 音声より先にマイクの音声を受け付ける。
     try recording.microphone(from: 0, to: 0.25)
     // 接続直後の最初の更新は無音ではない。
@@ -440,7 +438,7 @@ final class UnreceivedSystemAudioTests: XCTestCase, @unchecked Sendable {
     let root = try directory()
     defer { try? FileManager.default.removeItem(at: root) }
     let recording = try QuietRecording(root: root)
-    try await recording.recorder.start(targetPID: nil)
+    try await recording.recorder.start()
     recording.end()
     try recording.reconnect()
     try recording.observe(through: 1 * second)
@@ -465,7 +463,7 @@ final class UnreceivedSystemAudioTests: XCTestCase, @unchecked Sendable {
     // 切断後の発行でも1秒以内に保つ。
     let origin = try XCTUnwrap(PCMInputLevel.nowNanoseconds()) + 3 * second
     let recording = try QuietRecording(root: root, origin: origin)
-    try await recording.recorder.start(targetPID: nil)
+    try await recording.recorder.start()
     try recording.observe(through: 1 * second)
     try recording.observe(through: 2 * second)
     XCTAssertEqual(try recording.systemBins(microphoneSeconds: 2), gap + quiet)
@@ -503,7 +501,7 @@ final class UnreceivedSystemAudioTests: XCTestCase, @unchecked Sendable {
     // 録音側は直近に PCM を受けた間の観測を省くため、実際の時計を使う。
     let origin = try XCTUnwrap(PCMInputLevel.nowNanoseconds())
     let recording = try QuietRecording(root: root, origin: origin)
-    try await recording.recorder.start(targetPID: nil)
+    try await recording.recorder.start()
     let source = try XCTUnwrap(recording.control.source)
     try recording.deliver(from: source, at: origin, frames: 8000)
     try recording.observe(through: 2 * second)
@@ -523,7 +521,7 @@ final class UnreceivedSystemAudioTests: XCTestCase, @unchecked Sendable {
     recording.control.beforeActivation { _, source in
       try deliver.deliver(from: source, at: origin, frames: 8000)
     }
-    try await recording.recorder.start(targetPID: nil)
+    try await recording.recorder.start()
     XCTAssertEqual(recording.state, "connected")
     // 直前の PCM のため省かれる観測は、位置を進めた記録にしない。
     recording.recorder.observeUnreceived(at: origin + second / 2)
@@ -540,7 +538,7 @@ final class UnreceivedSystemAudioTests: XCTestCase, @unchecked Sendable {
     let root = try directory()
     defer { try? FileManager.default.removeItem(at: root) }
     let recording = try QuietRecording(root: root)
-    try await recording.recorder.start(targetPID: nil)
+    try await recording.recorder.start()
     let source = try XCTUnwrap(recording.control.source)
     try recording.observe(through: 1 * second)
     try recording.observe(through: 2 * second)

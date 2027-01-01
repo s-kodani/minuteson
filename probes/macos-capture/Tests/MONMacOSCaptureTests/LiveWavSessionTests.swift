@@ -958,9 +958,9 @@ final class LiveWavSessionTests: XCTestCase {
     let micClosure = try clock.close(.microphone)
     let systemClosure = try clock.close(.system)
     var manifest = Manifest(
-      schemaVersion: 5, scenario: "synthetic-single-wav", captureMode: "system",
-      backend: environment["MON_SINGLE_WAV_BACKEND"] ?? "coreaudio", targetPID: nil,
-      targetPIDs: [], startedAtUTC: "synthetic", requestedDurationSeconds: nil,
+      schemaVersion: 5, scenario: "synthetic-single-wav",
+      backend: environment["MON_SINGLE_WAV_BACKEND"] ?? "coreaudio", startedAtUTC: "synthetic",
+      requestedDurationSeconds: nil,
       osVersion: "synthetic", architecture: "arm64", state: "saved", microphone: tracks[0],
       system: tracks[1], errors: [], recordingOwnerId: owner)
     // 製品の録音と同じ終了処理。停止を閉じた時刻（3 秒）で WAV を確定する。

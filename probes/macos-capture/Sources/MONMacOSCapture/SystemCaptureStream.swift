@@ -7,8 +7,6 @@ import ScreenCaptureKit
 protocol SystemCaptureStream: AnyObject, Sendable {
   var native: SCStream? { get }
   var synchronizationClock: CMClock? { get }
-  var applicationName: String? { get }
-  var bundleIdentifier: String? { get }
   func start() async throws
   func stop() async throws
   func requestStop(_ completion: @escaping @Sendable (Error?) -> Void)
@@ -27,19 +25,12 @@ extension SystemCaptureStream {
 
 final class ScreenCaptureStream: SystemCaptureStream, @unchecked Sendable {
   let native: SCStream?
-  let applicationName: String?
-  let bundleIdentifier: String?
   private let output: any SCStreamOutput
   private let sampleHandlerQueue: DispatchQueue
 
-  init(
-    stream: SCStream, output: any SCStreamOutput, applicationName: String?,
-    bundleIdentifier: String?, sampleHandlerQueue: DispatchQueue
-  ) {
+  init(stream: SCStream, output: any SCStreamOutput, sampleHandlerQueue: DispatchQueue) {
     native = stream
     self.output = output
-    self.applicationName = applicationName
-    self.bundleIdentifier = bundleIdentifier
     self.sampleHandlerQueue = sampleHandlerQueue
   }
 

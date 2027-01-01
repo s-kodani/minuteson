@@ -294,29 +294,12 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
     try assertSaved(recorder, frames: 320)
   }
 
-  private final class SilentAutomaticChoice: @unchecked Sendable {
-    private let lock = NSLock()
-    private var uid = "first"
-    private var evaluations = 0
-    func use(_ uid: String) { lock.withLock { self.uid = uid } }
-    var count: Int { lock.withLock { evaluations } }
-    func choose(_ devices: [CaptureInputDevice]) throws -> InputDevices.AutomaticChoice {
-      let uid = lock.withLock {
-        evaluations += 1
-        return self.uid
-      }
-      return InputDevices.AutomaticChoice(
-        device: try InputDevices.choose(uid, from: devices), source: .application)
-    }
-  }
-
-  func testAutomaticChoiceAndDeviceProofRunAboutOncePerSecondAndStillFollowASwitch() async throws {
+  func testDeviceProofRunsAboutOncePerSecondAndTheDefaultSwitchIsStillFollowed() async throws {
     let dir = try directory()
     defer { try? FileManager.default.removeItem(at: dir) }
     let old = SilentMicrophoneEngine()
     let next = SilentMicrophoneEngine()
     let catalog = StartupDeviceCatalog()
-    let choice = SilentAutomaticChoice()
     let factory = StartupFactory([old, next])
     let control = StartupControlClock()
     let time = StartupClock()
@@ -327,12 +310,11 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
       clock: try time.domain(),
       microphoneUID: nil, controlNow: control.read,
       makeEngine: factory.make,
-      devices: catalog.read, permission: { .authorized }, automaticChoice: choice.choose)
+      devices: catalog.read, permission: { .authorized })
     defer { recorder.stop() }
     try await recorder.start()
     control.settle(recorder)
     try old.emit(host: 1_000_000_000)
-    let evaluations = choice.count
     // 制御ループ（maintain）の中の読み取りだけを数える。
     var verifications = 0
     var runningReads = 0
@@ -348,19 +330,52 @@ final class MicrophoneStartupTests: XCTestCase, @unchecked Sendable {
       time.set(host)
       try old.emit(sampleTime: Int64(index * 480), host: UInt64(host))
     }
-    XCTAssertLessThanOrEqual(choice.count - evaluations, 3, "process enumeration")
     XCTAssertLessThanOrEqual(verifications, 3, "device property reads")
     XCTAssertLessThanOrEqual(runningReads, 3, "running state reads")
     XCTAssertEqual(factory.calls, 1)
 
-    // 会議アプリが使うマイクの切り替えには、最大 1 秒で追従する。
-    choice.use("second")
+    // OS の既定の入力の切り替えには追従する。
+    catalog.setDefault("second")
     for _ in 0..<10 where recorder.deviceUID == "first" {
       control.advance()
       recorder.maintain()
     }
     XCTAssertEqual(recorder.deviceUID, "second")
     XCTAssertEqual(factory.calls, 2)
+  }
+
+  func testSelectionStatusReportsTheDefaultInputAFixedInputAndTheReturn() async throws {
+    let dir = try directory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let first = SilentMicrophoneEngine()
+    let catalog = StartupDeviceCatalog()
+    let control = StartupControlClock()
+    let time = StartupClock()
+    storage = try SharedWavInput(dir, lane: "microphone")
+    let recorder = MicrophoneRecorder(
+      writer: (storage?.raw as (any MicrophoneTrackWriter)?)
+        ?? ContinuousMicrophoneFile(dir.appendingPathComponent("microphone.caf")),
+      clock: try time.domain(),
+      microphoneUID: nil, controlNow: control.read,
+      makeEngine: { first },
+      devices: catalog.read, permission: { .authorized })
+    defer { recorder.stop() }
+    try await recorder.start()
+    func status(_ revision: Int64) throws -> [String?] {
+      let value = try recorder.selectionStatus(
+        owner: "735027d4-a03e-43d3-830a-21e767dfaf88", revision: revision, requestRevision: 0)
+      return [value.mode, value.deviceUID, value.source, value.fallbackReason]
+    }
+    XCTAssertEqual(
+      try status(1), ["automatic", "first", "systemDefault", "mon_direct_recording"])
+    try recorder.selectInput("first")
+    XCTAssertEqual(try status(2), ["fixed", "first", "fixed", nil])
+    try recorder.selectInput(nil)
+    XCTAssertEqual(try status(3), ["automatic", "first", "pending", nil])
+    control.advance()
+    recorder.maintain()
+    XCTAssertEqual(
+      try status(4), ["automatic", "first", "systemDefault", "mon_direct_recording"])
   }
 
   func testInputChangeWithoutANotificationIsFoundWithinOneSecond() async throws {

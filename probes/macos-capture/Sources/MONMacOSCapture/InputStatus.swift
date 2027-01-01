@@ -18,7 +18,6 @@ enum MicrophoneInterruption: String, CaseIterable, Sendable {
 
 enum SystemInterruption: String, CaseIterable, Sendable {
   case streamStopped = "stream_stopped"
-  case applicationUnavailable = "application_unavailable"
   case acquisitionTimeout = "acquisition_timeout"
   case permissionUnavailable = "permission_unavailable"
   case restartFailed = "restart_failed"
