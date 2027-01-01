@@ -5,6 +5,7 @@ use crate::wav_receipt_maintenance::run;
 use mon_admission::Admission as AnalysisController;
 use mon_storage::test_support::wav_receipts::*;
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 use std::thread::JoinHandle;
 
 struct App {
@@ -42,6 +43,17 @@ impl App {
 
     fn housekeeping(&self, stopped: &impl Fn() -> bool) -> u64 {
         run(&self.storage, &self.analysis, &self.data, stopped, &|_| {}).unwrap()
+    }
+
+    /// 整理を1回行い、行とファイルを調べた会議を数える。
+    fn examined(&self) -> usize {
+        let before = examinations();
+        self.housekeeping(&|| false);
+        examinations() - before
+    }
+
+    fn retired(&self) -> BTreeSet<String> {
+        self.storage.retired_wav_receipt_meetings().unwrap()
     }
 
     fn reopen(self) -> Self {
@@ -116,6 +128,13 @@ impl App {
         )
         .unwrap();
     }
+}
+
+fn ids(captures: &[Capture]) -> BTreeSet<String> {
+    captures
+        .iter()
+        .map(|capture| capture.meeting_id.clone())
+        .collect()
 }
 
 fn left(captures: &[Capture]) -> Vec<usize> {
@@ -367,11 +386,78 @@ fn busy_meetings_and_pending_deletions_are_left_for_a_later_run() {
 
     assert_eq!(app.housekeeping(&|| false), 3);
     assert_eq!(left(&captures), [3, 3, 0]);
+    // 作業中と削除の保留中の会議は、済みにしない。
+    assert_eq!(app.retired(), ids(&captures[2..]));
 
     drop(working);
     let app = app.reopen();
     assert_eq!(app.housekeeping(&|| false), 3);
     assert_eq!(left(&captures), [0, 3, 0]);
+    let mut done = ids(&captures);
+    done.remove(&captures[1].meeting_id);
+    assert_eq!(app.retired(), done);
+}
+
+#[test]
+fn meetings_recorded_as_done_are_not_examined_again() {
+    for count in [1, 3] {
+        let app = App::new();
+        let captures = app.existing(count, 2);
+        assert_eq!(app.examined(), count);
+        assert_eq!(app.retired(), ids(&captures));
+        let app = app.reopen();
+        assert_eq!(app.examined(), 0);
+
+        // 保存の直後に整理できた録音は、次の起動で1回だけ調べる。
+        let saved = record(&app.storage, 2, 160);
+        save(&app.storage, &saved);
+        assert!(receipts(&saved.base).is_empty());
+        // 整理が途切れた録音は、次の起動で整理する。
+        let cut_short = record(&app.storage, 2, 160);
+        register_without_retirement(&app.storage, &cut_short);
+        let app = app.reopen();
+        assert_eq!(app.examined(), 2);
+        assert!(receipts(&cut_short.base).is_empty());
+        assert_eq!(app.retired().len(), count + 2);
+        assert_eq!(app.examined(), 0);
+
+        // 削除した会議は、次の起動で記録から外れる。
+        app.delete_meeting(&saved.meeting_id);
+        let app = app.reopen();
+        assert_eq!(app.examined(), 0);
+        assert_eq!(app.retired().len(), count + 1);
+        assert!(!app.retired().contains(&saved.meeting_id));
+    }
+}
+
+#[test]
+fn a_meeting_that_keeps_failing_does_not_keep_the_others_unrecorded() {
+    let app = App::new();
+    let captures = app.existing(2, 2);
+    std::fs::write(captures[0].base.join("wav-00000002.json"), b"{}").unwrap();
+
+    assert_eq!(app.examined(), 2);
+    assert_eq!(app.retired(), ids(&captures[1..]));
+    let app = app.reopen();
+    assert_eq!(app.examined(), 1);
+    assert_eq!(left(&captures), [2, 0]);
+}
+
+#[test]
+fn a_pass_stopped_midway_continues_with_the_remaining_meetings() {
+    let app = App::new();
+    let captures = app.existing(3, 2);
+
+    assert_eq!(
+        app.housekeeping(&|| receipts(&captures[0].base).is_empty()),
+        2
+    );
+    assert_eq!(app.retired(), ids(&captures[..1]));
+
+    let app = app.reopen();
+    assert_eq!(app.examined(), 2);
+    assert_eq!(left(&captures), [0, 0, 0]);
+    assert_eq!(app.retired(), ids(&captures));
 }
 
 #[test]
