@@ -4,7 +4,6 @@ import {useCallback,useEffect,useId,useRef,useState} from "react";
 import {checkedCaptureInputs,microphoneChoice,usableAutomaticMicrophone,usableMicrophone,type CaptureInputs} from "./capture-input-state";
 import {InfoPopover} from "./info-popover";
 import {IconButton} from "./action-icon";
-import {CaptureApplicationSelection,type useCaptureScope} from "./capture-applications";
 import type {MicrophoneSelectionStatus} from "./microphone-selection-state";
 import {usePlatform} from "./platform";
 
@@ -49,7 +48,16 @@ export function useCaptureInputs(enabled:boolean,meetingId:string|null){
   return {inputs:enabled?inputs:null,uid,mode,loading,error,select,reload:()=>setRetry(n=>n+1),refreshSelection,selected:enabled?mode==="automatic"?usableAutomaticMicrophone(inputs):usableMicrophone(inputs,uid):null};
 }
 
-export function CaptureInputSelection({control,scopeControl,locked}:{control:ReturnType<typeof useCaptureInputs>;scopeControl:ReturnType<typeof useCaptureScope>;locked:boolean}){
+// PC音声は常に全体を録音するので、選ぶ項目はなく、録音される範囲の説明だけを置く。
+function SystemAudioInput(){
+  return <section className="capture-system-audio" aria-label="PC音声の録音">
+    <div className="heading-with-info"><span className="capture-system-audio-title">PCの音声</span><InfoPopover label="PC音声の録音">PCで再生される音声をすべて録音します。通知音や他の動画・タブの音も含まれる場合があります。</InfoPopover></div>
+    <p className="capture-system-audio-description">PCで再生される音声をすべて録音します</p>
+    <p className="capture-input-hint">入力未確認</p>
+  </section>;
+}
+
+export function CaptureInputSelection({control,locked}:{control:ReturnType<typeof useCaptureInputs>;locked:boolean}){
   const windows=usePlatform()==="windows";
   const microphoneId=useId();
   const {inputs,uid,mode,loading,error}=control;
@@ -58,9 +66,9 @@ export function CaptureInputSelection({control,scopeControl,locked}:{control:Ret
   const permissionRequired=permission==="denied"||permission==="restricted";
   return <section className="capture-input-selection" aria-label="録音の入力準備">
     <div className="capture-microphone-selection">
-    <div className="card-head"><div className="heading-with-info"><label htmlFor={microphoneId}>マイク</label><InfoPopover label="録音するマイク">{mode==="automatic"?"自動では会議アプリの使用マイクを優先し、特定できなければOSの既定入力を使います。5秒テストではOSの既定入力を確認します。":"固定では指定したマイクだけを使います。"}入力確認には「5秒録音して確認」を使えます。機器一覧や権限の許可だけでは実際の音声入力は確認できません。権限が未確認の場合は録音開始時にOSの許可を確認します。</InfoPopover></div><IconButton type="button" className="small-secondary" icon="refresh" label="マイク一覧を再確認" disabled={locked||loading} onClick={control.reload}/></div>
+    <div className="card-head"><div className="heading-with-info"><label htmlFor={microphoneId}>マイク</label><InfoPopover label="録音するマイク">{mode==="automatic"?"自動ではOSの既定入力を使います。":"固定では指定したマイクだけを使います。"}入力確認には「5秒録音して確認」を使えます。機器一覧や権限の許可だけでは実際の音声入力は確認できません。権限が未確認の場合は録音開始時にOSの許可を確認します。</InfoPopover></div><IconButton type="button" className="small-secondary" icon="refresh" label="マイク一覧を再確認" disabled={locked||loading} onClick={control.reload}/></div>
     <select id={microphoneId} aria-label="録音するマイク" value={mode==="automatic"?"":uid} disabled={locked||loading||!inputs} onChange={e=>control.select(e.target.value)}>
-      <option value="">自動（会議アプリ / OSの既定）</option>
+      <option value="">自動（OSの既定）</option>
       {mode==="fixed"&&!present&&<option value={uid}>{uid?"選択したマイク（未接続）":"マイクを選択してください"}</option>}
       {inputs?.devices.map(d=><option key={d.uid} value={d.uid}>{d.name}{d.isDefault?"（OSの既定）":""}</option>)}
     </select>
@@ -70,7 +78,7 @@ export function CaptureInputSelection({control,scopeControl,locked}:{control:Ret
     {inputs&&!permissionRequired&&<p className="capture-input-hint">{permission==="authorized"?"入力未確認":"権限未確認 / 入力未確認"}</p>}
     <ErrorNotice scope="capture-inputs" type="CaptureInputSelection-operation" active={!!(error)}>{error}</ErrorNotice>
     </div>
-    <CaptureApplicationSelection control={scopeControl} locked={locked}/>
+    <SystemAudioInput/>
   </section>;
 }
 
@@ -80,11 +88,11 @@ export function ActiveMicrophoneSelection({control,locked,onSelect,status,pendin
   useEffect(()=>{if(reportedUID)refreshSelection();},[reportedUID,refreshSelection]);
   return <div className="active-microphone-selection">
     <label>録音するマイク<select aria-label="録音中のマイク" value={mode==="automatic"?"":uid} disabled={locked||loading||!inputs} onChange={event=>onSelect(event.target.value)}>
-      <option value="">自動（使用中のマイク／OSの既定入力）</option>
+      <option value="">自動（OSの既定）</option>
       {mode==="fixed"&&uid&&!inputs?.devices.some(device=>device.uid===uid)&&<option value={uid}>指定したマイク（未接続）</option>}
       {inputs?.devices.map(device=><option key={device.uid} value={device.uid}>{device.name}{device.isDefault?"（OSの既定）":""}</option>)}
     </select></label>
     <IconButton type="button" className="small-secondary" icon="refresh" label="マイク一覧を再確認" disabled={locked||loading} onClick={control.reload}/>
-    <span className="active-microphone-source" role="status">{pending?"切替の反映を確認中":status?`選択先: ${inputs?.devices.find(device=>device.uid===status.deviceUID)?.name??"接続状態を確認中"}（${{fixed:"固定",application:"会議アプリ",systemDefault:"OSの既定",pending:"確認中"}[status.source]}）`:"選択先を確認中"}</span>
+    <span className="active-microphone-source" role="status">{pending?"切替の反映を確認中":status?`選択先: ${inputs?.devices.find(device=>device.uid===status.deviceUID)?.name??"接続状態を確認中"}（${{fixed:"固定",systemDefault:"OSの既定",pending:"確認中"}[status.source]}）`:"選択先を確認中"}</span>
   </div>;
 }

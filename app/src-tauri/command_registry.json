@@ -2301,23 +2301,6 @@
       }
     },
     {
-      "name": "get_capture_applications",
-      "handler": "get_capture_applications",
-      "roles": [
-        "main"
-      ],
-      "access": "read",
-      "signature": {
-        "async": true,
-        "arguments": [],
-        "response": {
-          "type": "Result<capture_scope::Applications,mon_contracts::AppError>",
-          "ok": "capture_scope::Applications",
-          "error": "mon_contracts::AppError"
-        }
-      }
-    },
-    {
       "name": "start_recording",
       "handler": "start_recording",
       "roles": [
@@ -2338,12 +2321,6 @@
             "wireName": "microphoneUid",
             "type": "Option<String>",
             "optional": true
-          },
-          {
-            "name": "capture_scope",
-            "wireName": "captureScope",
-            "type": "capture_scope::CaptureScope",
-            "optional": false
           },
           {
             "name": "new_title",

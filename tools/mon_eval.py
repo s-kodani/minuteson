@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = ROOT / "evaluation" / "config.toml"
 ALLOWED_PLATFORMS = {"macos", "windows"}
 ALLOWED_SERVICES = {"meet", "zoom", "teams"}
-ALLOWED_CAPTURE_MODES = {"system", "application"}
+ALLOWED_CAPTURE_MODES = {"system"}
 ALLOWED_OUTPUTS = {"headset", "speaker"}
 ALLOWED_MINUTES_KINDS = {"decision", "todo", "open_issue", "topic", "summary"}
 
@@ -758,8 +758,8 @@ def validate_config(config: dict[str, Any], config_path: Path) -> tuple[list[str
             errors.append(f"missing required 16 GiB {required_platform} performance device")
         if not any(item.get("platform") == required_platform for item in scenarios):
             errors.append(f"missing {required_platform} recording scenario")
-    if len(scenarios) != 32:
-        errors.append(f"recording matrix must expand to 32 scenarios, got {len(scenarios)}")
+    if len(scenarios) != 16:
+        errors.append(f"recording matrix must expand to 16 scenarios, got {len(scenarios)}")
     stability = config.get("stability_scenarios", [])
     required_stability = {"four-hour-recording", "device-disconnect-reconnect", "forced-termination-recovery", "explicit-sleep-resume"}
     actual_stability = {item.get("id") for item in stability if isinstance(item, dict)}

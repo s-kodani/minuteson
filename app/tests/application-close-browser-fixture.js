@@ -25,9 +25,7 @@ const f = window.closeFixture = {
   startLost: false, startBeforeCommitFailure:false, cancelImportLost: false, cancelDataLost: false, finishLost: false, failRead: false,
   captureInputs:{schemaVersion:1,microphonePermission:"notDetermined",selectedMicrophoneUID:null,devices:[{uid:"built-in",name:"内蔵マイク",isDefault:true},{uid:"usb-123",name:"ヘッドセットのマイク",isDefault:false}]},
   failCaptureInputs:false,captureInputsDelay:0,holdCaptureInputs:false,pendingInputs:[],
-  microphoneSelection:null,recordingMicrophoneScope:null,
-  captureApplications:{schemaVersion:1,systemPermission:"unknown",applications:[{pid:123,bundleIdentifier:"com.example.browser",launchTimeUs:1791100000000001,name:"会議ブラウザ"},{pid:456,bundleIdentifier:"com.example.other",launchTimeUs:1791100000000002,name:"会議ブラウザ"}]},
-  failCaptureApplications:false,holdCaptureApplications:false,pendingApplications:[],mutateApplicationDuringFlush:false,mutateApplicationAtStart:false,
+  microphoneSelection:null,
   inputLevels:null,holdInputLevels:false,pendingInputLevels:[],failInputLevels:false,refreshInputLevels:false,
   writes:null,holdWrites:false,pendingWrites:[],failWrites:false,refreshWrites:false,
   inputStatus:null,holdInputStatus:false,pendingInputStatus:[],failInputStatus:false,refreshInputStatus:false,
@@ -70,7 +68,6 @@ registerPendingEdits(async () => {
     if (existing) { existing.title = "確認後に変更された会議"; existing.lockVersion++; }
     else data.meetings.push({ ...data.meetings[0], id, title: "確認後に作成された会議" });
   }
-  if(f.mutateApplicationDuringFlush){f.captureApplications.applications[0].launchTimeUs++;f.mutateApplicationDuringFlush=false;}
   f.mutateDuringFlush = null;
 });
 mockIPC(async (command, args) => {
@@ -104,8 +101,7 @@ mockIPC(async (command, args) => {
     if(f.captureTest||!["idle","error"].includes(f.recording.phase)||r.expectedImport.token!==f.importing.token||(!r.expectedImport.busy&&r.expectedImport.revision!==f.importing.revision))throw Error("模擬テスト開始条件変更");
     if(f.testAbsentStart)throw Error("模擬テスト受付結果不明");
     f.captureTest={schemaVersion:1,revision:1,runId:r.runId,phase:"preparing",busy:true,microphoneUid:r.microphoneUid,
-      microphoneName:f.captureInputs.devices.find(d=>d.uid===r.microphoneUid)?.name??null,captureScope:clone(r.captureScope),
-      applicationName:r.captureScope.mode==="application"?f.captureApplications.applications.find(a=>a.pid===r.captureScope.application.pid)?.name??null:null,
+      microphoneName:f.captureInputs.devices.find(d=>d.uid===r.microphoneUid)?.name??null,
       microphone:null,system:null,cleanupPending:false,errorMessage:null};
     if(f.importing.busy)await f.importChanged({phase:"cancelled",busy:false});
     if(f.testLost)throw Error("模擬テスト開始応答喪失");return clone(f.captureTest);
@@ -186,12 +182,6 @@ mockIPC(async (command, args) => {
     if(f.failCaptureInputs)throw Error("模擬マイク一覧取得失敗");
     return snapshot;
   }
-  if(command==="get_capture_applications"){
-    const snapshot=clone(f.captureApplications);
-    if(f.holdCaptureApplications)await new Promise(resolve=>f.pendingApplications.push(resolve));
-    if(f.failCaptureApplications)throw Error("模擬アプリ一覧取得失敗");
-    return snapshot;
-  }
   if (command === "get_audio_import") { if (f.failRead) throw Error("模擬終了対象読戻し失敗"); return clone(f.importing); }
   if (command === "get_application_close_activity") return {...clone(f.activity),recordingRecoveryBusy:!!f.activity.recordingRecoveryBusy||["scanning","running"].includes(f.recovery.phase)};
   if (command === "cancel_audio_import") {
@@ -215,7 +205,7 @@ mockIPC(async (command, args) => {
     const device=args.microphoneUid===null?f.captureInputs.devices.find(d=>d.isDefault):f.captureInputs.devices.find(d=>d.uid===args.microphoneUid);
     if(!device||["denied","restricted"].includes(f.captureInputs.microphonePermission))throw Error("模擬マイク対象変更");
     const automatic=args.microphoneUid===null,previous=f.microphoneSelection;
-    f.microphoneSelection={...previous,revision:previous.revision+1,requestRevision:previous.requestRevision+1,mode:automatic?"automatic":"fixed",deviceUID:device.uid,source:automatic?"systemDefault":"fixed",fallbackReason:automatic?(f.recordingMicrophoneScope?.mode==="application"?"application_input_unavailable":"mon_direct_recording"):null};
+    f.microphoneSelection={...previous,revision:previous.revision+1,requestRevision:previous.requestRevision+1,mode:automatic?"automatic":"fixed",deviceUID:device.uid,source:automatic?"systemDefault":"fixed",fallbackReason:automatic?"mon_direct_recording":null};
     return f.microphoneSelection.requestRevision;
   }
   if (command === "start_recording") {
@@ -226,9 +216,6 @@ mockIPC(async (command, args) => {
     if (!["idle", "error"].includes(f.recording.phase)||f.startBeforeCommitFailure) throw Error("模擬録音対象変更・受付前失敗");
     const microphone=args.microphoneUid===null?f.captureInputs.devices.find(d=>d.isDefault):f.captureInputs.devices.find(d=>d.uid===args.microphoneUid);
     if(!microphone||["denied","restricted"].includes(f.captureInputs.microphonePermission))throw Error("模擬マイク対象変更");
-    if(f.mutateApplicationAtStart){f.captureApplications.applications[0].launchTimeUs++;f.mutateApplicationAtStart=false;}
-    const scope=args.captureScope;
-    if(!scope||!(scope.mode==="system"&&scope.application===null||scope.mode==="application"&&scope.application&&f.captureApplications.applications.some(a=>a.pid===scope.application.pid&&a.bundleIdentifier===scope.application.bundleIdentifier&&a.launchTimeUs===scope.application.launchTimeUs)))throw Error("模擬アプリ対象変更・全体へ切り替えていません");
     if(args.newTitle!=null){
       if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(args.meetingId)||typeof args.newTitle!=="string"||!args.newTitle.trim()||Array.from(args.newTitle.trim()).length>200||data.meetings.some(m=>m.id===args.meetingId))throw Error("模擬新規会議受付拒否");
       const now=Date.now();data.meetings.push({id:args.meetingId,title:args.newTitle.trim(),lifecycle:"draft",sourceType:null,createdAt:now,updatedAt:now,lockVersion:0});
@@ -236,8 +223,7 @@ mockIPC(async (command, args) => {
     const meeting=data.meetings.find(m=>m.id===args.meetingId);
     if(!meeting||meeting.lifecycle!=="draft"||meeting.sourceType!=null)throw Error("模擬録音対象変更");
     f.recording = { ...f.recording, revision: f.recording.revision + 1, phase: "preparing", meetingId: args.meetingId, sessionId: crypto.randomUUID() };
-    f.recordingMicrophoneScope=clone(scope);
-    f.microphoneSelection={schemaVersion:1,ownerId:f.recording.sessionId,revision:1,requestRevision:0,mode:args.microphoneUid===null?"automatic":"fixed",deviceUID:microphone.uid,source:args.microphoneUid===null?"systemDefault":"fixed",fallbackReason:args.microphoneUid===null?(scope.mode==="application"?"application_input_unavailable":"mon_direct_recording"):null};
+    f.microphoneSelection={schemaVersion:1,ownerId:f.recording.sessionId,revision:1,requestRevision:0,mode:args.microphoneUid===null?"automatic":"fixed",deviceUID:microphone.uid,source:args.microphoneUid===null?"systemDefault":"fixed",fallbackReason:args.microphoneUid===null?"mon_direct_recording":null};
     await emit("session-changed", clone(f.recording));
     if (f.startLost) throw Error("模擬録音開始受付の応答喪失");
     return null;

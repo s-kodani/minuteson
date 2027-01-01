@@ -259,6 +259,12 @@ int main(){
     bluetooth_stop_wait_cannot_block_pc_audio_or_status();
     event_driven_capture_waits_on_the_engine_event();
     stalled_microphone_retries_keep_backoff_and_accepted_audio();
+    // Recording always takes the whole PC, so the former application options are unknown.
+    for(const wchar_t* option:{L"--mode",L"--pid",L"--application-identity",L"--list-capture-applications"}){
+      std::wstring program=L"helper",name=option,value=L"1";wchar_t* argv[]={program.data(),name.data(),value.data()};
+      std::string reason;try{product::parse(3,argv);}catch(const std::runtime_error& error){reason=error.what();}
+      require(reason=="unknown product capture argument","a removed capture argument was accepted");
+    }
     product::MicrophoneFlow flow(100);
     require(!flow.expired(3099)&&flow.expired(3100)&&!flow.received,"microphone first-packet deadline changed");
     flow.packet(3000);
@@ -307,7 +313,7 @@ int main(){
     require(outputs.size()==2&&outputs.at("keep").get()==retained&&rescued==7,"route change restarted a retained output or lost its old tail");
     require(operations==std::vector<std::string>{"retire","open"},"Bluetooth profiles were opened concurrently");
     constexpr auto owner="735027d4-a03e-43d3-830a-21e767dfaf88";
-    auto pending_fixed=product::microphone_selection_status(owner,2,1,"B","A",{"A","systemDefault","application_input_unavailable"},true);
+    auto pending_fixed=product::microphone_selection_status(owner,2,1,"B","A",{"A","systemDefault","mon_direct_recording"},true);
     require(pending_fixed["deviceUID"]=="B"&&pending_fixed["mode"]=="fixed"&&pending_fixed["source"]=="pending"&&pending_fixed["fallbackReason"].is_null(),"new fixed request was acknowledged with stale automatic selection");
     auto pending_automatic=product::microphone_selection_status(owner,3,2,"","A",{"A","fixed",""},true);
     require(pending_automatic["mode"]=="automatic"&&pending_automatic["source"]=="pending"&&pending_automatic["fallbackReason"].is_null(),"pending automatic selection reused a fixed source");

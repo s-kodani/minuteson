@@ -95,12 +95,12 @@ fn every_implementation_uses_the_shared_interruption_reasons() {
         shared("microphone"),
         "Swift"
     );
-    assert_eq!(swift_cases("SystemInterruption"), shared("system"), "Swift");
+    // application_unavailable は過去の記録を読むためだけに残し、どのヘルパーも書かない。
+    let mut written = shared("system");
+    assert!(written.remove("application_unavailable"));
+    assert_eq!(swift_cases("SystemInterruption"), written, "Swift");
     let windows = windows_reasons();
-    let all: BTreeSet<_> = shared("microphone")
-        .union(&shared("system"))
-        .cloned()
-        .collect();
+    let all: BTreeSet<_> = shared("microphone").union(&written).cloned().collect();
     let unknown: Vec<_> = windows.difference(&all).collect();
     assert!(unknown.is_empty(), "Windows: {unknown:?}");
     // 読み取りが空振りしていないこと。

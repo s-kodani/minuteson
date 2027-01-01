@@ -5,7 +5,6 @@ import {CommonModal} from "./common-modal";
 import {CaptureTestClient} from "./capture-test-client";
 import {InputLevelMeter,useCaptureTestLevels} from "./input-levels";
 import {CaptureTestAudio} from "./capture-test-audio";
-import type {CaptureScope} from "./capture-scope-state";
 import type {ConfirmationOutcome} from "./confirmation-state";
 import {stopCaptureTestPlayback} from "./playback-barrier";
 import {observeSnapshots} from "./snapshot-resource";
@@ -31,8 +30,8 @@ export function useCaptureTest(){
   },[client]);
   return {client,...view,blocked:client.blocked(),finish:()=>client.finish(stopCaptureTestPlayback)};
 }
-export function CaptureTestPanel({control,currentUid,currentScope,canStart,locked,onStart,onCancel,onFinish,operationError=""}:{
-  operationError?:string;control:ReturnType<typeof useCaptureTest>;currentUid:string;currentScope:CaptureScope|null;
+export function CaptureTestPanel({control,currentUid,canStart,locked,onStart,onCancel,onFinish,operationError=""}:{
+  operationError?:string;control:ReturnType<typeof useCaptureTest>;currentUid:string;
   canStart:boolean;locked:boolean;onStart:(source:HTMLElement)=>Promise<ConfirmationOutcome|undefined>;onCancel:()=>void;onFinish:()=>Promise<void>;
 }){
   const [open,setOpen]=useState(false);
@@ -56,7 +55,7 @@ export function CaptureTestPanel({control,currentUid,currentScope,canStart,locke
     }finally{requesting.current=false;}
   };
   const hasResult=!!run||!!control.pending||!!control.error||!!operationError;
-  const matches=!!run&&run.microphoneUid===currentUid&&JSON.stringify(run.captureScope)===JSON.stringify(currentScope);
+  const matches=!!run&&run.microphoneUid===currentUid;
   const levels=useCaptureTestLevels(run&&control.connected&&["preparing","recording"].includes(run.phase)?run.runId:null);
   const labels={preparing:"テストの入力を初期化しています",recording:"5秒のテスト音声を保存しています",checking:"停止後のテスト音声を検証しています",cancelling:"テストの停止完了を待っています",ready:"停止と音声の検証が完了しました",cancelled:"テストを取り消しました",error:"テストの状態を確認してください"};
   return <section className="capture-test-panel" aria-label="録音前の5秒テスト">
@@ -71,7 +70,7 @@ export function CaptureTestPanel({control,currentUid,currentScope,canStart,locke
     <button type="button" className="secondary" disabled={!canStart||locked||control.finishing||control.commandBusy||!!control.pending||!!run?.busy} onClick={event=>void start(event.currentTarget)}>{run?"もう一度5秒録音して確認":"5秒録音して確認"}</button>
     {run&&<>
       <p role="status">{run.phase==="ready"&&!run.microphone?"PC音声の検証が完了しました（マイク音声は未受信）":run.phase==="ready"&&!run.system?"マイク音声の検証が完了しました（PC音声は未受信）":labels[run.phase]}</p>
-      <p>テスト時のマイク: {run.microphoneName??"選択したマイク（確認中）"} ／PC音声: {run.captureScope.mode==="system"?"PCの再生音全体":run.applicationName??"選択したアプリ（確認中）"}</p>
+      <p>テスト時のマイク: {run.microphoneName??"選択したマイク（確認中）"} ／PC音声: PCの再生音全体</p>
       {!matches&&<p role="alert">現在の入力選択とは異なるテスト結果です。現在の入力の確認済み結果としては使いません。</p>}
       {run.busy&&<>
         <dl className="recording-track-status"><div><dt>マイク</dt><dd><InputLevelMeter label="テストのマイク" level={levels.microphone}/></dd></div><div><dt>PCの音声</dt><dd><InputLevelMeter label="テストのPC音声" level={levels.system}/></dd></div></dl>

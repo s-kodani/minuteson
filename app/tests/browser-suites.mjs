@@ -89,8 +89,6 @@ export const browserSuites = [
   ["recording-compact", null, "recording-compact-browser-check.js"],
   ["close", null, "application-close-browser-check.js"],
   ["microphone-input", null, "microphone-input-browser-check.js"],
-  ["capture-scope", "capture-scope-browser-fixture.tsx", "capture-scope-browser-check.js"],
-  ["application-scope", null, "application-scope-browser-check.js"],
   ["recording-preparation", null, "recording-preparation-browser-check.js"],
   ["input-levels", null, "input-level-browser-check.js"],
   ["recording-writes", null, "recording-write-browser-check.js"],
@@ -157,6 +155,5 @@ export const fixtureReadiness = {
   "model-download-browser-fixture.tsx": "modelDownloadFixture", "model-management-browser-fixture.tsx": "modelDownloadFixture",
   "audio-deletion-browser-fixture.js": "audioDeletionFixture", "theme-browser-fixture.js": "themeFixture",
   "toast-browser-fixture.tsx": "toastFixture",
-  "capture-scope-browser-fixture.tsx": "scopeFixture",
   "bulk-deletion-browser-fixture.js": "bulkFixtureReady",
 };

@@ -55,7 +55,4 @@ test("production recording and five-second tests select audio-only taps with no 
     assert.match(native,/\.arg\("--backend"\)\s*\.arg\((?:crate::recorder::)?capture_backend\(\)\)/);
     assert.doesNotMatch(native,/\.arg\("screencapturekit"\)/);
   }
-  const catalog=readFileSync(new URL("../../probes/macos-capture/Sources/MONMacOSCapture/CaptureApplications.swift",import.meta.url),"utf8");
-  assert.doesNotMatch(catalog,/CGPreflightScreenCaptureAccess|CGRequestScreenCaptureAccess/);
-  assert.match(catalog,/systemPermission: "unknown"/);
 });

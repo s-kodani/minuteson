@@ -103,7 +103,7 @@ struct CaptureSession {
     mic.holding_for_window=system.holding_for_window=s.test;
     if(!s.test)live_wav=std::make_shared<LiveWav>(s.output,s.owner,storage_pending,LiveWav::Hook{},qpc());
     mic.wav=std::make_unique<WavInput>(mic.path,0,1,live_wav);system.wav=std::make_unique<WavInput>(system.path,1,2,live_wav);
-    manifest=Json{{"schemaVersion",5},{"audioFormat","wav"},{"captureMode",s.mode},{"backend","wasapi"},{"targetPIDs",s.pid?Json::array({s.pid}):Json::array()},{"targetApplicationIdentity",nullptr},{"microphoneDeviceUID",s.uid.empty()?Json(nullptr):Json(s.uid)},{"recordingOwnerId",s.owner},{"inputDiagnosticsState","reported"},{"state","starting"},{"errors",Json::array()}, {"microphone",mic.track(0)}, {"system",system.track(0)}};
+    manifest=Json{{"schemaVersion",5},{"audioFormat","wav"},{"captureMode","system"},{"backend","wasapi"},{"targetPIDs",Json::array()},{"targetApplicationIdentity",nullptr},{"microphoneDeviceUID",s.uid.empty()?Json(nullptr):Json(s.uid)},{"recordingOwnerId",s.owner},{"inputDiagnosticsState","reported"},{"state","starting"},{"errors",Json::array()}, {"microphone",mic.track(0)}, {"system",system.track(0)}};
     if(live_wav){manifest["singleWav"]=live_wav->status();manifest["clockMappingSource"]="single_wav_v1";}
     manifest["consoleWindowPresent"]=GetConsoleWindow()!=nullptr;
     manifest["clockDiagnosticsFile"]="capture-clock.json";
@@ -117,13 +117,6 @@ struct CaptureSession {
     diagnostics("starting",nullptr);
     if(s.synthetic_startup_delay_ms)Sleep(s.synthetic_startup_delay_ms);
     Handle parent(OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION,FALSE,s.parent));if(!parent.value)throw std::runtime_error("capture parent unavailable");
-    Handle application_process(s.pid?OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION,FALSE,s.pid):INVALID_HANDLE_VALUE);
-    Json identity=nullptr;
-    if(s.pid){
-      identity=process_identity(s.pid,application_process.value);
-      if(Json::parse(s.identity)!=identity)throw std::runtime_error("capture application identity changed");
-    }
-    manifest["targetApplicationIdentity"]=identity;
     FILETIME wall;GetSystemTimePreciseAsFileTime(&wall);auto utc=(ticks(wall)-EPOCH)/10000;auto before=qpc();
     MicrophoneChoice choice{s.uid,"fixed",""};
     std::string selected=s.uid;
@@ -136,9 +129,6 @@ struct CaptureSession {
         // result is never allowed to restart a timed-out or stopped input.
         lane.check_preparation_timeout(now);
         if(!lane.preparation_schedule.cancelled){
-          if(!microphone&&s.pid&&!process_is_running(application_process.value)){
-            lane.acquisition_failed("application_unavailable",true,now);return;
-          }
           if(auto ready=lane.preparation->take()){
             if(microphone){
               choice=ready->choice;selected=choice.uid;
@@ -157,8 +147,8 @@ struct CaptureSession {
           if(error&&!lane.preparation_schedule.cancelled){
             try{std::rethrow_exception(error);}
             catch(const InputDataFault&){if(s.test)throw;lane.input_fault();}
-            catch(const InputFailure& failure){lane.acquisition_failed(failure.result==E_ACCESSDENIED?"permission_unavailable":microphone?"device_disconnected":s.pid?"application_unavailable":"restart_failed",failure.result==E_ACCESSDENIED||(!microphone&&s.pid),now);}
-            catch(...){lane.acquisition_failed(microphone?"device_disconnected":s.pid?"application_unavailable":"restart_failed",!microphone&&s.pid,now);}
+            catch(const InputFailure& failure){lane.acquisition_failed(failure.result==E_ACCESSDENIED?"permission_unavailable":microphone?"device_disconnected":"restart_failed",failure.result==E_ACCESSDENIED,now);}
+            catch(...){lane.acquisition_failed(microphone?"device_disconnected":"restart_failed",false,now);}
           }
           // Includes cleanup of a timed-out stream; never overlap activations.
           lane.binding.next_attempt=lane.preparation_schedule.retry_at;
@@ -169,7 +159,7 @@ struct CaptureSession {
       lane.preparation_schedule.begin(now);
       lane.binding.began();
       // Capture values only: a cancelled preparation can outlive this run.
-      lane.preparation=std::make_unique<NativePreparation>([microphone,uid=s.uid,pid=s.pid,identity](NativePreparation::Cancellation cancelled){return prepare_input(microphone,uid,pid,identity,cancelled);});
+      lane.preparation=std::make_unique<NativePreparation>([microphone,uid=s.uid](NativePreparation::Cancellation cancelled){return prepare_input(microphone,uid,cancelled);});
     };
     if(s.synthetic){if(selected.empty())selected="synthetic-microphone";choice={selected,s.uid.empty()?"systemDefault":"fixed",s.uid.empty()?"mon_direct_recording":""};mic.binding.connected();system.binding.connected();mic.preparation_schedule.initial_resolved=system.preparation_schedule.initial_resolved=true;}
     else{reconnect(mic,true);reconnect(system,false);}
@@ -202,17 +192,12 @@ struct CaptureSession {
       const auto poll_tick=GetTickCount64();
       const bool poll_files=poll_tick>=next_file_poll;
       if(poll_files){next_file_poll=poll_tick+250;if(fs::exists(s.output/L"stop.request"))break;}
-      // The verified handle remains bound to the original process after exit,
-      // even if Windows assigns its PID to a new process.
-      if(!s.synthetic&&s.pid&&system.started&&!process_is_running(application_process.value)){
-        system.detach("application_unavailable",true);
-      }
       if(s.synthetic){
         const auto packet=synthetic.next(start,qpc());
         synthetic_arrival=packet.arrival;
         if(packet.microphone_lost)mic.binding.lost("device_disconnected",s.scenario=="system-only");
         if(packet.microphone_connected)mic.binding.connected();
-        if(packet.system_lost)system.binding.lost("application_unavailable",true);
+        if(packet.system_lost)system.binding.lost("stream_stopped");
         if(packet.system_connected)system.binding.connected();
         std::vector<float> tone(packet.frames,0.125f);
         if(mic.binding.state=="connected")mic.append(tone.data(),packet.frames,packet.time,packet.position,packet.flags,packet.arrival);
@@ -257,7 +242,7 @@ struct CaptureSession {
         }
         if(s.uid.empty()&&mic.started&&!selection_preparation&&selection_schedule.may_start(selection_now)){
           selection_schedule.begin(selection_now);
-          selection_preparation=std::make_unique<SelectionPreparation>([uid=s.uid,pid=s.pid,identity](auto){return current_microphone_choice(uid,pid,identity);});
+          selection_preparation=std::make_unique<SelectionPreparation>([uid=s.uid](auto){return choose_microphone(uid);});
         }
         for(auto lane:{&mic,&system})if(lane->started){try{lane->pump(lane->pump_budget(qpc()));}catch(const InputDataFault&){if(s.test)throw;lane->input_fault();}catch(const InputFailure& error){lane->acquisition_failed(error.result==E_ACCESSDENIED?"permission_unavailable":lane==&mic?"device_disconnected":"stream_stopped");}}
         reconnect(mic,true);reconnect(system,false);

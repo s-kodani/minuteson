@@ -600,6 +600,58 @@ fn partial_recovery_sealed_prefix_registers_one_wav_without_fake_closure() {
     );
 }
 
+// Recording takes the whole PC now; one of a selected application that was
+// interrupted before it must stay recoverable.
+#[test]
+fn partial_recovery_saves_an_interrupted_recording_of_a_selected_application() {
+    let fixture = partial_fixture();
+    let identity = crate::capture_scope::ApplicationIdentity {
+        pid: 123,
+        bundle_identifier: "com.example.browser".into(),
+        launch_time_us: 1791100000000001,
+    };
+    let (stored, path) = (
+        fixture.storage.connection.lock().unwrap().query_row(
+            "SELECT capture_config_json FROM recording_sessions WHERE id=?1",
+            [&fixture.session.id],
+            |row| row.get::<_, String>(0),
+        ),
+        fixture.base.join("manifest.json"),
+    );
+    let mut config: Value = serde_json::from_str(&stored.unwrap()).unwrap();
+    let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    config["mode"] = json!("application");
+    config["target_pids"] = json!([identity.pid]);
+    config["target_application_identity"] = serde_json::to_value(&identity).unwrap();
+    manifest["captureMode"] = json!("application");
+    manifest["targetPIDs"] = json!([identity.pid]);
+    manifest["targetApplicationIdentity"] = config["target_application_identity"].clone();
+    write(&path, &serde_json::to_vec(&manifest).unwrap());
+    fixture
+        .storage
+        .connection
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE recording_sessions SET capture_mode='application',capture_config_json=?1 WHERE id=?2",
+            rusqlite::params![config.to_string(), fixture.session.id],
+        )
+        .unwrap();
+    let review = fixture
+        .storage
+        .review_partial_recording(&fixture.session.id)
+        .unwrap();
+    let result = fixture
+        .storage
+        .recover_partial_recording(&review, true)
+        .unwrap();
+    assert_eq!(result.state, "interrupted");
+    assert_eq!(result.duration_us, 5_000_000);
+    let document = published_document(&fixture.storage, &result.meeting_id);
+    assert_eq!(document["captureMode"], "application");
+    assert_eq!(document["targetPIDs"], json!([123]));
+}
+
 #[test]
 fn partial_recovery_requires_consent_and_closed_native_owner_without_writing_on_review() {
     let active = Fixture::new(1, 2000, false);

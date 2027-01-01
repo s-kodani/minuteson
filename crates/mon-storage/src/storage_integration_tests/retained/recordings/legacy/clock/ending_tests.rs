@@ -416,20 +416,15 @@ fn swift_generated_capture_ending_clock_recovery_preserves_sleep_gaps_and_actual
     let meeting = storage
         .create_meeting("synthetic sleep clock recovery")
         .unwrap();
-    let identity = crate::capture_scope::ApplicationIdentity {
-        pid: 321,
-        bundle_identifier: "com.example.confirmed".into(),
-        launch_time_us: 1_700_000_000_000_000,
-    };
     let session = storage
         .prepare_recording(
             &meeting.id,
             &RecordingConfig {
-                mode: "application".into(),
+                mode: "system".into(),
                 backend: "screencapturekit".into(),
-                target_pids: vec![identity.pid],
+                target_pids: vec![],
                 microphone_device_uid: None,
-                target_application_identity: Some(identity),
+                target_application_identity: None,
             },
             &uuid::Uuid::new_v4().to_string(),
         )

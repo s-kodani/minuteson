@@ -7,7 +7,7 @@ async (page, _capturePath, detailUI) => {
   const testDialog=()=>page.getByRole('dialog',{name:'録音前の入力確認',exact:true});
   const testButton=()=>workspace().locator('.capture-test-panel>button');
   const closeTest=()=>testDialog().getByRole('button',{name:'確認を閉じる',exact:true}).click();
-  const scope=()=>workspace().getByRole('combobox',{name:'PC音声の取得範囲',exact:true});
+  const systemAudio=()=>workspace().getByRole('region',{name:'PC音声の録音',exact:true});
   const capture=async name=>page.screenshot({path:`output/ui-compact-proposal/actual-${name}.png`});
   const fits=async(desktop=true)=>{
     const bounds=await workspace().evaluate(e=>{
@@ -34,17 +34,12 @@ async (page, _capturePath, detailUI) => {
   check(await workspace().getByRole('button',{name:'録音の詳細設定',exact:true}).count()===0,'duplicate settings trigger');
   for(const [width,height] of [[1280,720],[1366,768]])for(const theme of ['light','dark']){
     await page.setViewportSize({width,height});await page.evaluate(t=>document.documentElement.dataset.theme=t,theme);
-    await scope().selectOption('system');await fits();await capture(`new-${width}-${theme}`);
-    await scope().selectOption('application');
-    await page.waitForFunction(()=>{const e=document.querySelector('[aria-label="録音するアプリ"]');return e&&!e.disabled;});
-    if(await page.getByRole('combobox',{name:'録音するアプリ',exact:true}).inputValue()==='')check(await workspace().getByRole('button',{name:'録音を開始',exact:true}).isDisabled(),'unselected app allowed start');
-    const key=await page.evaluate(()=>{const a=window.closeFixture.captureApplications.applications[0];return JSON.stringify([a.pid,a.bundleIdentifier,a.launchTimeUs]);});
-    await page.getByRole('combobox',{name:'録音するアプリ',exact:true}).selectOption(key);
-    check(await workspace().getByRole('button',{name:'録音を開始',exact:true}).isEnabled(),'selected app cannot start');
-    await fits();await capture(`application-${width}-${theme}`);
+    check(await systemAudio().getByText('PCで再生される音声をすべて録音します',{exact:true}).isVisible(),'PC audio range not shown');
+    check(await workspace().getByRole('button',{name:'録音を開始',exact:true}).isEnabled(),'default preparation cannot start');
+    await fits();await capture(`new-${width}-${theme}`);
   }
-  results.push('whole-PC and selected-application preparation fit 1280×720 / 1366×768 in both themes without scrolling; explicit selection gates start');
-  await page.setViewportSize({width:1280,height:720});await scope().selectOption('system');
+  results.push('whole-PC preparation fits 1280×720 / 1366×768 in both themes without scrolling and states the recorded range');
+  await page.setViewportSize({width:1280,height:720});
   await testButton().click();
   const consent=page.getByRole('dialog',{name:'5秒の録音前テストを開始しますか？',exact:true});
   await consent.waitFor();check(await count('start_capture_test')===0,'test started before consent');
@@ -124,10 +119,8 @@ async (page, _capturePath, detailUI) => {
   results.push('narrow views retain all controls without horizontal overflow; end still requests native confirmation instead of stopping directly');
   await boot();await page.setViewportSize({width:360,height:640});
   await page.locator('#recording-title').fill('長い会議名'.repeat(30));
-  await scope().selectOption('application');
-  await page.waitForFunction(()=>!document.querySelector('[aria-label="録音するアプリ"]')?.disabled);
-  await fits(false);await capture('new-360-warning');
-  results.push('long title and unselected-app warning remain accessible in narrow preparation');
+  await fits(false);await capture('new-360-long-title');
+  results.push('long title remains accessible in narrow preparation');
   await page.setViewportSize({width:1280,height:720});
   for(const uncertain of [false,true]){
     await boot();

@@ -91,7 +91,6 @@ pub const COMMANDS: &[&str] = &[
     "get_application_close_activity",
     "capture_available",
     "get_capture_inputs",
-    "get_capture_applications",
     "start_recording",
     "select_recording_microphone",
     "get_recording_microphone_selection",

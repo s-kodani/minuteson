@@ -47,7 +47,7 @@ int main(){
     mon_capture_lifecycle(&state,5);require(mon_capture_lifecycle(&state,2)<0,"late success reactivated stopped input");
     const std::string devices="[{\"uid\":\"z\",\"name\":\"Zoom\"},{\"uid\":\"a\",\"name\":\"alpha\"}]";
     uint32_t order[128];
-    require(mon_capture_catalog_order(reinterpret_cast<const uint8_t*>(devices.data()),devices.size(),false,0,0,order,128)==2&&order[0]==1,"catalog order differs");
+    require(mon_capture_catalog_order(reinterpret_cast<const uint8_t*>(devices.data()),devices.size(),order,128)==2&&order[0]==1,"catalog order differs");
     std::cout<<"shared Rust capture ABI: commit, queue, requests, lifecycle and catalog contracts passed\n";
     return 0;
   }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}

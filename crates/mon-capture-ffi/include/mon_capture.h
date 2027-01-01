@@ -325,9 +325,6 @@ int32_t mon_capture_lifecycle(struct MonCaptureLifecycle *state, uint32_t action
 
 ptrdiff_t mon_capture_catalog_order(const uint8_t *ptr,
                                     size_t len,
-                                    bool applications,
-                                    uint32_t own,
-                                    uint32_t parent,
                                     uint32_t *output,
                                     size_t capacity);
 

@@ -298,7 +298,7 @@ python3 tools/mon_eval.py validate
 python3 tools/mon_eval.py list-scenarios
 ```
 
-既存キットは16GB端末・10話者・会議アプリ／録音範囲／機器の評価条件を保持しています。32GBの開発機や短い合成入力の結果を保証値へ転用しません。議事録の構造化項目・根拠IDの採点は旧評価器の入力契約であり、現行Markdown UIの必須機能ではありません。機械採点に必要な形式と、人間による内容確認を区別してください。
+既存キットは16GB端末・10話者・会議アプリ／機器の評価条件を保持しています。32GBの開発機や短い合成入力の結果を保証値へ転用しません。議事録の構造化項目・根拠IDの採点は旧評価器の入力契約であり、現行Markdown UIの必須機能ではありません。機械採点に必要な形式と、人間による内容確認を区別してください。
 
 文字起こしモデルの候補は、公開データ（FLEURS・AMI）と本物の常駐ワーカーで比べられます。手順は[文字起こしモデルの比較手順](../../.agents/skills/local-ai-integration/references/asr-model-comparison.md)、道具は`tools/mon_asr_eval.py`です。データと結果は`output/`などの`.gitignore`対象に置きます。
 

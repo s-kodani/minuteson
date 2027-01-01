@@ -10,10 +10,6 @@ fn request() -> Request {
     Request {
         run_id: uuid::Uuid::new_v4().to_string(),
         microphone_uid: "USB input/名前 with spaces".into(),
-        capture_scope: crate::capture_scope::CaptureScope {
-            mode: "system".into(),
-            application: None,
-        },
         expected_import: super::super::ImportExpectation {
             token: None,
             revision: 0,

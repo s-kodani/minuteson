@@ -26,7 +26,7 @@ struct PreparationSchedule {
 };
 
 // A native acquisition may outlive a timeout: cancelling the UI's interest
-// cannot cancel ActivateAudioInterfaceAsync. Keep its one worker and native
+// cannot cancel a native WASAPI activation. Keep its one worker and native
 // objects alive until the actual operation returns. Only an explicit take()
 // transfers ownership; rejected results are destroyed on the worker, with its
 // thread context still alive. No worker ever owns a Lane or an output file.
