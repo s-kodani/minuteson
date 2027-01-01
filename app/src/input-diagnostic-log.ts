@@ -1,7 +1,7 @@
 import {invoke} from "./ipc.ts";
 import type { CommandArgs } from "./generated/commands";
 
-export type InputReadStage="live-status"|"live-journal"|"live-journal-notice"|"live-levels"|"test-levels"|"archived-page"|"archived-rows"|"archived-validation"|"archived-window"|"archived-subscribe";
+export type InputReadStage="live-status"|"live-journal"|"live-journal-notice"|"live-levels"|"test-levels";
 export type InputDiagnosticKind="failed"|"stalled"|"hung"|"clock-reversed"|"recovered";
 
 /** Keep polling cheap: record changed failures and recovery, never every poll. */

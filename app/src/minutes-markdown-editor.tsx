@@ -25,6 +25,10 @@ export function MinutesMarkdownEditor({ meetingId, controller, durationUs, onPla
   const textarea=inputRef??ownInput;
   const alive=useRef(true);
   const liveController=useRef(controller);liveController.current=controller;
+  // While editing, the hidden preview keeps the body it last showed, so typing
+  // does not parse the document again. The first preview render takes the latest.
+  const previewText=useRef(state.text);
+  if(!editing)previewText.current=state.text;
   useLayoutEffect(()=>{
     alive.current=true;
     const update=()=>setState(controller.snapshot());
@@ -76,7 +80,7 @@ export function MinutesMarkdownEditor({ meetingId, controller, durationUs, onPla
           }
         }} />
       <article className="plain-minutes-document" hidden={editing} aria-label="議事録プレビュー">
-        <MinutesMarkdownPreview text={state.text} durationUs={durationUs} locked={navigationLocked} onPlay={onPlay} />
+        <MinutesMarkdownPreview text={previewText.current} durationUs={durationUs} locked={navigationLocked} onPlay={onPlay} />
       </article>
     </div>
     <ToastNotice scope={meetingId} type="plain-minutes-save" eventId={savedEvent} message={savedEvent?"議事録を保存しました":""} />

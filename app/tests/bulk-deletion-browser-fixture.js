@@ -1,5 +1,6 @@
 // Development-only IPC simulation for #341. No real meetings, audio or settings.
 import { mockIPC } from "./startup-ready-mocks.ts";
+import { emit } from "@tauri-apps/api/event";
 window.skipDataFixtureMain = true;
 const { dataSaveIPC } = await import("./data-save-browser-fixture.js");
 const f = window.dataFixture;
@@ -21,6 +22,10 @@ const b = window.bulkFixture = {
   // 会議ごとの模擬: unregistered | refuse | fail | unknown | attention | slow
   behavior: {}, audioDeletedIds: new Set([idOf("採用面接の振り返り")]), log: [], release: null,
   deleted: [], audioDeleted: [], idOf,
+  // 削除できるかの問い合わせ1回ごとの会議名。
+  checked: [],
+  // 裏の処理で会議が増えて、一覧が読み直される。
+  addMeeting: title => { f.meetings = [...f.meetings, make(title, "recorded", 8)]; return emit("background-cleanup-finished"); },
 };
 const scenario = new URLSearchParams(location.search).get("scenario") ?? "";
 if (scenario === "availability-fail") b.availabilityFail = true;
@@ -35,6 +40,7 @@ const preview = (kind, meetingId) => kind === "deletion"
 const start = (kind, patch) => f.changed({ ...idle, token: crypto.randomUUID(), kind, ...patch });
 mockIPC(async (command, args) => {
   if (command === "get_meeting_deletion_availability") {
+    b.checked.push(args.meetingIds.map(id => f.meetings.find(row => row.id === id).title));
     if (b.availabilityFail) throw Error("会議の状態を読み込めませんでした");
     return args.meetingIds.map(meetingId => {
       const blockers = f.meetingBlockers[meetingId] ?? [];

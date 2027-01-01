@@ -2,7 +2,6 @@
 // baselines, this uses the unwrapped native mock and production root gate.
 import "../src/style.css";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
-import { emit } from "@tauri-apps/api/event";
 window.isTauri = true; mockWindows(new URLSearchParams(location.search).get("window")??"main");
 const variant = new URLSearchParams(location.search).get("fixture") ?? "blocked";
 const productName = new URLSearchParams(location.search).get("productName") ?? "MinutesOn";
@@ -16,7 +15,6 @@ f.salvage = { phase: "idle", error: null, selection: { operationId: salvageId, s
 f.resetState = { operationId: null, busy: false, completed: false, message: "", error: null };
 if (variant === "reset-running") f.resetState = { operationId: salvageId, busy: true, completed: false, message: "旧データを退避しています", error: null };
 if (variant === "reset-stopped-empty") f.resetState = { operationId: salvageId, busy: false, completed: false, message: "", error: null };
-f.emitResidency = (event,payload) => emit(event,payload);
 if (variant.startsWith("windows")) {
   f.report.platform = "windows";
   if (variant === "windows") {

@@ -37,7 +37,7 @@ cargo test --workspace --exclude mon-desktop --locked --lib
 cargo fmt --all --check
 ```
 
-契約やモデルカタログを変更した場合は対応する生成コマンドを実行し、生成済みファイルの差分もレビューします。`--check`は生成物を更新しません。OS別の構築条件と検査範囲は[CI定義](../../.github/workflows/desktop-platform-build.yml)にあります。
+契約やモデルカタログを変更した場合は対応する生成コマンドを実行し、生成済みファイルの差分もレビューします。`--check`は生成物を更新しません。`mon_contracts.py --check`は、ネイティブが送るイベント名と画面が受けるイベント名の片方だけが変わっていないことも確かめます。名前を変数で渡す中継は、理由を添えて同じファイルの一覧に載せます。OS別の構築条件と検査範囲は[CI定義](../../.github/workflows/desktop-platform-build.yml)にあります。
 
 ## 単一WAV録音と旧音声の救出
 

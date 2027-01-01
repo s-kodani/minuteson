@@ -66,7 +66,12 @@ async (page, capturePath) => {
   check(await panel().getByRole("heading", { name: "生成された議事録", exact: true }).isVisible(), "configuration failure lost the saved preview");
   await page.screenshot({ path: capturePath("global-minutes-model.png") });
 
-  await page.goto("http://127.0.0.1:1420/?empty=1"); await open(); await configure("/synthetic/first-global.gguf");
+  // The first minutes model is applied while the tab is already open, as a background download does.
+  await page.goto("http://127.0.0.1:1420/?empty=1"); await page.waitForFunction(() => !!window.__mon);
+  await page.evaluate(() => { window.__mon.pref.payload.standard.modelPath = ""; });
+  await open(); await page.waitForFunction(() => window.__mon.plainReads.includes("get_minutes_preferences"));
+  check(await panel().getByRole("button", { name: "議事録を生成", exact: true }).isDisabled(), "generation is enabled without a minutes model");
+  await configure("/synthetic/first-global.gguf");
   await panel().getByRole("button", { name: "議事録を生成", exact: true }).click();
   await panel().getByRole("status").filter({ hasText: "議事録生成" }).waitFor();
   const [first] = await calls();

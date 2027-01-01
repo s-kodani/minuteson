@@ -14,13 +14,10 @@ pub(crate) use mon_recording::capture_test::{
 };
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
-fn publisher(app: &AppHandle) -> impl Fn(Snapshot) + '_ {
-    move |snapshot| {
-        let _ = app.emit("capture-test-changed", Some(snapshot));
-    }
-}
+/// The screen reads the test state by polling, so its changes are not announced.
+fn unannounced(_: Snapshot) {}
 pub(crate) fn initialize(app: &AppHandle, root: &std::path::Path) -> Result<(), String> {
     app.state::<CaptureTests>().configure_recovery(root)?;
     let handle = app.clone();
@@ -49,7 +46,6 @@ fn recover(app: &AppHandle, expected_revision: Option<u64>) -> Result<recovery::
         app.state::<CaptureTests>()
             .reconcile_recovery(expected_revision)
     })?;
-    let _ = app.emit("capture-test-recovery-changed", &result);
     if result.phase == "clear" {
         let _ = AnalysisController::kick(app);
     }
@@ -57,8 +53,7 @@ fn recover(app: &AppHandle, expected_revision: Option<u64>) -> Result<recovery::
 }
 pub(crate) fn start(app: &AppHandle, request: Request) -> Result<Snapshot, String> {
     RecorderController::with_transition(app, || {
-        let initial = app.state::<CaptureTests>().reserve(request.clone())?;
-        let _ = app.emit("capture-test-changed", Some(&initial));
+        app.state::<CaptureTests>().reserve(request.clone())?;
         // Record an owned terminal failure even when preflight rejects the
         // request. Losing its reply must not require resending start to
         // discover whether anything was accepted.
@@ -82,7 +77,7 @@ pub(crate) fn start(app: &AppHandle, request: Request) -> Result<Snapshot, Strin
                 .require(&app.state::<ImportController>().snapshot()?)
         })();
         if let Err(error) = admission {
-            publisher(app)(app.state::<CaptureTests>().reject(&request.run_id, error)?);
+            app.state::<CaptureTests>().reject(&request.run_id, error)?;
             return app
                 .state::<CaptureTests>()
                 .snapshot(Some(&request.run_id))?
@@ -94,7 +89,7 @@ pub(crate) fn start(app: &AppHandle, request: Request) -> Result<Snapshot, Strin
             .name("mon-capture-test".into())
             .spawn(move || worker(owner, request))
         {
-            publisher(app)(app.state::<CaptureTests>().reject(&id, error.to_string())?);
+            app.state::<CaptureTests>().reject(&id, error.to_string())?;
         }
         app.state::<CaptureTests>()
             .snapshot(Some(&id))?
@@ -109,7 +104,6 @@ fn worker(app: AppHandle, request: Request) {
         None => return,
     };
     let cancelled = || cancel.load(Ordering::Acquire);
-    let publish = publisher(&app);
     let mut priority = false;
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let session = RecorderController::with_transition(&app, || {
@@ -133,14 +127,14 @@ fn worker(app: AppHandle, request: Request) {
                 .find(|d| d.uid == request.microphone_uid)
                 .map(|d| d.name.clone());
             let binary = crate::recorder::probe_path(&app)?;
-            tests.launch(&request, &binary, microphone_name, &cancel, &publish)
+            tests.launch(&request, &binary, microphone_name, &cancel, &unannounced)
         })?;
-        tests.capture(&request, &session, &cancel, &publish)
+        tests.capture(&request, &session, &cancel, &unannounced)
     }))
     .unwrap_or_else(|_| Err("録音前テストの処理が停止しました".into()));
-    tests.release_helper(&id, &publish);
+    tests.release_helper(&id, &unannounced);
     let _ = RecorderController::with_transition(&app, || {
-        let updated = tests.finish(&id, result, &cancel).map(&publish);
+        let updated = tests.finish(&id, result, &cancel).map(|_| ());
         if priority {
             AnalysisController::recording_finished(&app);
         }
@@ -148,13 +142,12 @@ fn worker(app: AppHandle, request: Request) {
     });
 }
 pub(crate) fn cancel(app: &AppHandle, id: &str) -> Result<Snapshot, String> {
-    app.state::<CaptureTests>().cancel(id, &publisher(app))
+    app.state::<CaptureTests>().cancel(id, &unannounced)
 }
 pub(crate) fn discard(app: &AppHandle, id: &str) -> Result<(), String> {
     RecorderController::with_transition(app, || {
         app.state::<CaptureTests>()
             .discard(&app.state::<PlaybackStore>(), id)?;
-        let _ = app.emit("capture-test-changed", Option::<Snapshot>::None);
         Ok(())
     })
 }

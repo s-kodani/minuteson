@@ -28,7 +28,7 @@ async (page, capturePath = path => path, detailUI) => {
   }
   s.calls.push({command:name,args,label});
   if(name==="hide_recorder_panel"||name==="open_main_window"){check(label==="recorder","invalid mini window action");return null;}
-  if(name==="request_recording_confirmation"){if(["confirming","stopping"].includes(d.phase))return d;check(["main","recorder"].includes(label)&&["preparing","recording"].includes(s.recording.phase)&&(!args.quit||label==="main"),"invalid recording request");s.decision={...empty(),revision:d.revision+1,id:id(),phase:"confirming",sessionId:s.recording.sessionId,meetingId:s.recording.meetingId,meetingTitle:"合成会議",origin:label,preparing:s.recording.phase==="preparing",quitAfterSave:!!args.quit};s.presentations++;return s.decision;}
+  if(name==="request_recording_confirmation"){if(s.requestError)throw Error(s.requestError);if(["confirming","stopping"].includes(d.phase))return d;check(["main","recorder"].includes(label)&&["preparing","recording"].includes(s.recording.phase)&&(!args.quit||label==="main"),"invalid recording request");s.decision={...empty(),revision:d.revision+1,id:id(),phase:"confirming",sessionId:s.recording.sessionId,meetingId:s.recording.meetingId,meetingTitle:"合成会議",origin:label,preparing:s.recording.phase==="preparing",quitAfterSave:!!args.quit};s.presentations++;return s.decision;}
   if(name==="decide_recording_confirmation"){
    check(label==="recording-confirmation"&&args.id===d.id&&["confirming","failed"].includes(d.phase),"確認は既に確定しています");if(!args.stop){d.phase="cancelled";d.revision++;return d;}
    if(s.transitionAtStop){s.transitionAtStop=false;s.recording.phase="recording";s.recording.revision++;d.preparing=false;d.revision++;}
@@ -163,21 +163,24 @@ async (page, capturePath = path => path, detailUI) => {
 
   await reset();await clearClose();await requestQuit();await quitEnd().click();await page.evaluate(()=>window.recordingFixture.finish(true));await page.getByRole("alert").filter({hasText:"保存失敗"}).first().waitFor();check(await closed()===0,"failed recording save continued application closing");await dialog().waitFor({state:"hidden"});check(await closed()===0&&(await state()).recording.phase==="error","closing failed confirmation erased save failure or quit");
   results.push("recording quit retains saving failure and never continues closing after dismissal");
-  stage="native-close-request-error";await reset();await clearClose();
+  stage="request-error";await reset();await clearClose();
   const beforeRequestError=JSON.stringify((await state()).recording);
   const requestError="録音状態と保存結果を保持しています。新しい停止は送っていません: 合成確認ウィンドウの表示失敗";
-  await Promise.all([page,mini].map(p=>p.evaluate(message=>window.__TAURI_INTERNALS__.invoke("plugin:event|emit",{event:"recording-confirmation-request-error",payload:message}),requestError)));
+  await page.evaluate(requestError=>window.recordingFixture.configure({requestError}),requestError);
+  await mainStop().click();
   await page.getByRole("alert").filter({hasText:"合成確認ウィンドウ"}).first().waitFor();
+  await mini.getByRole("button",{name:"停止",exact:true}).click();
   // The main request error and the mini's shared notice settle independently.
   // Observe publication before retrying so a late relay cannot pass as recovery.
   await page.waitForFunction(async()=>((await window.recordingFixture.read()).operations.find(entry=>entry.source==="confirmation"))?.message?.includes("合成確認ウィンドウ"));
-  check(await mini.getByRole("button",{name:"録音パネルの説明を開く",exact:true}).count()===0&&await mini.locator(".mini-error").count()===0&&JSON.stringify((await state()).recording)===beforeRequestError&&!(await state()).calls.some(c=>c.command==="synthetic-stop")&&await closed()===0,"native close request error changed recording or was lost");
+  check(await mini.getByRole("button",{name:"録音パネルの説明を開く",exact:true}).count()===0&&await mini.locator(".mini-error").count()===0&&JSON.stringify((await state()).recording)===beforeRequestError&&!(await state()).calls.some(c=>c.command==="synthetic-stop")&&await closed()===0,"confirmation request error changed recording or was lost");
+  await page.evaluate(()=>window.recordingFixture.configure({requestError:null}));
   await mini.getByRole("button",{name:"停止",exact:true}).click();await dialog().waitFor();
   await page.waitForFunction(async()=>((await window.recordingFixture.read()).operations.find(entry=>entry.source==="confirmation"))?.message===null);
   await Promise.all([page,mini].map(target=>target.waitForFunction(message=>![...document.querySelectorAll('[role="alert"]')].some(element=>element.textContent?.includes(message)&&element.getClientRects().length),requestError)));
   await modal.keyboard.press("Escape");await dialog().waitFor({state:"hidden"});
   check(JSON.stringify((await state()).recording)===beforeRequestError&&!(await state()).calls.some(call=>call.command==="synthetic-stop")&&await closed()===0,"request error recovery changed recording or closed the app");
-  results.push("native close request failure preserves canonical recording and reaches the main UI while the mini stays icon-only; a new explicit decision clears stale request error without stopping");
+  results.push("a failed confirmation request preserves canonical recording and reaches the main UI while the mini stays icon-only; a new explicit decision clears stale request error without stopping");
 
   // Hiding a panel is independent of a shared stop decision. Exercise the
   // real close button while the other renderer owns the confirmation.
