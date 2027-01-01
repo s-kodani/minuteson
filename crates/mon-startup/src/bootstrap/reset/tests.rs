@@ -125,12 +125,18 @@ impl Fixture {
         .unwrap();
         for p in [
             root.join("meetings/old"),
+            root.join("inference-runtimes/old"),
             data.join("models/large"),
             data.join("model-downloads/partial"),
         ] {
             std::fs::create_dir_all(p).unwrap();
         }
         std::fs::write(root.join("meetings/old/audio.flac"), b"old audio").unwrap();
+        std::fs::write(
+            root.join("inference-runtimes/old/worker"),
+            b"RUNTIME MUST NOT BE COPIED",
+        )
+        .unwrap();
         std::fs::write(
             data.join("models/large/model.bin"),
             b"MODEL BODY MUST NOT BE COPIED",
@@ -165,6 +171,7 @@ impl Fixture {
         assert!(storage.list_meetings().unwrap().is_empty());
         assert!(!self.data.join("models/large/model.bin").exists());
         assert!(!self.data.join("model-downloads").exists());
+        assert!(!self.root.join("inference-runtimes").exists());
         assert!(self.root.join("existing.monbackup").is_file());
         assert_eq!(
             std::fs::read(self.data.join("logs/running.log")).unwrap(),
@@ -181,6 +188,7 @@ impl Fixture {
         );
         assert!(self.root.join("meetings/old/audio.flac").is_file());
         assert!(self.data.join("models/large/model.bin").is_file());
+        assert!(self.root.join("inference-runtimes/old/worker").is_file());
         assert!(!self.config.join(JOURNAL).exists());
     }
 }
@@ -201,6 +209,7 @@ fn explicit_reset_with_and_without_archive_excludes_model_payloads_even_with_ove
                     let p = item.unwrap().path();
                     let n = p.file_name().unwrap().to_str().unwrap();
                     assert!(!n.contains("models") && !n.contains("model-downloads"));
+                    assert!(!n.contains("inference-runtimes"));
                     if p.join("old/audio.flac").is_file() {
                         found_audio = true;
                     }

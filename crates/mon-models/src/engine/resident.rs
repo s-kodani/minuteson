@@ -401,7 +401,7 @@ impl Snapshot {
         source: impl FnOnce() -> Result<PathBuf, String>,
     ) -> Result<Fingerprint, String> {
         self.validate()?;
-        let cache = root.join("inference-runtimes");
+        let cache = root.join(mon_native::layout::INFERENCE_RUNTIMES);
         ensure_directory(&cache)?;
         let directory = cache.join(self.directory_name());
         ensure_directory(&directory)?;

@@ -123,7 +123,7 @@ impl<'a> Installed<'a> {
             keep: false,
             journal,
         };
-        let parent = root.join("meetings");
+        let parent = root.join(mon_native::layout::MEETINGS);
         match crate::native_fs::symlink_metadata(&parent) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 install.create_directory(parent.clone())?
@@ -142,7 +142,7 @@ impl<'a> Installed<'a> {
         }
         let voice_assets = crate::storage::voice::audio::assets(sealed.connection())?;
         if !voice_assets.is_empty() {
-            let parent = root.join("voices");
+            let parent = root.join(mon_native::layout::VOICES);
             match crate::native_fs::symlink_metadata(&parent) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                     install.create_directory(parent.clone())?

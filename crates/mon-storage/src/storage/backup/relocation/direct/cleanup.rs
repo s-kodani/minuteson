@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 
 const PLAN: &str = ".mon-source-cleanup.json";
 const DB: &str = "meetings.sqlite3";
-const WAL: &str = "meetings.sqlite3-wal";
+const WAL: &str = mon_native::layout::DATABASE_WAL;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]

@@ -5,6 +5,8 @@ mod audio_cleanup;
 mod audio_deletion;
 #[cfg(any(unix, windows))]
 mod automatic_deletion;
+#[cfg(any(target_os = "macos", windows))]
+mod data_reset;
 mod desktop_hooks;
 mod diarization;
 #[cfg(any(target_os = "macos", windows))]

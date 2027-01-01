@@ -536,7 +536,7 @@ impl Bootstrap {
                 birth_ns: 0,
             },
             initial_origin: Origin::Default,
-            models_root: app_data.join("models"),
+            models_root: app_data.join(mon_native::layout::MODELS),
             restored_models: None,
             invalid_salvage_journal: None,
             state: Mutex::new(State {

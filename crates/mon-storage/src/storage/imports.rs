@@ -221,16 +221,18 @@ impl Storage {
         Uuid::parse_str(&import.id).map_err(|e| e.to_string())?;
         Uuid::parse_str(&import.meeting_id).map_err(|e| e.to_string())?;
         let path = self.managed_path(
-            &PathBuf::from("meetings")
+            &PathBuf::from(mon_native::layout::MEETINGS)
                 .join(&import.meeting_id)
                 .join("imports")
                 .join(&import.id),
         )?;
         for parent in [
-            self.root.join("meetings"),
-            self.root.join("meetings").join(&import.meeting_id),
+            self.root.join(mon_native::layout::MEETINGS),
             self.root
-                .join("meetings")
+                .join(mon_native::layout::MEETINGS)
+                .join(&import.meeting_id),
+            self.root
+                .join(mon_native::layout::MEETINGS)
                 .join(&import.meeting_id)
                 .join("imports"),
             path.clone(),

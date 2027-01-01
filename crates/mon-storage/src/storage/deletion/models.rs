@@ -665,8 +665,9 @@ fn verify_metadata_tree(
 }
 fn validate_root(storage: &Storage, root: &Path, package: &str) -> Result<(), String> {
     if !uuid::Uuid::parse_str(package).is_ok_and(|id| id.to_string() == package)
-        || root.file_name() != Some(std::ffi::OsStr::new("models"))
-        || (root.starts_with(storage.root()) && root != storage.root().join("models"))
+        || root.file_name() != Some(std::ffi::OsStr::new(mon_native::layout::MODELS))
+        || (root.starts_with(storage.root())
+            && root != storage.root().join(mon_native::layout::MODELS))
         || storage.root().starts_with(root)
     {
         return Err("モデル削除の管理領域・対象IDが不正です".into());

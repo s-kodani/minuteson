@@ -366,7 +366,7 @@ impl Storage {
     pub(super) fn has_single_wav(&self, session: &RecordingSession) -> Result<bool, String> {
         let base = self
             .root
-            .join("meetings")
+            .join(mon_native::layout::MEETINGS)
             .join(&session.meeting_id)
             .join("audio")
             .join(&session.id);

@@ -112,7 +112,7 @@ pub(crate) async fn start_model_download(
                     by_app: lease.cancelled(),
                 };
                 crate::job_history::model_stage(history_operation_id.as_deref(), &recipe.manifest.model_name, false, stopped, || {
-                    let root = app.path().app_data_dir().map_err(|e| e.to_string())?.join("model-downloads");
+                    let root = app.path().app_data_dir().map_err(|e| e.to_string())?.join(mon_native::layout::MODEL_DOWNLOADS);
                     // 同梱素材から取り出すファイルがあるのは Windows だけ。
                     let bundled = app.path().resource_dir().map_err(|e| e.to_string())?
                         .join("windows-runtime");
@@ -176,7 +176,7 @@ pub(crate) async fn get_model_download_catalog(
                     .path()
                     .app_data_dir()
                     .map_err(|e| e.to_string())?
-                    .join("model-downloads");
+                    .join(mon_native::layout::MODEL_DOWNLOADS);
                 json(crate::model_download::catalog::catalog(&root, &|| {
                     cancelled()
                 })?)
@@ -209,7 +209,7 @@ pub(crate) async fn read_model_download(
                     .path()
                     .app_data_dir()
                     .map_err(|e| e.to_string())?
-                    .join("model-downloads");
+                    .join(mon_native::layout::MODEL_DOWNLOADS);
                 json(crate::model_download::readback(
                     &root,
                     &download_id,
@@ -250,7 +250,7 @@ pub(crate) async fn place_downloaded_model(
                 json(crate::model_download::place_with_progress(
                     &app.state::<Storage>(),
                     app.state::<Storage>().native_models_root()?,
-                    &root.join("model-downloads"),
+                    &root.join(mon_native::layout::MODEL_DOWNLOADS),
                     &download_id,
                     &expected_recipe_hash,
                     &package,

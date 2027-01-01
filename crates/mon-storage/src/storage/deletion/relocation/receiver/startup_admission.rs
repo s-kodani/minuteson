@@ -594,9 +594,17 @@ fn inspection_database_inner(
     use std::os::unix::ffi::OsStrExt;
     anchor.verify()?;
     let root = anchor.directory_ref()?;
-    let wal = root.optional_kind("meetings.sqlite3-wal")?.is_some();
-    let shm = root.optional_kind("meetings.sqlite3-shm")?.is_some();
-    if root.optional_kind("meetings.sqlite3-journal")?.is_some() || (!wal && shm) {
+    let wal = root
+        .optional_kind(mon_native::layout::DATABASE_WAL)?
+        .is_some();
+    let shm = root
+        .optional_kind(mon_native::layout::DATABASE_SHM)?
+        .is_some();
+    if root
+        .optional_kind(mon_native::layout::DATABASE_JOURNAL)?
+        .is_some()
+        || (!wal && shm)
+    {
         return Err(
             "削除履歴の読取前にDB制御ファイルの回復確認が必要です。元のファイルを保持します".into(),
         );
@@ -606,8 +614,8 @@ fn inspection_database_inner(
     let mut files = Vec::new();
     for name in [
         "meetings.sqlite3",
-        "meetings.sqlite3-wal",
-        "meetings.sqlite3-shm",
+        mon_native::layout::DATABASE_WAL,
+        mon_native::layout::DATABASE_SHM,
     ] {
         if owned_root.optional_kind(name)?.is_some() {
             let file = owned_root.regular(name)?;
@@ -625,7 +633,7 @@ fn inspection_database_inner(
     // 読み書きで開くとSQLiteがWALを作る。`-shm` と同じように、先に台帳へ登録して
     // 作り、途中で終了しても次の起動で写しを回収できるようにする。
     if let Some(snapshot) = snapshot.as_ref().filter(|_| force_copy && !wal) {
-        snapshot.create_file("meetings.sqlite3-wal")?;
+        snapshot.create_file(mon_native::layout::DATABASE_WAL)?;
     }
     let reading_root = match &snapshot {
         Some(snapshot) => snapshot.path().canonicalize().map_err(|e| e.to_string())?,
@@ -692,10 +700,13 @@ fn private_wal_snapshot(
         );
     }
     for (name, source, proof) in files {
-        if name == "meetings.sqlite3-shm" {
+        if name == mon_native::layout::DATABASE_SHM {
             continue;
         }
-        if !matches!(name.as_str(), "meetings.sqlite3" | "meetings.sqlite3-wal") {
+        if !matches!(
+            name.as_str(),
+            "meetings.sqlite3" | mon_native::layout::DATABASE_WAL
+        ) {
             return Err("読取用コピーへ未知の制御ファイルを採用しません".into());
         }
         root.verify_file(name, source)?;
@@ -741,7 +752,7 @@ fn private_wal_snapshot(
     // SQLite may rebuild the WAL index, but only inside the owned copy. Record
     // its empty inode before SQLite can write any shared-memory payload.
     snapshot
-        .create_file("meetings.sqlite3-shm")?
+        .create_file(mon_native::layout::DATABASE_SHM)?
         .sync_all()
         .map_err(|e| e.to_string())?;
     #[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]

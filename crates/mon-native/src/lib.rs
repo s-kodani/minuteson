@@ -8,6 +8,7 @@ pub mod file_verification;
 pub mod fs;
 mod hash;
 pub mod identity;
+pub mod layout;
 pub mod process;
 pub mod publication;
 pub mod root_lease;

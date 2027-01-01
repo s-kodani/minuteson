@@ -691,9 +691,9 @@ impl RootAnchor {
         // external DB or journal while initializing its WAL settings.
         for name in [
             "meetings.sqlite3",
-            "meetings.sqlite3-wal",
-            "meetings.sqlite3-shm",
-            "meetings.sqlite3-journal",
+            mon_native::layout::DATABASE_WAL,
+            mon_native::layout::DATABASE_SHM,
+            mon_native::layout::DATABASE_JOURNAL,
         ] {
             root.optional_regular(name)?;
         }

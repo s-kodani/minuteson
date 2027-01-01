@@ -45,7 +45,7 @@ fn target(path: &Path) -> Option<Target> {
 /// and `<models>/<package>/model.gguf`.
 fn weight(path: &Path) -> Option<(&Path, String)> {
     let package = path.ancestors().find(|folder| {
-        folder.parent().and_then(Path::file_name) == Some(OsStr::new("models"))
+        folder.parent().and_then(Path::file_name) == Some(OsStr::new(mon_native::layout::MODELS))
             && folder
                 .file_name()
                 .and_then(OsStr::to_str)
@@ -90,7 +90,7 @@ mod tests {
             .path()
             .canonicalize()
             .unwrap()
-            .join("models")
+            .join(mon_native::layout::MODELS)
             .join(PACKAGE);
         let path = package.join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();

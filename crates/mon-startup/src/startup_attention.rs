@@ -804,8 +804,8 @@ mod tests {
             let controls = || {
                 [
                     "meetings.sqlite3",
-                    "meetings.sqlite3-wal",
-                    "meetings.sqlite3-shm",
+                    mon_native::layout::DATABASE_WAL,
+                    mon_native::layout::DATABASE_SHM,
                     ".mon-scratch.sqlite3",
                 ]
                 .map(|name| match std::fs::read(selected.join(name)) {
@@ -816,7 +816,7 @@ mod tests {
             };
             let original = controls();
             let record = std::fs::read(config.join("bootstrap.json")).unwrap();
-            let cache = config.join(".mon-read-cache");
+            let cache = config.join(mon_native::layout::READ_CACHE);
             let foreign = base.join("foreign");
             std::fs::create_dir(&foreign).unwrap();
             let foreign_payload = foreign.join("keep");

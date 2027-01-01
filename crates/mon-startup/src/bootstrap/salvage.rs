@@ -11,9 +11,9 @@ mod source_cleanup;
 const JOURNAL: &str = ".salvage-operation.json";
 const CONTROL: [&str; 4] = [
     "meetings.sqlite3",
-    "meetings.sqlite3-wal",
-    "meetings.sqlite3-shm",
-    "meetings.sqlite3-journal",
+    mon_native::layout::DATABASE_WAL,
+    mon_native::layout::DATABASE_SHM,
+    mon_native::layout::DATABASE_JOURNAL,
 ];
 const OP_LIMIT: u64 = 128 * 1024;
 const PLAN_LIMIT: u64 = 512 * 1024 * 1024;
@@ -725,7 +725,7 @@ impl CommittedSelection {
             .as_ref()
             .ok_or("確定済み復元先の所有記録がありません")?;
         if loaded.record.current.path != build.path.join("data")
-            || models.models != build.path.join("models")
+            || models.models != build.path.join(mon_native::layout::MODELS)
         {
             return Err("起動設定と確定済み復元先が一致しません".into());
         }
@@ -1123,7 +1123,7 @@ impl Session {
         let scratch = JournalAdmission::directory(&self.admission.scratch, "復元計画がありません")?;
         scratch.verify()?;
         let root = build.path.join("data");
-        let models = build.path.join("models");
+        let models = build.path.join(mon_native::layout::MODELS);
         reset::create_directory(&root)?;
         reset::create_directory(&models)?;
         let result = match salvage::build(&plan, &scratch.path, &root, &models, cancelled) {

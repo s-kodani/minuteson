@@ -113,7 +113,8 @@ impl Journal {
             || self.source.directory_scope
             || self.keeper.directory_scope
             || !Path::new(&self.models_root).is_absolute()
-            || Path::new(&self.models_root).file_name() != Some(std::ffi::OsStr::new("models"))
+            || Path::new(&self.models_root).file_name()
+                != Some(std::ffi::OsStr::new(mon_native::layout::MODELS))
             || (self.source.record.package_id == self.keeper.record.package_id) != self.retired()
             || record_identity(&self.source) != record_identity(&self.keeper)
             || record_identity(&self.source).is_none()

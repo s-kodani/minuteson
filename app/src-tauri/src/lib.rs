@@ -321,7 +321,7 @@ pub fn run() {
                     return Ok(());
                 }
             };
-            job_history::initialize(app.handle(), root.join("job-history"));
+            job_history::initialize(app.handle(), root.join(mon_native::layout::JOB_HISTORY));
             change_events::watch_runtime(app.handle());
             #[cfg(any(target_os = "macos", windows))]
             {
