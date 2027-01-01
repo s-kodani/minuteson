@@ -78,7 +78,7 @@ enum CaptureCore {
       indices.withUnsafeMutableBufferPointer { output in
         mon_capture_catalog_order(
           input.bindMemory(to: UInt8.self).baseAddress, input.count,
-          false, 0, 0, output.baseAddress, output.count)
+          output.baseAddress, output.count)
       }
     }
     guard count >= 0 else {
