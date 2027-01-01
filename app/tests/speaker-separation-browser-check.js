@@ -144,7 +144,7 @@ async page => {
   await separate().click();
   const redo = dialog("話者分離をやり直す");
   await redo.getByRole("button", { name: "置き換えて実行", exact: true }).waitFor();
-  check((await redo.textContent()).includes("話者名は新しい話者に引き継ぎません"), "replacement effect is not explained");
+  check((await redo.textContent()).includes("置き換わるもの自動で割り当てた話者と、その話者名"), "replacement effect is not explained");
   await page.keyboard.press("Escape");
   await redo.waitFor({ state: "hidden" });
   await redoItem("文字起こしを再生成");
