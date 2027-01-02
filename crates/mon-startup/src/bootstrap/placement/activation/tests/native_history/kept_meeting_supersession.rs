@@ -6,9 +6,12 @@ use crate::storage::deletion::relocation::receiver::{
 };
 
 fn purge(storage: &Storage, meeting: &str) {
-    let mut p =
-        operations::Prepared::fresh(storage, meeting, &crate::test_support::never_cancelled)
-            .unwrap();
+    let mut p = operations::Prepared::fresh_directory(
+        storage,
+        meeting,
+        &crate::test_support::never_cancelled,
+    )
+    .unwrap();
     let lease = Admission::default()
         .begin_data_maintenance(false, false, &crate::test_support::never_cancelled)
         .unwrap();

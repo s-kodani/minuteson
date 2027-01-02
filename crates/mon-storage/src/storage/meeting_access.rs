@@ -78,6 +78,22 @@ impl Storage {
             .map_err(|_| "DBロックを取得できません")?;
         self.begin_meeting_work_locked(&db, meeting, kind, job)
     }
+    /// 利用者が会議を直接書き換える操作の入口。データは SQLite の側の拒否でも守られるが、
+    /// その文は画面に出せないので、止めている理由をここで返す。
+    pub(super) fn require_meeting_writable(
+        &self,
+        db: &Connection,
+        meeting: &str,
+    ) -> Result<(), String> {
+        self.require_data_writable()?;
+        if self.maintenance.load(std::sync::atomic::Ordering::Acquire) {
+            return Err("保存領域の切替・保守が進行中です".into());
+        }
+        if reserved(db, meeting)? {
+            return Err("この会議は削除の確認・処理中です".into());
+        }
+        Ok(())
+    }
     pub(super) fn begin_meeting_work_locked(
         &self,
         db: &Connection,
@@ -85,15 +101,7 @@ impl Storage {
         kind: &str,
         job: Option<&str>,
     ) -> Result<MeetingWork, String> {
-        self.require_data_writable()?;
-        if self.maintenance.load(std::sync::atomic::Ordering::Acquire)
-            || self.retired.load(std::sync::atomic::Ordering::Acquire)
-        {
-            return Err("保存領域の切替・保守が進行中です".into());
-        }
-        if reserved(db, meeting)? {
-            return Err("この会議は削除の確認・処理中です".into());
-        }
+        self.require_meeting_writable(db, meeting)?;
         let exists: bool = db
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM meetings WHERE id=?1)",

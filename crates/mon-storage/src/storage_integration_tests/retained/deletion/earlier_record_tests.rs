@@ -127,12 +127,8 @@ fn startup(storage: &Storage, models: Option<&Path>) -> Vec<String> {
 
 // ---- meeting deletion ----
 
-fn interrupted_meeting(f: &MeetingFixture, directory: bool, at: &str) -> String {
-    let mut p = if directory {
-        operations::Prepared::fresh_directory(&f.storage, &f.meeting, &|| false).unwrap()
-    } else {
-        f.prepared()
-    };
+fn interrupted_meeting(f: &MeetingFixture, at: &str) -> String {
+    let mut p = f.prepared();
     let preview = p.preview();
     // The rows are already deleted: only the database purge remains.
     let rows_deleted = at == "rowsDeleted";
@@ -185,7 +181,8 @@ fn finish_meeting(storage: &Storage, operation: &str) -> Result<(), String> {
     .map(|_| ())
 }
 
-fn meeting_deletions_are_finished(directory: bool) {
+#[test]
+fn earlier_version_meeting_folder_deletions_are_finished_at_startup_and_by_hand() {
     for at in [
         "delete_scope_fixed",
         "armed",
@@ -195,10 +192,10 @@ fn meeting_deletions_are_finished(directory: bool) {
         "completed",
     ] {
         for resume in RESUMES {
-            let case = format!("{directory} {at} {resume:?}");
+            let case = format!("{at} {resume:?}");
             let mut f = MeetingFixture::new();
             let writing = earlier_format::writing();
-            let operation = interrupted_meeting(&f, directory, at);
+            let operation = interrupted_meeting(&f, at);
             drop(writing);
             let recorded = text(
                 &f.storage,
@@ -211,10 +208,6 @@ fn meeting_deletions_are_finished(directory: bool) {
                 assert!(progress.contains(CHANGE_TIME), "{case}: {progress}");
             }
             reopen(&mut f.storage);
-            // An unstarted request for individual files is only kept by the
-            // automatic cleanup; carrying it out needs the user.
-            let kept =
-                !directory && at == "delete_scope_fixed" && matches!(resume, Resume::Startup);
             match resume {
                 Resume::Startup => {
                     assert_eq!(startup(&f.storage, None), Vec::<String>::new(), "{case}")
@@ -222,10 +215,9 @@ fn meeting_deletions_are_finished(directory: bool) {
                 Resume::Manual => finish_meeting(&f.storage, &operation)
                     .unwrap_or_else(|error| panic!("{case}: {error}")),
             }
-            assert_eq!(f.audio.exists(), kept, "{case}");
-            assert_eq!(
-                f.storage.get_meeting(&f.meeting).unwrap().is_some(),
-                kept,
+            assert!(!f.audio.exists(), "{case}");
+            assert!(
+                f.storage.get_meeting(&f.meeting).unwrap().is_none(),
                 "{case}"
             );
             f.unaffected();
@@ -239,16 +231,6 @@ fn meeting_deletions_are_finished(directory: bool) {
             }
         }
     }
-}
-
-#[test]
-fn earlier_version_meeting_folder_deletions_are_finished_at_startup_and_by_hand() {
-    meeting_deletions_are_finished(true);
-}
-
-#[test]
-fn earlier_version_meeting_file_deletions_are_finished_at_startup_and_by_hand() {
-    meeting_deletions_are_finished(false);
 }
 
 /// Only the change time itself, where the earlier version wrote it, is accepted.
@@ -283,7 +265,7 @@ fn altered_records_of_an_earlier_version_are_still_rejected() {
     for (name, alter) in alterations {
         let mut f = MeetingFixture::new();
         let writing = earlier_format::writing();
-        let operation = interrupted_meeting(&f, true, "armed");
+        let operation = interrupted_meeting(&f, "armed");
         drop(writing);
         let saved = saved_progress(&f.storage, &operation);
         let altered = alter(&saved);
@@ -391,7 +373,7 @@ fn update_from_schema_44(storage: &mut Storage) {
 
 /// Interrupted while the database still had the schema 44 definition, with the
 /// change time (the version before #362) or without it (the one after).
-fn schema_44_meeting_deletions_are_finished(directory: bool, change_time: bool) {
+fn schema_44_meeting_deletions_are_finished(change_time: bool) {
     for at in [
         "delete_scope_fixed",
         "armed",
@@ -401,11 +383,11 @@ fn schema_44_meeting_deletions_are_finished(directory: bool, change_time: bool) 
         "completed",
     ] {
         for resume in RESUMES {
-            let case = format!("{directory} {change_time} {at} {resume:?}");
+            let case = format!("{change_time} {at} {resume:?}");
             let mut f = MeetingFixture::new();
             stopped_flow(&f);
             let writing = change_time.then(earlier_format::writing);
-            let operation = interrupted_meeting(&f, directory, at);
+            let operation = interrupted_meeting(&f, at);
             drop(writing);
             let recorded = text(
                 &f.storage,
@@ -427,8 +409,6 @@ fn schema_44_meeting_deletions_are_finished(directory: bool, change_time: bool) 
                     "{case}"
                 );
             }
-            let kept =
-                !directory && at == "delete_scope_fixed" && matches!(resume, Resume::Startup);
             match resume {
                 Resume::Startup => {
                     assert_eq!(startup(&f.storage, None), Vec::<String>::new(), "{case}")
@@ -436,28 +416,21 @@ fn schema_44_meeting_deletions_are_finished(directory: bool, change_time: bool) 
                 Resume::Manual => finish_meeting(&f.storage, &operation)
                     .unwrap_or_else(|error| panic!("{case}: {error}")),
             }
-            assert_eq!(f.audio.exists(), kept, "{case}");
-            assert_eq!(
-                f.storage.get_meeting(&f.meeting).unwrap().is_some(),
-                kept,
+            assert!(!f.audio.exists(), "{case}");
+            assert!(
+                f.storage.get_meeting(&f.meeting).unwrap().is_none(),
                 "{case}"
             );
             f.unaffected();
             reopen(&mut f.storage);
             assert!(!f.storage.data_write_blocked(), "{case}");
             assert_eq!(startup(&f.storage, None), Vec::<String>::new(), "{case}");
-            // An unstarted request that was kept leaves the meeting usable;
-            // a finished deletion removes its flow with it.
-            assert_eq!(
-                flow_row(&f.storage, &f.meeting),
-                kept.then(|| consented.clone()).flatten(),
-                "{case}"
-            );
-            assert_eq!(
+            // A finished deletion removes its flow with it.
+            assert_eq!(flow_row(&f.storage, &f.meeting), None, "{case}");
+            assert!(
                 f.storage
                     .begin_meeting_work(&f.meeting, "job", None)
-                    .is_ok(),
-                kept,
+                    .is_err(),
                 "{case}"
             );
         }
@@ -466,22 +439,12 @@ fn schema_44_meeting_deletions_are_finished(directory: bool, change_time: bool) 
 
 #[test]
 fn schema_44_meeting_folder_deletions_are_finished_after_the_update() {
-    schema_44_meeting_deletions_are_finished(true, false);
-}
-
-#[test]
-fn schema_44_meeting_file_deletions_are_finished_after_the_update() {
-    schema_44_meeting_deletions_are_finished(false, false);
+    schema_44_meeting_deletions_are_finished(false);
 }
 
 #[test]
 fn schema_44_meeting_folder_deletions_with_change_time_are_finished_after_the_update() {
-    schema_44_meeting_deletions_are_finished(true, true);
-}
-
-#[test]
-fn schema_44_meeting_file_deletions_with_change_time_are_finished_after_the_update() {
-    schema_44_meeting_deletions_are_finished(false, true);
+    schema_44_meeting_deletions_are_finished(true);
 }
 
 // ---- audio-only deletion ----
@@ -687,7 +650,7 @@ fn progress_rewritten_after_the_update_does_not_carry_the_change_time() {
     // Meeting folder
     let mut f = MeetingFixture::new();
     let writing = earlier_format::writing();
-    let operation = interrupted_meeting(&f, true, "armed");
+    let operation = interrupted_meeting(&f, "armed");
     drop(writing);
     reopen(&mut f.storage);
     let progress = rewritten_progress(&f.storage, &operation, |stop| {

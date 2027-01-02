@@ -252,11 +252,9 @@ impl Intent {
         })
     }
     pub(super) fn validate(&self, db: &Connection) -> Result<(), String> {
-        #[cfg(not(any(test, feature = "test-support")))]
         self.require_directory_scope()?;
         self.validate_observation_format(db)
     }
-    #[cfg(any(test, not(feature = "test-support")))]
     fn require_directory_scope(&self) -> Result<(), String> {
         if !self.file_header.directory_scope() {
             return Err("会議の削除記録は現行のフォルダー確認形式が必要です".into());
@@ -449,12 +447,7 @@ impl Prepared {
         if super::fence::other_pending(db, Some(&self.operation))? {
             return Err("別の未完了保存領域操作があります".into());
         }
-        let capture = if self.manifest.directory_scope() {
-            Census::capture_directory_locked
-        } else {
-            Census::capture_locked
-        };
-        let current = capture(
+        let current = Census::capture_directory_locked(
             storage,
             db,
             &self.intent.scope.meeting_id,
@@ -839,7 +832,8 @@ mod observation_tests {
     #[test]
     fn audio_observations_validate_without_admitting_whole_meeting_deletion() {
         let fixture = super::super::audio::tests::Fixture::new();
-        let census = Census::capture(&fixture.storage, &fixture.meeting, &|| false).unwrap();
+        let census =
+            Census::capture_audio_unlocked(&fixture.storage, &fixture.meeting, &|| false).unwrap();
         let manifest = census.manifest();
         let scope = census.scope();
         let rows = manifest
@@ -850,10 +844,8 @@ mod observation_tests {
             .unwrap();
         let intent = Intent::from_parts(scope, manifest, &rows).unwrap();
         let db = fixture.storage.connection.lock().unwrap();
-        // Exercise the production guard explicitly: legacy meeting fixtures
-        // intentionally bypass it under cfg(test), which hid this regression.
         assert_eq!(
-            intent.require_directory_scope().unwrap_err(),
+            intent.validate(&db).unwrap_err(),
             "会議の削除記録は現行のフォルダー確認形式が必要です"
         );
         validate_observations(&db, scope, manifest).unwrap();
@@ -861,5 +853,70 @@ mod observation_tests {
         changed.database_scope_hash = "0".repeat(64);
         assert!(validate_observations(&db, scope, &changed).is_err());
         assert!(fixture.path.is_file());
+    }
+
+    /// 会議の削除を、フォルダーではなくファイルを1件ずつ確かめる形式で保存した記録。
+    /// 製品の版が書いたことはない。どの段階の記録でも、対象に触れずに拒否する。
+    #[test]
+    fn saved_file_by_file_meeting_request_is_refused_at_every_stage() {
+        use super::super::operations;
+        let f = operations::test_support::Fixture::new();
+        let never = crate::storage::test_support::never_cancelled;
+        let census = Census::capture_audio_unlocked(&f.storage, &f.meeting, &never).unwrap();
+        let rows = census
+            .manifest()
+            .entries
+            .iter()
+            .map(PathRow::from_entry)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(rows.len(), 3);
+        let json = encode(&Intent::from_census(&census, &rows).unwrap(), MAX_INTENT).unwrap();
+        for stage in [
+            "prepared",
+            "recovered",
+            "installing",
+            "cleanup",
+            "completed",
+        ] {
+            let operation = uuid::Uuid::new_v4().to_string();
+            {
+                let db = f.storage.connection.lock().unwrap();
+                db.execute("INSERT INTO maintenance_operations(id,meeting_id,kind,state,target_manifest_json,target_hash,consent_at,progress_json,created_at,updated_at) VALUES(?1,?2,'delete_meeting','prepared',?3,?4,1,?5,1,1)",params![operation,f.meeting,json,hash(json.as_bytes()),INITIAL_PROGRESS]).unwrap();
+                for row in &rows {
+                    db.execute("INSERT INTO maintenance_paths(operation_id,relative_path,kind,size_bytes,content_hash,identity_json,identity_hash) VALUES(?1,?2,?3,?4,?5,?6,?7)",params![operation,row.path,row.kind,row.size,row.content_hash,row.observation,row.observation_hash]).unwrap();
+                }
+                let (progress, mode) = match stage {
+                    "prepared" => (INITIAL_PROGRESS, ReadMode::Prepared),
+                    "recovered" => (KEPT_PROGRESS, ReadMode::Kept),
+                    "installing" => ("{}", ReadMode::Removing),
+                    _ => ("{}", ReadMode::Database),
+                };
+                db.execute(
+                    "UPDATE maintenance_operations SET state=?2,progress_json=?3 WHERE id=?1",
+                    params![operation, stage, progress],
+                )
+                .unwrap();
+                assert_eq!(
+                    read_state(&db, &operation, mode, &never).unwrap_err(),
+                    "会議の削除記録は現行のフォルダー確認形式が必要です",
+                    "{stage}"
+                );
+            }
+            assert!(
+                operations::Prepared::pending(&f.storage, &operation, &never).is_err(),
+                "{stage}"
+            );
+            assert_eq!(std::fs::read(&f.audio).unwrap(), b"TARGET");
+            f.storage
+                .connection
+                .lock()
+                .unwrap()
+                .execute(
+                    "UPDATE maintenance_operations SET state='completed' WHERE id=?1",
+                    [&operation],
+                )
+                .unwrap();
+        }
     }
 }

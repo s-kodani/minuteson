@@ -831,18 +831,6 @@ pub(super) fn checkpoint(db: &Connection) -> Result<(), String> {
     Ok(())
 }
 
-// Writing a larger terminal receipt after the first VACUUM can release an old
-// overflow page. Reclaim it without changing the receipt or any consent.
-pub(super) fn compact_receipt_pages(db: &Connection) -> Result<(), String> {
-    let pages: i64 = db
-        .query_row("PRAGMA freelist_count", [], |r| r.get(0))
-        .map_err(|e| e.to_string())?;
-    if pages > 0 {
-        db.execute_batch("VACUUM").map_err(|e| e.to_string())?;
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod history_tests;
 #[cfg(all(test, any(unix, windows)))]

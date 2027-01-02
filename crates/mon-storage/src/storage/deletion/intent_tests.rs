@@ -1,7 +1,10 @@
 use super::{files::Census, intent::*};
 use crate::storage::Storage;
 use rusqlite::{config::DbConfig, params};
-use std::{cell::Cell, path::PathBuf};
+use std::{
+    cell::Cell,
+    path::{Path, PathBuf},
+};
 
 struct Fixture {
     storage: Storage,
@@ -36,7 +39,7 @@ impl Fixture {
         }
     }
     fn census(&self) -> Census {
-        Census::capture(
+        Census::capture_directory(
             &self.storage,
             &self.meeting,
             &crate::storage::test_support::never_cancelled,
@@ -89,6 +92,18 @@ impl Fixture {
         conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, true)
             .unwrap();
     }
+}
+/// 会議のフォルダーを、同じ名前と同じ内容の別のフォルダーに置き換える。
+/// フォルダー単位の確認では、これが確認した後の変化になる。
+fn replace_folder(root: &Path, meeting: &str, retained: &Path) {
+    let folder = root.join("meetings").join(meeting);
+    std::fs::rename(&folder, retained).unwrap();
+    std::fs::create_dir_all(folder.join("audio")).unwrap();
+    std::fs::copy(
+        retained.join("audio/source.flac"),
+        folder.join("audio/source.flac"),
+    )
+    .unwrap();
 }
 fn asset(storage: &Storage, meeting: &str, leaf: &str, bytes: &[u8]) -> PathBuf {
     let path = storage.root().join("meetings").join(meeting).join(leaf);
@@ -167,110 +182,6 @@ fn deletion_intent_roundtrips_observations_without_payload_or_other_meeting_targ
 }
 
 #[test]
-fn deletion_intent_uses_separate_paths_for_census_larger_than_small_intent_limit() {
-    let f = Fixture::new();
-    for index in 0..150 {
-        asset(
-            &f.storage,
-            &f.meeting,
-            &format!("many/file-{index:03}.flac"),
-            b"small audio",
-        );
-    }
-    let census = f.census();
-    assert!(census.encode().unwrap().len() > 65536);
-    let p = prepare(
-        &f.storage,
-        &f.operation,
-        &census,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    assert_eq!(p.manifest().entries.len(), 154);
-    assert_eq!(f.counts(), (1, 154));
-    read(
-        &f.storage,
-        &f.operation,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap()
-    .verify_live(&f.storage, &crate::storage::test_support::never_cancelled)
-    .unwrap();
-    f.untouched();
-}
-
-#[test]
-fn deletion_intent_keeps_missing_changed_unknown_and_producer_hints_distinct() {
-    let f = Fixture::new();
-    let missing = asset(
-        &f.storage,
-        &f.meeting,
-        "audio/missing.flac",
-        b"missing audio",
-    );
-    std::fs::remove_file(&missing).unwrap();
-    std::fs::write(&f.file, b"CHANGED SOURCE").unwrap();
-    std::fs::write(f.file.parent().unwrap().join("foreign.bin"), b"UNKNOWN").unwrap();
-    let job = uuid::Uuid::new_v4().to_string();
-    f.storage.connection.lock().unwrap().execute("INSERT INTO processing_jobs(id,meeting_id,kind,state,operation_id,input_hash,profile_snapshot_json,parameters_json,spec_hash,created_at,updated_at) VALUES(?1,?2,'minutes_generation','failed',?1,?3,'{}','{\"generation\":{\"schemaVersion\":9}}',?3,1,1)",params![job,f.meeting,"a".repeat(64)]).unwrap();
-    let dir = f
-        .storage
-        .root()
-        .join("meetings")
-        .join(&f.meeting)
-        .join("analysis")
-        .join(job)
-        .join(format!("unit-0-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("prompt.txt"), b"PRIVATE FULL PROMPT").unwrap();
-    let census = f.census();
-    assert_eq!(
-        (
-            census.summary().unwrap().missing,
-            census.summary().unwrap().changed,
-            census.summary().unwrap().unknown,
-            census.summary().unwrap().unregistered_with_hint
-        ),
-        (1, 1, 1, 1)
-    );
-    let p = prepare(
-        &f.storage,
-        &f.operation,
-        &census,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    let loaded = read(
-        &f.storage,
-        &f.operation,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    assert_eq!(loaded.manifest(), p.manifest());
-    assert_eq!(loaded.manifest(), census.manifest());
-    loaded
-        .verify_live(&f.storage, &crate::storage::test_support::never_cancelled)
-        .unwrap();
-    assert!(loaded
-        .manifest()
-        .entries
-        .iter()
-        .any(|e| e.path.ends_with("foreign.bin")
-            && e.stage_hint.is_none()
-            && e.registered.is_none()));
-    assert!(loaded
-        .manifest()
-        .entries
-        .iter()
-        .any(|e| e.path.ends_with("missing.flac") && e.proof.is_none() && e.sha256.is_none()));
-    assert_eq!(
-        std::fs::read(dir.join("prompt.txt")).unwrap(),
-        b"PRIVATE FULL PROMPT"
-    );
-    assert!(!missing.exists());
-}
-
-#[test]
 fn deletion_intent_same_operation_retries_keep_timestamp_and_reject_other_census_or_id() {
     let f = Fixture::new();
     let census = f.census();
@@ -289,8 +200,8 @@ fn deletion_intent_same_operation_retries_keep_timestamp_and_reject_other_census
     )
     .unwrap();
     assert_eq!(again.consent_at(), first.consent_at());
-    assert_eq!(f.counts(), (1, 3));
-    let other = Census::capture(
+    assert_eq!(f.counts(), (1, 1));
+    let other = Census::capture_directory(
         &f.storage,
         &f.other,
         &crate::storage::test_support::never_cancelled,
@@ -323,12 +234,12 @@ fn deletion_intent_same_operation_retries_keep_timestamp_and_reject_other_census
         &crate::storage::test_support::never_cancelled
     )
     .is_err());
-    assert_eq!(f.counts(), (1, 3));
+    assert_eq!(f.counts(), (1, 1));
     f.untouched();
 }
 
 #[test]
-fn deletion_intent_stale_file_or_database_confirmation_writes_no_intent() {
+fn deletion_intent_stale_folder_or_database_confirmation_writes_no_intent() {
     for database in [false, true] {
         let f = Fixture::new();
         let census = f.census();
@@ -338,7 +249,11 @@ fn deletion_intent_stale_file_or_database_confirmation_writes_no_intent() {
                 .rename_meeting(&f.meeting, "changed meeting", m.lock_version)
                 .unwrap();
         } else {
-            std::fs::write(f.file.parent().unwrap().join("new.bin"), b"NEW").unwrap();
+            replace_folder(
+                f.storage.root(),
+                &f.meeting,
+                &f.base.path().join("retained"),
+            );
         }
         assert!(prepare(
             &f.storage,
@@ -457,9 +372,10 @@ fn deletion_consent_commit_fences_writes_and_backup_only_after_success() {
 }
 
 #[test]
-fn deletion_intent_file_change_during_path_persistence_rolls_back_not_adopts() {
+fn deletion_intent_folder_replacement_during_path_persistence_rolls_back_not_adopts() {
     let f = Fixture::new();
     let census = f.census();
+    let retained = f.base.path().join("retained");
     let changed = Cell::new(false);
     assert!(prepare_observed(
         &f.storage,
@@ -468,16 +384,17 @@ fn deletion_intent_file_change_during_path_persistence_rolls_back_not_adopts() {
         &crate::storage::test_support::never_cancelled,
         &|phase| {
             if phase == "pathStored" && !changed.replace(true) {
-                std::fs::write(f.file.parent().unwrap().join("late.bin"), b"LATE UNKNOWN").unwrap();
+                replace_folder(f.storage.root(), &f.meeting, &retained);
             }
         }
     )
     .is_err());
+    assert!(changed.get());
     assert_eq!(f.counts(), (0, 0));
     f.untouched();
     assert_eq!(
-        std::fs::read(f.file.parent().unwrap().join("late.bin")).unwrap(),
-        b"LATE UNKNOWN"
+        std::fs::read(retained.join("audio/source.flac")).unwrap(),
+        b"PRIVATE AUDIO PAYLOAD"
     );
 }
 
@@ -503,9 +420,10 @@ fn deletion_intent_cold_read_preserves_original_census_and_requires_live_reverif
     loaded
         .verify_live(&storage, &crate::storage::test_support::never_cancelled)
         .unwrap();
-    // A cold read is useful for review even when the live file changed. It
-    // must not silently replace the originally consented SHA or identity.
-    std::fs::write(&file, b"CHANGED AFTER REOPEN").unwrap();
+    // A cold read is useful for review even when the live folder was replaced.
+    // It must not silently replace the originally consented identity.
+    let retained = f.base.path().join("retained");
+    replace_folder(storage.root(), &f.meeting, &retained);
     let stale = read(
         &storage,
         &operation,
@@ -516,17 +434,19 @@ fn deletion_intent_cold_read_preserves_original_census_and_requires_live_reverif
     assert!(stale
         .verify_live(&storage, &crate::storage::test_support::never_cancelled)
         .is_err());
-    assert_eq!(std::fs::read(file).unwrap(), b"CHANGED AFTER REOPEN");
+    for kept in [file, retained.join("audio/source.flac")] {
+        assert_eq!(std::fs::read(kept).unwrap(), b"PRIVATE AUDIO PAYLOAD");
+    }
 }
 
 #[test]
 fn deletion_intent_saved_rows_reject_missing_extra_hash_content_identity_and_path_tampering() {
     for sql in [
-        "INSERT INTO maintenance_paths SELECT operation_id,relative_path||'-extra',kind,size_bytes,content_hash,identity_json,identity_hash FROM maintenance_paths WHERE operation_id=?1 AND kind='file'",
-        "DELETE FROM maintenance_paths WHERE operation_id=?1 AND kind='file'",
-        "UPDATE maintenance_paths SET relative_path=relative_path||'-changed' WHERE operation_id=?1 AND kind='file'",
-        "UPDATE maintenance_paths SET size_bytes=size_bytes+1 WHERE operation_id=?1 AND kind='file'",
-        "UPDATE maintenance_paths SET content_hash=printf('%064d',0) WHERE operation_id=?1 AND kind='file'",
+        "INSERT INTO maintenance_paths SELECT operation_id,relative_path||'-extra',kind,size_bytes,content_hash,identity_json,identity_hash FROM maintenance_paths WHERE operation_id=?1 AND kind='directory'",
+        "DELETE FROM maintenance_paths WHERE operation_id=?1 AND kind='directory'",
+        "UPDATE maintenance_paths SET relative_path=relative_path||'-changed' WHERE operation_id=?1 AND kind='directory'",
+        "UPDATE maintenance_paths SET kind='shared_directory' WHERE operation_id=?1",
+        "UPDATE maintenance_paths SET kind='file',size_bytes=1,content_hash=printf('%064d',0) WHERE operation_id=?1",
         "UPDATE maintenance_paths SET identity_hash=printf('%064d',0) WHERE operation_id=?1",
         "UPDATE maintenance_paths SET identity_json='{}' WHERE operation_id=?1",
         "UPDATE maintenance_paths SET identity_json=NULL,identity_hash=NULL WHERE operation_id=?1",
@@ -553,7 +473,7 @@ fn deletion_intent_existing_sql_guards_keep_confirmation_and_paths_immutable() {
         "UPDATE maintenance_operations SET consent_at=consent_at+1 WHERE id=?1",
         "UPDATE maintenance_operations SET target_hash=printf('%064d',0) WHERE id=?1",
         "DELETE FROM maintenance_operations WHERE id=?1",
-        "UPDATE maintenance_paths SET content_hash=printf('%064d',0) WHERE operation_id=?1 AND kind='file'",
+        "UPDATE maintenance_paths SET kind='shared_directory' WHERE operation_id=?1",
         "UPDATE maintenance_paths SET identity_json='{}',identity_hash=printf('%064d',0) WHERE operation_id=?1",
         "DELETE FROM maintenance_paths WHERE operation_id=?1",
     ] { assert!(db.execute(sql,params![f.operation]).is_err(),"{sql}"); }
@@ -598,7 +518,7 @@ fn deletion_intent_root_replacement_or_active_work_never_persists_a_new_confirma
 #[test]
 fn deletion_intent_draft_without_files_keeps_zero_path_manifest_durable() {
     let f = Fixture::new();
-    let census = Census::capture(
+    let census = Census::capture_directory(
         &f.storage,
         &f.other,
         &crate::storage::test_support::never_cancelled,
@@ -816,7 +736,7 @@ fn deletion_intent_sigkill_during_paths_before_commit_and_after_commit_is_atomic
             .unwrap()
             .starts_with(base.path().canonicalize().unwrap()));
         let storage = Storage::open(root).unwrap();
-        let census = Census::capture_locked(
+        let census = Census::capture_directory_locked(
             &storage,
             &storage.connection.lock().unwrap(),
             &meeting,

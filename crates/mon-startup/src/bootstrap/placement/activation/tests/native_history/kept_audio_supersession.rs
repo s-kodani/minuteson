@@ -43,9 +43,12 @@ fn keep_new(storage: &Storage, original: &str) -> String {
     id
 }
 fn purge(storage: &Storage, meeting: &str) -> String {
-    let mut prepared =
-        operations::Prepared::fresh(storage, meeting, &crate::test_support::never_cancelled)
-            .unwrap();
+    let mut prepared = operations::Prepared::fresh_directory(
+        storage,
+        meeting,
+        &crate::test_support::never_cancelled,
+    )
+    .unwrap();
     let id = prepared.preview().operation_id.clone();
     let lease = Admission::default()
         .begin_data_maintenance(false, false, &crate::test_support::never_cancelled)

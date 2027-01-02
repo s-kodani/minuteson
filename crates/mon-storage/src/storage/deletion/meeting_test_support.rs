@@ -41,7 +41,7 @@ impl Fixture {
         }
     }
     pub fn prepared(&self) -> Prepared {
-        Prepared::fresh(
+        Prepared::fresh_directory(
             &self.storage,
             &self.meeting,
             &crate::storage::test_support::never_cancelled,

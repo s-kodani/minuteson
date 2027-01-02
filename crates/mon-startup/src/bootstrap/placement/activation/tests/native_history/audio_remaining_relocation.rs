@@ -389,9 +389,12 @@ fn audio_remaining_relocation_long_history_survives_full_purge_and_two_owned_mov
     let lease = Admission::default()
         .begin_data_maintenance(false, false, &crate::test_support::never_cancelled)
         .unwrap();
-    let mut prepared =
-        operations::Prepared::fresh(storage, &f.meeting, &crate::test_support::never_cancelled)
-            .unwrap();
+    let mut prepared = operations::Prepared::fresh_directory(
+        storage,
+        &f.meeting,
+        &crate::test_support::never_cancelled,
+    )
+    .unwrap();
     assert!(
         prepared
             .execute(

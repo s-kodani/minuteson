@@ -599,7 +599,7 @@ pub(in crate::storage) fn deletion_startup_attention_schema_does_not_admit_shado
             .unwrap_err()
             .contains("一時オブジェクト"));
         drop(db);
-        assert!(operations::Prepared::fresh(
+        assert!(operations::Prepared::fresh_directory(
             f.storage(),
             &f.other,
             &crate::storage::test_support::never_cancelled

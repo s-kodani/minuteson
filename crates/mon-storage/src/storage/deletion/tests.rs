@@ -69,7 +69,7 @@ impl Fixture {
             2
         );
         let operation = uuid::Uuid::new_v4().to_string();
-        let scope = Census::capture(&self.storage, &self.meeting, &check).unwrap();
+        let scope = Census::capture_directory(&self.storage, &self.meeting, &check).unwrap();
         let review = removal::Reviewed::confirm(&scope, false).unwrap();
         let saved = intent::prepare(&self.storage, &operation, &scope, &check).unwrap();
         let mut files = removal::start(&self.storage, &saved, &review, &check).unwrap();
@@ -559,10 +559,10 @@ fn deletion_checkpoint_child_fixture() {
 
 #[test]
 #[cfg(any(unix, windows))]
-fn deletion_sigkill_during_rows_after_commit_after_vacuum_and_after_completion_recovers_safely() {
+fn deletion_sigkill_during_rows_after_commit_after_purge_and_after_completion_recovers_safely() {
     use super::completion;
     use crate::storage::test_support::never_cancelled as check;
-    for phase in ["rowsErased", "rowsCommitted", "vacuumed", "completed"] {
+    for phase in ["rowsErased", "rowsCommitted", "purged", "completed"] {
         let base = tempfile::tempdir().unwrap();
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
             .args([

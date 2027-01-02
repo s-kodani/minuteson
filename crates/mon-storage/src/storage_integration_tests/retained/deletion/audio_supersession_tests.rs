@@ -109,7 +109,7 @@ impl Fixture {
         }
     }
     fn begin(&self) -> completion::Receipt {
-        let c = files::Census::capture(
+        let c = files::Census::capture_directory(
             &self.storage,
             &self.meeting,
             &crate::storage::test_support::never_cancelled,
@@ -246,7 +246,7 @@ fn path_records(db: &Connection, op: &str) -> String {
 pub(in crate::storage) fn audio_supersession_actual_shared_controller_deletes_rows_without_rewriting_audio_consent_and_restart_is_writable(
 ) {
     let mut f = Fixture::new();
-    let mut prepared = operations::Prepared::fresh(
+    let mut prepared = operations::Prepared::fresh_directory(
         &f.storage,
         &f.meeting,
         &crate::storage::test_support::never_cancelled,

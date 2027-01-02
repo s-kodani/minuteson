@@ -45,9 +45,12 @@ fn flat(control: &serde_json::Value, original_operation: &str, prior_moves: usiz
 
 fn delete_current(storage: &Storage) -> String {
     let meeting = storage.create_meeting("CURRENT ROOT ONLY").unwrap();
-    let mut p =
-        operations::Prepared::fresh(storage, &meeting.id, &crate::test_support::never_cancelled)
-            .unwrap();
+    let mut p = operations::Prepared::fresh_directory(
+        storage,
+        &meeting.id,
+        &crate::test_support::never_cancelled,
+    )
+    .unwrap();
     let operation = p.preview().operation_id;
     let lease = Admission::default()
         .begin_data_maintenance(false, false, &crate::test_support::never_cancelled)
@@ -358,7 +361,7 @@ fn deletion_repeat_moves_restored_unavailable_audio_and_supersession_survive_reb
         let op = synthetic_restored_audio_operation(storage, &restored);
         let old = synthetic_consent_record(storage, &op);
         if full {
-            let mut p = operations::Prepared::fresh(
+            let mut p = operations::Prepared::fresh_directory(
                 storage,
                 &restored,
                 &crate::test_support::never_cancelled,

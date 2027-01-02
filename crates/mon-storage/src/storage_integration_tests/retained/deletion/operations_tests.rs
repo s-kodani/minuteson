@@ -7,6 +7,16 @@ fn lease() -> crate::analysis_worker::data_maintenance::DataMaintenanceLease {
 }
 use super::test_support::Fixture;
 use std::cell::Cell;
+/// 会議のフォルダーを、同じ名前の別のフォルダーに置き換える。元のフォルダーの場所を返す。
+#[cfg(feature = "test-support")]
+fn replace_folder(f: &Fixture, audio: &[u8]) -> std::path::PathBuf {
+    let folder = f.storage.root().join("meetings").join(&f.meeting);
+    let retained = f.storage.root().join("retained-original");
+    std::fs::rename(&folder, &retained).unwrap();
+    std::fs::create_dir_all(f.audio.parent().unwrap()).unwrap();
+    std::fs::write(&f.audio, audio).unwrap();
+    retained
+}
 #[cfg(feature = "test-support")]
 pub(in crate::storage) fn deletion_review_is_read_only_and_wrong_confirmation_never_writes_or_removes(
 ) {
@@ -14,8 +24,10 @@ pub(in crate::storage) fn deletion_review_is_read_only_and_wrong_confirmation_ne
     let mut p = f.prepared();
     assert!(p.preview.execute_allowed);
     assert_eq!(p.preview.title, "削除対象");
-    assert_eq!(p.preview.file_count, 1);
-    assert_eq!(p.preview.bytes, 6);
+    // フォルダーを1件として確かめ、中のファイルは数えない。
+    assert_eq!(p.preview.scope_mode, "directory");
+    assert_eq!(p.preview.path_count, 1);
+    assert_eq!((p.preview.file_count, p.preview.bytes), (0, 0));
     assert!(listing(&f.storage).unwrap().items.is_empty());
     assert!(p
         .execute(
@@ -33,10 +45,10 @@ pub(in crate::storage) fn deletion_review_is_read_only_and_wrong_confirmation_ne
 }
 
 #[cfg(feature = "test-support")]
-pub(in crate::storage) fn automatic_cleanup_cancels_unstarted_without_deleting_changed_audio() {
+pub(in crate::storage) fn automatic_cleanup_cancels_unstarted_without_deleting_a_replaced_folder() {
     let f = Fixture::new();
     let p = f.pending();
-    std::fs::write(&f.audio, b"KEEP CHANGED AUDIO").unwrap();
+    let retained = replace_folder(&f, b"KEEP REPLACED AUDIO");
     assert!(crate::storage::deletion::automatic::meeting(
         &f.storage,
         &lease(),
@@ -44,7 +56,11 @@ pub(in crate::storage) fn automatic_cleanup_cancels_unstarted_without_deleting_c
         &crate::storage::test_support::never_cancelled
     )
     .unwrap());
-    assert_eq!(std::fs::read(&f.audio).unwrap(), b"KEEP CHANGED AUDIO");
+    assert_eq!(std::fs::read(&f.audio).unwrap(), b"KEEP REPLACED AUDIO");
+    assert_eq!(
+        std::fs::read(retained.join("audio/source.flac")).unwrap(),
+        b"TARGET"
+    );
     assert!(f.storage.get_meeting(&f.meeting).unwrap().is_some());
     assert!(listing(&f.storage).unwrap().items.is_empty());
     f.unaffected();
@@ -135,42 +151,6 @@ pub(in crate::storage) fn deletion_confirmed_pipeline_only_acknowledges_after_fi
             .unwrap()
             .deleted
     );
-}
-#[cfg(feature = "test-support")]
-pub(in crate::storage) fn deletion_unregistered_contents_require_separate_explicit_decision_before_any_intent(
-) {
-    let f = Fixture::new();
-    let unknown = f.audio.parent().unwrap().join("unknown.txt");
-    std::fs::write(&unknown, b"UNKNOWN").unwrap();
-    let mut p = f.prepared();
-    let id = p.preview.confirmation_id.clone();
-    assert_eq!(p.preview.unregistered_count, 1);
-    assert!(p
-        .execute(
-            &f.storage,
-            &lease(),
-            &id,
-            false,
-            &crate::storage::test_support::never_cancelled,
-            &|_| {}
-        )
-        .is_err());
-    assert!(listing(&f.storage).unwrap().items.is_empty());
-    assert!(unknown.exists() && f.audio.exists());
-    p.refresh(&f.storage, &crate::storage::test_support::never_cancelled)
-        .unwrap();
-    let id = p.preview.confirmation_id.clone();
-    p.execute(
-        &f.storage,
-        &lease(),
-        &id,
-        true,
-        &crate::storage::test_support::never_cancelled,
-        &|_| {},
-    )
-    .unwrap();
-    assert!(!unknown.exists());
-    f.unaffected();
 }
 #[cfg(feature = "test-support")]
 pub(in crate::storage) fn deletion_changed_scope_requires_new_review_and_rejects_old_confirmation()
@@ -316,11 +296,11 @@ pub(in crate::storage) fn deletion_cancel_at_database_handoff_reports_partial_fi
     f.unaffected();
 }
 #[cfg(feature = "test-support")]
-pub(in crate::storage) fn deletion_unstarted_keep_preserves_changed_contents_and_replays_without_claiming_restore(
+pub(in crate::storage) fn deletion_unstarted_keep_preserves_a_replaced_folder_and_replays_without_claiming_restore(
 ) {
     let f = Fixture::new();
     let mut p = f.pending();
-    std::fs::write(&f.audio, b"KEEP CHANGED").unwrap();
+    replace_folder(&f, b"KEEP REPLACED");
     p.refresh(&f.storage, &crate::storage::test_support::never_cancelled)
         .unwrap();
     assert!(!p.preview.execute_allowed && p.preview.keep_allowed);
@@ -334,7 +314,7 @@ pub(in crate::storage) fn deletion_unstarted_keep_preserves_changed_contents_and
         )
         .unwrap();
     assert!(r.retained && !r.deleted);
-    assert_eq!(std::fs::read(&f.audio).unwrap(), b"KEEP CHANGED");
+    assert_eq!(std::fs::read(&f.audio).unwrap(), b"KEEP REPLACED");
     assert!(
         p.keep(
             &f.storage,

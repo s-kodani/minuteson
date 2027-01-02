@@ -223,11 +223,9 @@ impl Prepared {
             .get_meeting(&m.meeting_id)?
             .map_or_else(|| format!("会議 {}", m.meeting_id), |meeting| meeting.title);
         let mut preview = Preview {
-            scope_mode: if m.directory_scope() {
-                "directory"
-            } else {
-                "manifest"
-            },
+            // 会議の削除はフォルダーを1件として確かめる。中のファイルは数えないので、
+            // 件数と容量は0のままにする。
+            scope_mode: "directory",
             target_directory: storage.root().join("meetings").join(&m.meeting_id),
             confirmation_id: Uuid::new_v4().to_string(),
             operation_id: operation,
@@ -249,27 +247,6 @@ impl Prepared {
             row_phase_committed: false,
             reservation_roots: m.reservation_roots.clone(),
         };
-        for e in &m.entries {
-            if e.directory {
-                continue;
-            }
-            preview.file_count += 1;
-            if let Some(proof) = &e.proof {
-                preview.bytes = preview
-                    .bytes
-                    .checked_add(proof.size)
-                    .ok_or("削除対象容量が範囲外です")?;
-                if let Some(asset) = &e.registered {
-                    if super::files::registered_differs(asset, proof.size, e.sha256.as_deref()) {
-                        preview.changed_count += 1;
-                    }
-                } else {
-                    preview.unregistered_count += 1;
-                }
-            } else {
-                preview.missing_count += 1;
-            }
-        }
         preview.phase = match &target {
             Target::Fresh(_) => "review",
             Target::Unstarted(_) => "not_started",
@@ -310,21 +287,6 @@ impl Prepared {
             check,
         )
     }
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn fresh(
-        storage: &Storage,
-        meeting: &str,
-        check: &impl Fn() -> bool,
-    ) -> Result<Self, String> {
-        let _checks = verification::DatabaseScope::enter(storage);
-        authorize_review(storage, None)?;
-        Self::build(
-            storage,
-            Uuid::new_v4().to_string(),
-            Target::Fresh(Census::capture(storage, meeting, check)?),
-            check,
-        )
-    }
     pub fn pending(
         storage: &Storage,
         operation: &str,
@@ -345,12 +307,7 @@ impl Prepared {
     pub fn refresh(&mut self, storage: &Storage, check: &impl Fn() -> bool) -> Result<(), String> {
         let _checks = verification::DatabaseScope::enter(storage);
         let next = if matches!(self.target, Target::Fresh(_)) && !storage.data_write_blocked() {
-            let capture = if self.target.fixed().0.directory_scope() {
-                Census::capture_directory
-            } else {
-                Census::capture
-            };
-            let c = capture(storage, &self.preview.meeting_id, check)?;
+            let c = Census::capture_directory(storage, &self.preview.meeting_id, check)?;
             Self::build(
                 storage,
                 self.preview.operation_id.clone(),

@@ -85,7 +85,6 @@ impl Receipt {
                 db,
                 &self.confirmed,
                 check,
-                None,
                 &roots,
             )?
         } else {
@@ -95,7 +94,6 @@ impl Receipt {
                 &self.confirmed.scope().meeting_id,
                 self.confirmed.operation(),
                 check,
-                None,
                 &roots,
             )?
         };
@@ -356,12 +354,6 @@ fn run_phases(
         event("checkpointed");
         cancel(check)?;
         storage.managed_anchor.verify()?;
-        if !receipt.manifest.directory_scope() {
-            conn.execute_batch("VACUUM").map_err(|e| e.to_string())?;
-        }
-        event("vacuumed");
-        cancel(check)?;
-        storage.managed_anchor.verify()?;
         database::checkpoint(conn)?;
         event("purged");
         receipt.verify_live(storage, conn, check)?;
@@ -384,9 +376,6 @@ fn run_phases(
     cancel(check)?;
     receipt.verify_live(storage, conn, check)?;
     storage.managed_anchor.verify()?;
-    if !receipt.manifest.directory_scope() {
-        database::compact_receipt_pages(conn)?;
-    }
     cancel(check)?;
     database::checkpoint(conn)?;
     event("ackCheckpointed");
