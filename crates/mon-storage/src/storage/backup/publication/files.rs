@@ -40,6 +40,16 @@ fn directory(path: &Path) -> Result<(), String> {
     }
     Ok(())
 }
+const CHANGED: &str = "追加復元中に管理ファイルが変更されています";
+
+/// 展開して照合した時点から変わっていない、展開先の実体の情報。
+fn unchanged(source: &restore_fixed::workspace::seal::Source) -> Result<Metadata, String> {
+    let now = crate::native_fs::symlink_metadata(&source.path).map_err(|e| e.to_string())?;
+    if !same_file(&source.stamp, &now) {
+        return Err(CHANGED.into());
+    }
+    Ok(now)
+}
 /// 同じドライブ内で、上書きせずにファイルを移す。実体とアクセス権は変わらない。
 fn move_file(from: &Path, to: &Path) -> Result<(), String> {
     let folder = |path: &Path| {
@@ -57,6 +67,8 @@ fn move_file(from: &Path, to: &Path) -> Result<(), String> {
 }
 
 fn sync_directory(path: &Path) -> Result<(), String> {
+    #[cfg(test)]
+    counted::add(&counted::DIRECTORY_SYNCS);
     crate::native_fs::sync_directory(path)
 }
 impl<'a> Installed<'a> {
@@ -81,6 +93,8 @@ impl<'a> Installed<'a> {
             stamp: None,
             origin: None,
         });
+        #[cfg(test)]
+        fault::at("created")?;
         if let Some(journal) = &self.journal {
             journal.record(
                 &self.owned.last().ok_or("復元実体がありません")?.path,
@@ -154,15 +168,11 @@ impl<'a> Installed<'a> {
             }
         }
         let total = sealed.audio_bytes();
-        // 作業領域は同じドライブにあるので、書き直さずに移す。
-        #[cfg(test)]
-        let mut moved = 0;
         mon_core::observation::stage("copying_restore", Some(total), "bytes");
+        let first = install.owned.len();
         let mut query = sealed.connection().prepare("SELECT id,meeting_id,relative_path,media_type,size_bytes,content_hash,state FROM file_assets WHERE state='ready' UNION ALL SELECT id,'',relative_path,'audio/wav',size_bytes,content_hash,state FROM voice_sample_audio WHERE state='ready' ORDER BY id").map_err(|e|e.to_string())?;
         let mut rows = query.query([]).map_err(|e| e.to_string())?;
         while let Some(row) = rows.next().map_err(|e| e.to_string())? {
-            #[cfg(test)]
-            fault::at(&format!("move-{moved}"))?;
             check_cancelled(check)?;
             let asset = FileAsset {
                 id: row.get(0).map_err(|e| e.to_string())?,
@@ -180,50 +190,78 @@ impl<'a> Installed<'a> {
             {
                 return Err("追加復元の管理パスが不正です".into());
             }
-            let target = crate::native_fs::join(root, &asset.relative_path);
-            directory(target.parent().ok_or("追加復元の親パスがありません")?)?;
             let source = sealed.source(&asset.relative_path)?;
-            // 展開して照合した時点から変わっていないことを確かめる。中身は置いた後に
-            // 読み戻して照合する。
-            let metadata =
-                crate::native_fs::symlink_metadata(&source.path).map_err(|e| e.to_string())?;
-            if !same_file(&source.stamp, &metadata) {
-                return Err("追加復元中に管理ファイルが変更されています".into());
-            }
             install.owned.push(Owned {
-                metadata,
-                path: target.clone(),
+                metadata: unchanged(source)?,
+                path: crate::native_fs::join(root, &asset.relative_path),
                 directory: false,
                 proof: Some((asset.size_bytes as u64, asset.content_hash)),
                 stamp: None,
                 origin: Some(source.path.clone()),
             });
-            // 移す前に記録し、移した直後に異常終了しても次の起動で回収できるようにする。
-            if let Some(journal) = &install.journal {
-                journal.record(
-                    &install.owned.last().ok_or("復元実体がありません")?.path,
-                    &install.owned.last().ok_or("復元実体がありません")?.metadata,
-                )?;
+        }
+        // 移しても実体は変わらないので、1つ目を移す前に全てを1回で記録する。どこで異常終了
+        // しても、置いたファイルには記録があり、次の起動で回収できる。
+        #[cfg(test)]
+        fault::at("listed")?;
+        if let Some(journal) = &install.journal {
+            journal.record_all(
+                install.owned[first..]
+                    .iter()
+                    .map(|entry| (entry.path.as_path(), &entry.metadata)),
+            )?;
+        }
+        #[cfg(test)]
+        fault::at("recorded")?;
+        // 作業領域は同じドライブにあるので、書き直さずに移す。
+        for (moved, entry) in install.owned[first..].iter().enumerate() {
+            #[cfg(not(test))]
+            let _ = moved;
+            #[cfg(test)]
+            fault::at(&format!("move-{moved}"))?;
+            check_cancelled(check)?;
+            directory(entry.path.parent().ok_or("追加復元の親パスがありません")?)?;
+            let origin = entry.origin.as_ref().ok_or("復元実体がありません")?;
+            // 展開して照合した時点から変わっていないことを、移す直前にも確かめる。中身は
+            // 置いた後に読み戻して照合する。
+            let now = crate::native_fs::symlink_metadata(origin).map_err(|e| e.to_string())?;
+            if !same_file(&entry.metadata, &now) {
+                return Err(CHANGED.into());
             }
             #[cfg(test)]
             fault::at(&format!("recorded-{moved}"))?;
-            move_file(&source.path, &target)?;
-            mon_core::observation::advance(asset.size_bytes as u64);
-            #[cfg(test)]
-            {
-                moved += 1;
+            move_file(origin, &entry.path)?;
+            if let Some((size, _)) = &entry.proof {
+                mon_core::observation::advance(*size);
             }
         }
         mon_core::observation::report("copying_restore", total, total, "bytes");
         #[cfg(test)]
         fault::at("moved")?;
         install.read_back(total, check)?;
-        for entry in install.owned.iter().rev().filter(|entry| entry.directory) {
-            sync_directory(&entry.path)?;
-        }
-        sync_directory(&parent)?;
-        sync_directory(root)?;
+        install.sync_directories()?;
         Ok(install)
+    }
+    /// 置いたものを公開の前にディスクへ確定する。フォルダーは、置いた数によらず1回ずつ同期する。
+    fn sync_directories(&self) -> Result<(), String> {
+        let mut folders = std::collections::BTreeSet::from([self.root.as_path()]);
+        for entry in &self.owned {
+            if entry.directory {
+                folders.insert(&entry.path);
+            }
+            let mut parent = entry.path.parent();
+            while let Some(path) = parent.filter(|path| *path != self.root) {
+                if !folders.insert(path) {
+                    break;
+                }
+                parent = path.parent();
+            }
+        }
+        // 子を先に同期する。
+        for folder in folders.into_iter().rev() {
+            sync_directory(folder)?;
+        }
+        Ok(())
     }
     /// 置いた実体が、この操作で作ったものから差し替わっていないことを確かめる。
     fn inspect_entry(&self, entry: &Owned) -> Result<Metadata, String> {

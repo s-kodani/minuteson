@@ -108,6 +108,8 @@ pub(in crate::storage::backup) mod counted {
         pub static DATABASE_CHECKS: Cell<usize> = const { Cell::new(0) };
         /// DBファイル全体のハッシュ。
         pub static DATABASE_HASHES: Cell<usize> = const { Cell::new(0) };
+        /// 追加復元の配置・回収と作業領域でのフォルダーの同期。
+        pub static DIRECTORY_SYNCS: Cell<usize> = const { Cell::new(0) };
     }
     pub fn add(counter: &'static std::thread::LocalKey<Cell<usize>>) {
         counter.set(counter.get() + 1);

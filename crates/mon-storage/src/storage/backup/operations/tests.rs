@@ -655,10 +655,20 @@ struct VoiceFixture {
 
 fn registered_voice(storage: &Storage) -> PathBuf {
     let person = Uuid::new_v4().to_string();
-    let sample = Uuid::new_v4().to_string();
-    let relative = crate::storage::voice::audio::relative(&person, &sample).unwrap();
-    crate::native_fs::private_directories(&storage.root.join("voices").join(&person), true)
+    storage
+        .connection
+        .lock()
+        .unwrap()
+        .execute("INSERT INTO voice_people VALUES(?1,'田中',1,0)", [&person])
         .unwrap();
+    registered_clip(storage, &person)
+}
+
+/// 登録済みの人物に、声の音声を1つ足す。
+fn registered_clip(storage: &Storage, person: &str) -> PathBuf {
+    let sample = Uuid::new_v4().to_string();
+    let relative = crate::storage::voice::audio::relative(person, &sample).unwrap();
+    crate::native_fs::private_directories(&storage.root.join("voices").join(person), true).unwrap();
     let data: Vec<u8> = (0..16_000u32)
         .flat_map(|frame| (frame as i16).to_le_bytes())
         .collect();
@@ -684,8 +694,6 @@ fn registered_voice(storage: &Storage) -> PathBuf {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
     let db = storage.connection.lock().unwrap();
-    db.execute("INSERT INTO voice_people VALUES(?1,'田中',1,0)", [&person])
-        .unwrap();
     db.execute(
         "INSERT INTO voice_samples VALUES(?1,?2,?3,?4,2,?5,NULL,NULL,NULL,0,1000000,0)",
         rusqlite::params![
@@ -1080,5 +1088,98 @@ fn a_backup_and_an_additive_restore_read_each_database_only_as_often_as_needed()
     assert_eq!(
         (backup, selection, read()),
         ([0, 0, 1, 0], [1, 0, 2, 0], [1, 2, 1, 0])
+    );
+}
+
+#[test]
+fn the_syncs_and_commits_of_an_additive_restore_do_not_grow_with_the_number_of_files() {
+    use super::super::counted::DIRECTORY_SYNCS;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    #[derive(Debug, PartialEq, Clone, Copy)]
+    struct Counts {
+        prepare_syncs: usize,
+        prepare_commits: usize,
+        syncs: usize,
+        commits: usize,
+        scratch_commits: usize,
+        cleanup_syncs: usize,
+        cleanup_commits: usize,
+    }
+    let measure = |meetings: usize, clips: usize| {
+        let root = tempfile::tempdir().unwrap();
+        let source = Storage::open(root.path().into()).unwrap();
+        for index in 0..meetings {
+            archive::tests::meeting(&source, &format!("counted-{index}"));
+        }
+        let first = registered_voice(&source);
+        let person = first.parent().unwrap().file_name().unwrap();
+        for _ in 1..clips {
+            registered_clip(&source, person.to_str().unwrap());
+        }
+        let output = tempfile::tempdir().unwrap();
+        let path = output.path().join("counted.monbackup");
+        let check = crate::storage::test_support::never_cancelled;
+        source.create_backup_archive(&path, &check).unwrap();
+        let target_root = tempfile::tempdir().unwrap();
+        let target = Storage::open(target_root.path().into()).unwrap();
+        archive::tests::meeting(&target, "existing");
+        let scratch = target.scratch.as_ref().unwrap().count_commits();
+        DIRECTORY_SYNCS.set(0);
+        let selected = target
+            .prepare_additive_restore(&path, &check, &|_| {})
+            .unwrap();
+        let prepare_syncs = DIRECTORY_SYNCS.replace(0);
+        let prepare_commits = scratch.swap(0, Ordering::SeqCst);
+        let commits = Arc::new(AtomicUsize::new(0));
+        let seen = commits.clone();
+        target
+            .connection
+            .lock()
+            .unwrap()
+            .commit_hook(Some(move || {
+                seen.fetch_add(1, Ordering::SeqCst);
+                false
+            }))
+            .unwrap();
+        let confirmation = selected.preview().confirmation_id;
+        selected
+            .publish(&target, &confirmation, &check, &|_| {})
+            .unwrap();
+        let syncs = DIRECTORY_SYNCS.replace(0);
+        let commits = commits.load(Ordering::SeqCst);
+        let scratch_commits = scratch.swap(0, Ordering::SeqCst);
+        drop(selected);
+        Counts {
+            prepare_syncs,
+            prepare_commits,
+            syncs,
+            commits,
+            scratch_commits,
+            cleanup_syncs: DIRECTORY_SYNCS.replace(0),
+            cleanup_commits: scratch.load(Ordering::SeqCst),
+        }
+    };
+    let one = measure(1, 1);
+    // 展開だけは、作ったファイルの所有を1つずつ記録する。作るまで実体が決まらない。
+    assert_eq!(
+        measure(1, 5),
+        Counts {
+            prepare_commits: one.prepare_commits + 4,
+            ..one
+        }
+    );
+    // 会議ごとに残るのは、会議の2つのフォルダーの同期と所有の記録だけ。
+    // 片付けは会議の数にもよらない。
+    let many = measure(4, 1);
+    assert_eq!(
+        many,
+        Counts {
+            // 会議の音声は1件につき2ファイル。
+            prepare_commits: one.prepare_commits + 3 * 2,
+            syncs: one.syncs + 3 * 2,
+            commits: one.commits + 3 * 2,
+            ..one
+        }
     );
 }

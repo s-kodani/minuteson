@@ -147,6 +147,8 @@ fn hash(bytes: &[u8]) -> String {
     mon_core::hash::sha256_hex(bytes)
 }
 fn sync(path: &Path) -> Result<(), String> {
+    #[cfg(test)]
+    counted::add(&counted::DIRECTORY_SYNCS);
     crate::native_fs::sync_directory(path)
 }
 fn regular(m: &Metadata) -> bool {
@@ -197,6 +199,21 @@ fn active(path: &Path) -> Result<Option<(PathBuf, Active)>, String> {
 }
 
 impl Registry {
+    /// 試験で、台帳を確定する回数を数える。
+    #[cfg(test)]
+    pub(in crate::storage::backup) fn count_commits(&self) -> Arc<std::sync::atomic::AtomicUsize> {
+        let commits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = commits.clone();
+        self.db
+            .lock()
+            .unwrap()
+            .commit_hook(Some(move || {
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                false
+            }))
+            .unwrap();
+        commits
+    }
     #[cfg(any(target_os = "macos", windows))]
     pub(in crate::storage) fn binding_changed(root: &Path, journal: &Path) -> Result<bool, String> {
         #[cfg(windows)]
@@ -720,7 +737,7 @@ impl Registry {
             identity,
         };
         let json = serde_json::to_string(&proof).map_err(|e| e.to_string())?;
-        sync(path.parent().ok_or("一時領域の親がありません")?)?;
+        // フォルダーの同期は待たない。記録だけが残って実体が無い状態は、回収で「無い」と扱う。
         let tx = db.transaction().map_err(|e| e.to_string())?;
         if tx.execute("UPDATE areas SET entry_count=entry_count+1 WHERE id=?1 AND state!='recovered' AND entry_count<?2",params![id,LIMIT as i64]).map_err(|e|e.to_string())? != 1 {
             return Err("回収済み・上限到達の一時領域は追加登録しません".into());
@@ -763,7 +780,7 @@ impl Registry {
         if self.retained("scratch", id, &evidence.intent_hash)? {
             return Err("保持して確認済みの領域は回収しません".into());
         }
-        let db = self
+        let mut db = self
             .db
             .lock()
             .map_err(|_| "一時領域台帳ロックを取得できません")?;
@@ -782,6 +799,8 @@ impl Registry {
                 b.path.len().cmp(&a.path.len()).then(b.path.cmp(&a.path))
             });
             let mut changed = false;
+            let mut removed = Vec::new();
+            let mut parents = std::collections::BTreeSet::new();
             for (proof, _) in ordered {
                 let path = self.root.join(&proof.path);
                 let m = match crate::native_fs::symlink_metadata(&path) {
@@ -806,23 +825,45 @@ impl Registry {
                         changed = true;
                         continue;
                     }
-                    sync(path.parent().ok_or("一時領域の親がありません")?)?;
                 }
-                db.execute(
-                    "UPDATE entries SET removed=1 WHERE area=?1 AND path=?2",
-                    params![id, proof.path],
-                )
-                .map_err(|e| e.to_string())?;
+                parents.insert(
+                    path.parent()
+                        .ok_or("一時領域の親がありません")?
+                        .to_path_buf(),
+                );
+                removed.push(&proof.path);
             }
-            if changed {
-                return Err("所有不明・変更済みの一時ファイルを保持しています".into());
+            #[cfg(test)]
+            publication::fault::at("unlinked")?;
+            // 消した記録は、消したことをディスクへ確定してから1回で書く。途中で異常終了した
+            // ときは記録が残り、次の回収で無いことを確かめ直す。残っているフォルダーだけを
+            // 同期すればよい（消したフォルダーの中身は、その親の同期で確定する）。
+            for parent in parents.iter().rev() {
+                if crate::native_fs::symlink_metadata(parent).is_ok_and(|m| m.is_dir()) {
+                    sync(parent)?;
+                }
             }
-            if scope == format!(".mon-stage-{id}") {
-                db.execute(
+            #[cfg(test)]
+            publication::fault::at("synced")?;
+            let tx = db.transaction().map_err(|e| e.to_string())?;
+            {
+                let mut mark = tx
+                    .prepare("UPDATE entries SET removed=1 WHERE area=?1 AND path=?2")
+                    .map_err(|e| e.to_string())?;
+                for path in removed {
+                    mark.execute(params![id, path]).map_err(|e| e.to_string())?;
+                }
+            }
+            if !changed && scope == format!(".mon-stage-{id}") {
+                tx.execute(
                     "UPDATE areas SET state='recovered',error=NULL WHERE id=?1",
                     params![id],
                 )
                 .map_err(|e| e.to_string())?;
+            }
+            tx.commit().map_err(|e| e.to_string())?;
+            if changed {
+                return Err("所有不明・変更済みの一時ファイルを保持しています".into());
             }
             Ok(())
         })();

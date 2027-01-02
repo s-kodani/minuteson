@@ -723,3 +723,141 @@ fn restore_journal_rehashed_wrong_meeting_targets_are_rejected_before_cleanup() 
         1
     );
 }
+
+/// 電源断の後に残りうる、記録と実体の組み合わせ。フォルダーの同期を公開の前にまとめるので、
+/// 記録があって実体が無い組み合わせは、置く途中のどのファイル・フォルダーでも起こる。
+#[test]
+fn restore_journal_recovers_every_mix_of_recorded_and_lost_entries_after_a_power_loss() {
+    for lost in [
+        "nothing placed",
+        "no file",
+        "one file",
+        "one meeting",
+        "all",
+    ] {
+        let f = fixture();
+        let batch = Uuid::new_v4().to_string();
+        let ids = ids(&f, &batch);
+        let sealed = sealed(&f, &ids);
+        let root = f.target.root.clone();
+        let existing = f.target.list_meetings().unwrap();
+        let new = paths(&sealed, &root);
+        {
+            let db = f.target.connection.lock().unwrap();
+            if lost == "nothing placed" {
+                let _reserved = Journal::begin(&db, &root, &sealed, &ids).unwrap();
+            } else {
+                std::mem::forget(recorded(&f, &db, &sealed, &ids));
+            }
+        }
+        let placed: Vec<_> = targets(&sealed)
+            .unwrap()
+            .into_iter()
+            .filter(|target| target.kind == "file")
+            .map(|target| root.join(target.path))
+            .collect();
+        assert!(placed.len() >= 2 && new.len() == 2);
+        match lost {
+            "one file" => std::fs::remove_file(&placed[0]).unwrap(),
+            "one meeting" => std::fs::remove_dir_all(&new[0]).unwrap(),
+            "all" => new
+                .iter()
+                .for_each(|path| std::fs::remove_dir_all(path).unwrap()),
+            _ => {}
+        }
+        drop(f.target);
+        let target = Storage::open(root.clone()).unwrap();
+        assert!(new.iter().all(|path| !path.exists()), "{lost}");
+        assert_eq!(target.list_meetings().unwrap().len(), existing.len());
+        let db = target.connection.lock().unwrap();
+        assert_eq!(state(&db, &batch), "recovered", "{lost}");
+    }
+}
+
+/// 置いたのに記録が無いファイルは作らないが、あったときは自分のものと確かめられないので残す。
+#[test]
+fn restore_journal_keeps_a_file_placed_without_a_record() {
+    let f = fixture();
+    let batch = Uuid::new_v4().to_string();
+    let ids = ids(&f, &batch);
+    let sealed = sealed(&f, &ids);
+    let root = f.target.root.clone();
+    let file = targets(&sealed)
+        .unwrap()
+        .into_iter()
+        .find(|target| target.kind == "file")
+        .map(|target| root.join(target.path))
+        .unwrap();
+    {
+        let db = f.target.connection.lock().unwrap();
+        let journal = Journal::begin(&db, &root, &sealed, &ids).unwrap();
+        for folder in [
+            file.parent().unwrap().parent().unwrap(),
+            file.parent().unwrap(),
+        ] {
+            std::fs::create_dir(folder).unwrap();
+            journal
+                .record(folder, &crate::native_fs::symlink_metadata(folder).unwrap())
+                .unwrap();
+        }
+        std::fs::write(&file, b"not recorded").unwrap();
+    }
+    drop(f.target);
+    let target = Storage::open(root).unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), b"not recorded");
+    assert_eq!(
+        state(&target.connection.lock().unwrap(), &batch),
+        "attention"
+    );
+}
+
+/// 1.3.17 は、1つずつ記録してから移し、置いた数をその都度数え直していた。
+#[test]
+fn restore_journal_left_by_the_one_by_one_order_still_recovers() {
+    let f = fixture();
+    let batch = Uuid::new_v4().to_string();
+    let ids = ids(&f, &batch);
+    let sealed = sealed(&f, &ids);
+    let root = f.target.root.clone();
+    let new = paths(&sealed, &root);
+    let files: Vec<_> = targets(&sealed)
+        .unwrap()
+        .into_iter()
+        .filter(|target| target.kind == "file")
+        .map(|target| target.path)
+        .collect();
+    {
+        let db = f.target.connection.lock().unwrap();
+        let journal = Journal::begin(&db, &root, &sealed, &ids).unwrap();
+        let record = |path: &Path| {
+            journal
+                .record(path, &crate::native_fs::symlink_metadata(path).unwrap())
+                .unwrap()
+        };
+        for meeting in &new {
+            for folder in [meeting.clone(), meeting.join("restored")] {
+                std::fs::create_dir(&folder).unwrap();
+                record(&folder);
+            }
+        }
+        // 1つ目だけを置き、2つ目は予約のまま。
+        let path = root.join(&files[0]);
+        std::fs::write(&path, b"moved by 1.3.17").unwrap();
+        record(&path);
+        let progress: String = db
+            .query_row(
+                "SELECT progress_json FROM maintenance_operations WHERE restore_batch_id=?1",
+                params![batch],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(progress, format!("{{\"owned\":{}}}", new.len() * 2 + 1));
+    }
+    drop(f.target);
+    let target = Storage::open(root).unwrap();
+    assert!(new.iter().all(|path| !path.exists()));
+    assert_eq!(
+        state(&target.connection.lock().unwrap(), &batch),
+        "recovered"
+    );
+}

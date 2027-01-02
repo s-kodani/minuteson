@@ -12,6 +12,8 @@ use std::sync::{atomic::AtomicBool, Arc};
 
 mod files;
 pub(in crate::storage::backup) mod journal;
+#[cfg(test)]
+pub(super) use files::fault;
 use files::Installed;
 
 #[derive(Debug, PartialEq, Eq)]

@@ -115,6 +115,8 @@ fn directory(path: &Path) -> Result<(), String> {
     Ok(())
 }
 fn sync(path: &Path) -> Result<(), String> {
+    #[cfg(test)]
+    counted::add(&counted::DIRECTORY_SYNCS);
     crate::native_fs::sync_directory(path)
 }
 fn target_hash(targets: &[Target]) -> Result<String, String> {
@@ -404,25 +406,54 @@ impl<'a> Journal<'a> {
             root_identity: manifest.root,
         })
     }
+    /// フォルダーは作るまで実体が決まらないので、作るたびに記録する。
     pub(super) fn record(&self, path: &Path, metadata: &Metadata) -> Result<(), String> {
+        self.record_all([(path, metadata)])
+    }
+    /// 置く前に実体が決まっているファイルを、1回の確定でまとめて記録する。
+    ///
+    /// フォルダーの同期は待たない。記録だけが残って実体が置き先に無い状態は、
+    /// 回収で「無い」と扱う。逆の、置いたのに記録が無い状態は作らない。
+    pub(super) fn record_all<'p>(
+        &self,
+        entries: impl IntoIterator<Item = (&'p Path, &'p Metadata)>,
+    ) -> Result<(), String> {
         if !self.db.is_autocommit() {
             return Err("復元実体の記録は公開前に確定してください".into());
         }
-        let relative = path
-            .strip_prefix(&self.root)
-            .map_err(|_| "復元実体は保存先外です")?
-            .to_str()
-            .ok_or("復元実体パスが不正です")?
-            .replace('\\', "/");
-        if relative == "meetings" || relative == "voices" {
+        let mut identities = Vec::new();
+        for (path, metadata) in entries {
+            let relative = path
+                .strip_prefix(&self.root)
+                .map_err(|_| "復元実体は保存先外です")?
+                .to_str()
+                .ok_or("復元実体パスが不正です")?
+                .replace('\\', "/");
+            if relative == "meetings" || relative == "voices" {
+                continue;
+            } // Shared parent is never removed.
+            let json =
+                serde_json::to_string(&Identity::read(metadata)?).map_err(|e| e.to_string())?;
+            identities.push((relative, json));
+        }
+        if identities.is_empty() {
             return Ok(());
-        } // Shared parent is never removed.
-        let json = serde_json::to_string(&Identity::read(metadata)?).map_err(|e| e.to_string())?;
-        sync(path.parent().ok_or("復元実体の親がありません")?)?;
+        }
         let tx = rusqlite::Transaction::new_unchecked(self.db, TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
-        if tx.execute("UPDATE maintenance_paths SET identity_json=?1,identity_hash=?2 WHERE operation_id=?3 AND relative_path=?4 AND identity_json IS NULL",params![json,hash(json.as_bytes()),self.id,relative]).map_err(|e|e.to_string())?!=1 {return Err("復元実体の予約がありません".into());}
-        tx.execute("UPDATE maintenance_operations SET progress_json=json_object('owned',(SELECT count(*) FROM maintenance_paths WHERE operation_id=?1 AND identity_json IS NOT NULL)),updated_at=?2 WHERE id=?1",params![self.id,now_ms()?]).map_err(|e|e.to_string())?;
+        {
+            let mut update = tx.prepare("UPDATE maintenance_paths SET identity_json=?1,identity_hash=?2 WHERE operation_id=?3 AND relative_path=?4 AND identity_json IS NULL").map_err(|e| e.to_string())?;
+            for (relative, json) in &identities {
+                if update
+                    .execute(params![json, hash(json.as_bytes()), self.id, relative])
+                    .map_err(|e| e.to_string())?
+                    != 1
+                {
+                    return Err("復元実体の予約がありません".into());
+                }
+            }
+        }
+        tx.execute("UPDATE maintenance_operations SET progress_json=json_object('owned',json_extract(progress_json,'$.owned')+?2),updated_at=?3 WHERE id=?1",params![self.id,identities.len() as i64,now_ms()?]).map_err(|e|e.to_string())?;
         tx.commit().map_err(|e| e.to_string())
     }
     /// このバッチをまだ公開していないと確かめられる。確かめられなければ `false`。
