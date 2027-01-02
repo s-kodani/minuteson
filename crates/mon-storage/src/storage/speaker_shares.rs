@@ -51,23 +51,30 @@ impl SpeakerSpans {
         if rows.len() > 500_000 {
             return Err("話者区間の件数が大きすぎます".into());
         }
-        let mut tracks: HashMap<String, BTreeMap<String, Vec<(i64, i64)>>> = HashMap::new();
+        let mut segments = Vec::with_capacity(rows.len());
         for (track, canonical, saved_speaker, start, end) in rows {
+            let speaker = speaker(&saved_speaker);
+            if canonical != track {
+                segments.push((canonical, speaker.clone(), start, end));
+            }
+            segments.push((track, speaker, start, end));
+        }
+        Ok(Self::new(segments))
+    }
+
+    /// 音声トラックID・話者ID・開始・終了の区間をまとめる。
+    pub(super) fn new(segments: impl IntoIterator<Item = (String, String, i64, i64)>) -> Self {
+        let mut tracks: HashMap<String, BTreeMap<String, Vec<(i64, i64)>>> = HashMap::new();
+        for (track, speaker, start, end) in segments {
             if end <= start {
                 continue;
             }
-            let speaker = speaker(&saved_speaker);
-            for track in [Some(&track), (canonical != track).then_some(&canonical)]
-                .into_iter()
-                .flatten()
-            {
-                tracks
-                    .entry(track.clone())
-                    .or_default()
-                    .entry(speaker.clone())
-                    .or_default()
-                    .push((start, end));
-            }
+            tracks
+                .entry(track)
+                .or_default()
+                .entry(speaker)
+                .or_default()
+                .push((start, end));
         }
         for speakers in tracks.values_mut() {
             for spans in speakers.values_mut() {
@@ -82,7 +89,7 @@ impl SpeakerSpans {
                 *spans = merged;
             }
         }
-        Ok(Self { tracks })
+        Self { tracks }
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -97,10 +104,8 @@ impl SpeakerSpans {
         speakers
             .iter()
             .filter_map(|(speaker, spans)| {
-                let first = spans.partition_point(|span| span.1 <= start_us);
-                let duration: i64 = spans[first..]
+                let duration: i64 = near(spans, start_us, end_us)
                     .iter()
-                    .take_while(|span| span.0 < end_us)
                     .map(|span| span.1.min(end_us) - span.0.max(start_us))
                     .sum();
                 (duration > 0).then(|| SpeakerShare {
@@ -110,6 +115,12 @@ impl SpeakerSpans {
             })
             .collect()
     }
+}
+
+/// 開始順で重ならない区間のうち、範囲に正の長さで重なるもの。
+fn near(spans: &[(i64, i64)], start_us: i64, end_us: i64) -> &[(i64, i64)] {
+    let rest = &spans[spans.partition_point(|span| span.1 <= start_us)..];
+    &rest[..rest.partition_point(|span| span.0 < end_us)]
 }
 
 /// 画面へ渡す、発言ごとの話者と話した時間。話者区間がない会議では空。
@@ -206,6 +217,17 @@ mod tests {
         );
         assert!(spans.durations("t", 5_000, 6_000).is_empty());
         assert!(spans.durations("missing", 0, 1_000).is_empty());
+    }
+
+    /// 発言ごとに調べる区間は、会議の長さによらず、発言と重なるものだけになる。
+    #[test]
+    fn only_spans_overlapping_the_utterance_are_examined() {
+        let spans: Vec<_> = (0..1_000).map(|n| (n * 10, n * 10 + 5)).collect();
+        assert_eq!(near(&spans, 5_000, 5_020), [(5_000, 5_005), (5_010, 5_015)]);
+        assert_eq!(near(&spans, 5_004, 5_011), [(5_000, 5_005), (5_010, 5_015)]);
+        assert!(near(&spans, 5_005, 5_010).is_empty());
+        assert!(near(&spans, 20_000, 20_010).is_empty());
+        assert!(near(&[], 0, 10).is_empty());
     }
 
     #[test]

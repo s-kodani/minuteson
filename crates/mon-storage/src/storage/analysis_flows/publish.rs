@@ -3,6 +3,7 @@
 use super::super::minutes_input::{
     apply_edits, copy_snapshot_as, current_working, lineage_map, working_hash, SnapshotUse,
 };
+use super::super::speaker_shares::SpeakerSpans;
 use super::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -75,9 +76,23 @@ fn unrecovered_gaps(db: &Connection, meeting: &str) -> Result<Vec<Gap>, String> 
     Ok(result)
 }
 
+/// 話者の付いた区間を、音声と話者ごとにまとめる。発言ごとに全部の区間を調べないために使う。
+fn spoken_spans(turns: &[Turn]) -> SpeakerSpans {
+    SpeakerSpans::new(turns.iter().filter_map(|turn| {
+        let speaker = turn.speaker.clone()?;
+        Some((turn.track.clone(), speaker, turn.start, turn.end))
+    }))
+}
+
 /// 話者分離と同じく、発言と同じ音声で正の長さだけ重なる話者を割り当てる。
 /// 回復していない欠損にかかる発言は割り当てない。
-fn overlapping(gaps: &[Gap], turns: &[Turn], track: &str, start: i64, end: i64) -> Vec<String> {
+fn overlapping(
+    gaps: &[Gap],
+    spans: &SpeakerSpans,
+    track: &str,
+    start: i64,
+    end: i64,
+) -> Vec<String> {
     if gaps
         .iter()
         .any(|(gap, from, to)| gap == track && *from < end && *to > start)
@@ -85,15 +100,11 @@ fn overlapping(gaps: &[Gap], turns: &[Turn], track: &str, start: i64, end: i64) 
         return Vec::new();
     }
     // 話した時間の長い順にし、ごく短い話者は付けない（先頭がメインの話者）。
-    let spoken = mon_core::speaker_share::speaking_us(
-        turns
-            .iter()
-            .filter(|turn| turn.track == track)
-            .filter_map(|turn| Some((turn.speaker.clone()?, turn.start, turn.end))),
-        start,
-        end,
-    );
-    mon_core::speaker_share::assign_by_speaking(spoken.into_iter().collect())
+    let spoken = spans
+        .durations(track, start, end)
+        .into_iter()
+        .map(|share| (share.speaker_id, share.duration_us));
+    mon_core::speaker_share::assign_by_speaking(spoken.collect())
 }
 
 fn assign(
@@ -263,8 +274,9 @@ pub(super) fn reassign_saved_speakers(
             insert_turn(tx, meeting, id, turn, &turn.track, turn.speaker.as_ref())?;
         }
         let gaps = unrecovered_gaps(tx, meeting)?;
+        let spans = spoken_spans(&mapped);
         for (utterance, _, track, start, end) in rows(tx, id)? {
-            let assigned = overlapping(&gaps, &mapped, &track, start, end);
+            let assigned = overlapping(&gaps, &spans, &track, start, end);
             assign(tx, id, &utterance, &assigned, "inferred")?;
         }
         super::super::speaker_split::apply(tx, id, &BTreeSet::new())?;
@@ -358,6 +370,7 @@ pub(super) fn merge_separated_speakers(
         }
         let mut replaced = BTreeSet::new();
         let gaps = unrecovered_gaps(tx, meeting)?;
+        let spans = spoken_spans(&mapped);
         for (utterance, lineage, track, start, end) in rows(tx, id)? {
             if manual.contains(&lineage) {
                 continue;
@@ -372,7 +385,7 @@ pub(super) fn merge_separated_speakers(
                     .iter()
                     .filter_map(|id| speakers.get(id).cloned())
                     .collect(),
-                None => overlapping(&gaps, &mapped, &track, start, end),
+                None => overlapping(&gaps, &spans, &track, start, end),
             };
             tx.prepare_cached(
                 "DELETE FROM utterance_speakers WHERE utterance_id=?1 AND analysis_revision_id=?2",
@@ -455,16 +468,63 @@ mod tests {
     use super::super::super::with_test_database;
     use super::*;
 
-    #[test]
-    fn utterances_touching_an_unrecovered_gap_get_no_speaker() {
-        let turns = [Turn {
-            track: "a".into(),
-            speaker: Some("s".into()),
-            start: 0,
-            end: 10_000_000,
+    fn turn(track: &str, speaker: Option<&str>, start: i64, end: i64) -> Turn {
+        Turn {
+            track: track.into(),
+            speaker: speaker.map(Into::into),
+            start,
+            end,
             overlap: None,
             confidence: None,
-        }];
+        }
+    }
+
+    // 区間を絞っても、全部の区間を調べた場合と同じ話者を同じ順で割り当てる。
+    // 長い区間に隠れた短い区間、同じ話者の重なり、同じ長さの並び、話者のない区間を含む。
+    #[test]
+    fn narrowed_turns_assign_the_same_speakers_as_a_full_scan() {
+        let mut seed = 608_u64;
+        let mut next = |limit: i64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            i64::try_from(seed >> 33).unwrap() % limit
+        };
+        let (mut none, mut several) = (0, 0);
+        for _ in 0..40 {
+            // 0.1秒の単位にそろえ、境界で接する区間と同じ長さの話者を多く作る。
+            let mut turns: Vec<_> = (0..next(60))
+                .map(|_| {
+                    let start = next(200) * 100_000;
+                    let length = if next(8) == 0 { 150 } else { next(12) };
+                    let speaker = ["d", "b", "c", "a"].get(next(5) as usize).copied();
+                    let track = ["x", "y"][next(2) as usize];
+                    turn(track, speaker, start, start + length * 100_000)
+                })
+                .collect();
+            turns.sort_by_key(|turn| (turn.start, turn.end));
+            let spans = spoken_spans(&turns);
+            for _ in 0..60 {
+                let (track, start) = (["x", "y", "z"][next(3) as usize], next(210) * 100_000);
+                let end = start + next(40) * 100_000;
+                let full = mon_core::speaker_share::speaking_us(
+                    turns
+                        .iter()
+                        .filter(|turn| turn.track == track)
+                        .filter_map(|turn| Some((turn.speaker.clone()?, turn.start, turn.end))),
+                    start,
+                    end,
+                );
+                let full = mon_core::speaker_share::assign_by_speaking(full.into_iter().collect());
+                assert_eq!(overlapping(&[], &spans, track, start, end), full);
+                none += usize::from(full.is_empty());
+                several += usize::from(full.len() > 1);
+            }
+        }
+        assert!(none > 100 && several > 100, "{none} {several}");
+    }
+
+    #[test]
+    fn utterances_touching_an_unrecovered_gap_get_no_speaker() {
+        let turns = spoken_spans(&[turn("a", Some("s"), 0, 10_000_000)]);
         let gaps = [("a".to_string(), 2_000_000, 3_000_000)];
         let assigned = |start, end| overlapping(&gaps, &turns, "a", start, end);
         assert_eq!(assigned(0, 2_000_000), ["s"]);
