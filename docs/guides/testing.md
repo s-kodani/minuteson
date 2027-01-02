@@ -130,7 +130,7 @@ nextestは一覧と実行の前にもCargoのビルドを呼びますが、ビ�
 
 `--timings-json`を指定すると、ビルドと実行の時間のJSON、Cargo timings、テストごとの時間を含むJUnit（`junit/tests.xml`、Swiftのfixtureは`junit/swift.xml`）を同じフォルダーに残します。CIでは各OSの`rust-tests-<OS>`成果物で確認できます。
 
-実モデル・実機・専用連携を必要とする既存のignoredテストは、各テストの条件を満たした専用コマンドで呼び出します。`full`でもignoredのテストは実行しません。例外は、macOSのCIが`--swift-fixture`で実行する、Swiftのテストが作る資材を使う2件だけです（`tools/mon_ci_native_tests.py`の`SWIFT_FIXTURES`）。
+実モデル・実機・専用連携を必要とする既存のignoredテストは、各テストの条件を満たした専用コマンドで呼び出します。`full`でもignoredのテストは実行しません。例外は、macOSのCIが`--swift-fixture`で実行する、Swiftのテストが作る資材を使う2件だけです（`tools/mon_ci_native_tests.py`の`SWIFT_FIXTURES`）。環境変数や資材が要るテストの手順の一部は、[資材を用意して手元で実行するテスト](#資材を用意して手元で実行するテスト)にあります。
 
 ## 重複削減と残す保証
 
@@ -259,6 +259,47 @@ Windowsの通常検証でも、固定ヘッダーと録音ヘルパーだけを�
 PRでは、録音に関わるファイルを変更した場合だけ、Windowsのdesktopのnativeジョブで、録音ヘルパーのCMakeビルドとCTestの後に実行します。quickと同じ`TAURI_CONFIG`で実行するため、quickがビルドしたテストの実行ファイルを使い回し、資源の準備（`app/prepare-windows.ps1`）はしません。対象のファイルは[`tools/mon_ci_scope.py`](../../tools/mon_ci_scope.py)の`CAPTURE_INTEGRATION_INPUTS`で、判定は`changes`ジョブの出力`capture_integration`です。変更の内容は[開発フロー](development-workflow.md#録音処理の変更で実行するwindowsの結合テスト)を参照してください。夜間・Release candidateの全件は、これらのテストも資源が要るテストも1回ずつ実行します。
 
 手元では、録音ヘルパーをCMakeでビルドしたあとに、quickと同じ`TAURI_CONFIG`で`python tools/mon_ci_native_tests.py --suite helper`を実行します。スイート定義に載せたhelperの名前が、ビルドしたテストの一覧に存在しない場合は、実行前に失敗します。
+
+## 資材を用意して手元で実行するテスト
+
+次のテストはCIで実行しません。関係する処理を変えたときに、手元で個別に実行します。実際の会議の音声、利用中のアプリのデータ、マイクは使いません。
+
+次の形で、表のテスト名を1つずつ指定します。環境変数のパスは絶対パスにします。`mon-desktop`のテストでは、配布用の資源を準備していない場合だけ、先に[通常側と同じ`TAURI_CONFIG`](#windowsのネイティブ検査)を設定します。
+
+```sh
+cargo nextest run --locked -p <パッケージ> --lib --run-ignored only --no-tests=fail --no-capture <テスト名>
+```
+
+### macOS
+
+| テスト名（パッケージ） | 確かめること | 用意するもの |
+| --- | --- | --- |
+| `swift_generated_microphone_selection_status`（`mon-desktop`） | Swiftの録音ヘルパーが書いたマイクの選択結果を、アプリが読めること | なし。`make check-microphone-selection`で実行します。`make check`にも含みます |
+| `packaged_macos_credits`（`mon-desktop`） | 実際の配布物のクレジット（依存・モデル・通知の本文）を読めること | `MON_PACKAGED_RESOURCES`に、[構築したアプリ](build-macos.md)の`Contents/Resources` |
+| `real_metal_generation_pins_choice`（`mon-integration-tests`） | 実際のGPUで、試行の結果を最初の単位の前に保存し、再開で試行を繰り返さないこと | ほかにGPUを使っていないMac。`MON_LLAMA_COMPLETION`に外部の`llama-completion`、`MON_LLAMA_MODEL`にGGUFのモデル。2つと必要なライブラリを同じフォルダーに置きます。フォルダーごと一時フォルダーへ複製します |
+| `real_sherpa_worker_commits_checked_tracks`（`mon-integration-tests`）、`real_sherpa_diarizes_converted_caf`（`mon-processing`） | 実際のモデルで話者分離を実行できること。前者は、候補を保存しても今の編集を変えないことも確かめます | `python3 tools/mon_inference_runtime.py`で作った推論ランタイム。`MON_SHERPA_CLI`・`MON_SHERPA_SEGMENTATION`・`MON_SHERPA_EMBEDDING`・`MON_SHERPA_RUNTIME_LIBRARY`に、sherpa-onnxの話者分離のCLI、区間分割と話者特徴量のモデル、C APIのライブラリ。`MON_SHERPA_INPUT_CAF`に、10秒以上の合成音声のCAF |
+
+`real_metal_generation_pins_choice`は、外部の`llama-completion`を起動します。配布しているアプリは常駐ワーカーを使うため、その経路のMetalの確認には[議事録ランタイムの実資材検証](#議事録ランタイムの実資材検証)の`--metal`を使います。
+
+### macOSとWindows
+
+| テスト名（パッケージ） | 確かめること | 用意するもの |
+| --- | --- | --- |
+| `ffmpeg_mp3_variants`（`mon-desktop`） | FFmpegで作ったMP3（MPEG 1・2・2.5、VBR・CBR）の長さと波形が、FFmpegの復号結果と一致すること。途中で切れたファイルを拒否すること | `MON_IMPORT_FFMPEG`に、`libmp3lame`を含むFFmpeg |
+
+### Windows
+
+先に[資材の準備](#windowsのネイティブ検査)（`app/prepare-windows.ps1`）を実行します。パッケージは`mon-desktop`です。
+
+| テスト名 | 確かめること | 用意するもの |
+| --- | --- | --- |
+| `windows_real_import_four_formats` | WAV・MP3・FLAC・AAC・ALACの取り込み、不正なファイルの拒否、取消、バックアップからの復元 | `python tools/mon_windows_audio_fixtures.py --ffmpeg <FFmpeg> --output <新しいフォルダー>`で作り、`MON_WINDOWS_IMPORT_FIXTURES`にそのフォルダー |
+| `windows_four_hour_raw_prefix` | C++で書いた4時間分の旧形式の録音を、アプリが読めること | 新しい空のフォルダーを作り、`probes/windows-capture/build/Release/mon-windows-raw-commit-tests.exe --raw-four-hour-fixture <そのフォルダー>`を実行します（約460 MB）。`MON_WINDOWS_RAW_FIXTURE`にそのフォルダー |
+| `windows_real_speaker_embedding` | 実際のモデルで、同じワーカーでの繰り返しと起動し直しの結果が同じになること | `python tools/mon_windows_parity_assets.py`でモデルを取得し、`MON_WINDOWS_PARITY_ASSETS`に`.cache/windows-parity/asset-index.json` |
+| `windows_real_models_download` | 実際のモデルの取得・配置・導入確認・適用 | `MON_WINDOWS_INTEGRATION_ROOT`に、この検証専用の新しいフォルダー。既定では6モデルを取得します。取得済みの資材を使う場合は、`python tools/mon_windows_parity_assets.py --all-inputs`の後に`MON_WINDOWS_PARITY_ASSETS`も指定し、全モデルを確かめます |
+| `windows_saved_speech_runs` | 保存した音声の文字起こしから、話者分離、議事録の作成までの流れ | `windows_real_models_download`を終えた`MON_WINDOWS_INTEGRATION_ROOT`。`MON_WINDOWS_QA_SAMPLE`に、合成した日本語音声のPCM16のWAV |
+
+モデルの取得には数GiB以上のネットワークと空き容量が必要です（`tools/mon_windows_parity_assets.py`の上限は30 GiB）。検証用のフォルダーは`output/<作業名>/`の下に置き、終わったら消します。
 
 ## 所要時間の確認
 

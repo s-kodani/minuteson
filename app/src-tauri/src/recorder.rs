@@ -1477,12 +1477,28 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "Swift-generated fixture; run with MON_MIC_SELECTION_FIXTURE_DIR"]
+    #[ignore = "starts a Swift test; run make check-microphone-selection without audio capture"]
     fn swift_generated_microphone_selection_status_matches_native_reader() {
-        let directory = std::path::PathBuf::from(
-            std::env::var("MON_MIC_SELECTION_FIXTURE_DIR").expect("Swift fixture directory"),
+        let directory = tempfile::tempdir().unwrap();
+        let package =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../probes/macos-capture");
+        let generated = std::process::Command::new("swift")
+            .args(["test", "--disable-sandbox", "--package-path"])
+            .arg(&package)
+            .args(["--filter", "MicrophoneSelectionStatusTests/testFallbackPublicationIsOwnedAndSeparateFromPCMStatus"])
+            .env("MON_MIC_SELECTION_FIXTURE_DIR", directory.path())
+            .env("SWIFTPM_MODULECACHE_OVERRIDE", "/tmp/mon-swift-module-cache")
+            .env("CLANG_MODULE_CACHE_PATH", "/tmp/mon-clang-module-cache")
+            .output()
+            .unwrap();
+        assert!(
+            generated.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&generated.stdout),
+            String::from_utf8_lossy(&generated.stderr)
         );
-        let bytes = std::fs::read(directory.join("microphone-selection.status.json")).unwrap();
+        let bytes =
+            std::fs::read(directory.path().join("microphone-selection.status.json")).unwrap();
         let result = parse_microphone_selection_status(&bytes, SESSION).unwrap();
         assert_eq!(result.revision, 1);
         assert_eq!(result.mode, "automatic");
