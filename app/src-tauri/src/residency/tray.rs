@@ -4,12 +4,35 @@ use tray_icon::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
 };
-thread_local! { static TRAY: RefCell<Option<(TrayIcon,MenuItem)>> = const { RefCell::new(None) }; }
+/// 表示中のトレイ。作り直すと、書いた内容の記録も新しくなるので、次の更新で必ず書く。
+struct Tray {
+    icon: TrayIcon,
+    status: MenuItem,
+    written: Written,
+}
+/// 前回書いた内容。同じ内容は書き直さない。
+#[derive(Default)]
+struct Written(RefCell<Option<String>>);
+impl Written {
+    /// `write` が失敗した内容は覚えず、次の更新でまた書く。
+    fn update(&self, text: &str, write: impl FnOnce() -> bool) {
+        if self.0.borrow().as_deref() == Some(text) {
+            return;
+        }
+        let written = write().then(|| text.to_owned());
+        *self.0.borrow_mut() = written;
+    }
+    #[cfg(any(windows, test))]
+    fn forget(&self) {
+        *self.0.borrow_mut() = None;
+    }
+}
+thread_local! { static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) }; }
 pub(super) fn present() -> bool {
     TRAY.with(|slot| {
         slot.borrow()
             .as_ref()
-            .is_some_and(|(icon, _)| icon.rect().is_some())
+            .is_some_and(|tray| tray.icon.rect().is_some())
     })
 }
 pub(super) fn create(app: &tauri::AppHandle) -> Result<(), String> {
@@ -61,7 +84,15 @@ pub(super) fn create(app: &tauri::AppHandle) -> Result<(), String> {
     let icon = builder
         .build()
         .map_err(|e| format!("常駐アイコンを登録できません: {e}"))?;
-    TRAY.with(|slot| *slot.borrow_mut() = Some((icon, status)));
+    #[cfg(windows)]
+    windows::watch_tray_registration(&icon);
+    TRAY.with(|slot| {
+        *slot.borrow_mut() = Some(Tray {
+            icon,
+            status,
+            written: Written::default(),
+        });
+    });
     if !app
         .state::<Residency>()
         .menu_installed
@@ -153,22 +184,29 @@ pub(super) fn refresh(app: &tauri::AppHandle) {
         .unwrap_or_else(|e| e.into_inner())
         .clone();
     let name = app.config().product_name.as_deref().unwrap_or("MinutesOn");
+    let tooltip = format!("{name} — {status}");
     TRAY.with(|slot| {
-        if let Some((icon, item)) = slot.borrow().as_ref() {
-            item.set_text(&status);
-            let tooltip = format!("{name} — {status}");
+        if let Some(tray) = slot.borrow().as_ref() {
             #[cfg(windows)]
-            if let Some(guid) = app
-                .state::<Residency>()
-                .guid
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .as_deref()
-            {
-                let _ = windows::set_tray_tooltip(icon, guid, &tooltip);
+            if windows::take_tray_registered_again() {
+                tray.written.forget();
             }
-            #[cfg(target_os = "macos")]
-            let _ = icon.set_tooltip(Some(tooltip));
+            tray.written.update(&tooltip, || {
+                tray.status.set_text(&status);
+                #[cfg(windows)]
+                let shown = app
+                    .state::<Residency>()
+                    .guid
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_deref()
+                    .is_some_and(|guid| {
+                        windows::set_tray_tooltip(&tray.icon, guid, &tooltip).is_ok()
+                    });
+                #[cfg(target_os = "macos")]
+                let shown = tray.icon.set_tooltip(Some(&tooltip)).is_ok();
+                shown
+            });
         }
     });
 }
@@ -176,4 +214,38 @@ pub(super) fn remove() {
     TRAY.with(|slot| {
         slot.borrow_mut().take();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn unchanged_content_is_written_once_until_the_tray_is_registered_again() {
+        let count = Cell::new(0);
+        let write = |written: &Written, text: &str, succeeds: bool| {
+            written.update(text, || {
+                count.set(count.get() + 1);
+                succeeds
+            });
+            count.get()
+        };
+        let written = Written::default();
+        assert_eq!(write(&written, "待機中", true), 1);
+        assert_eq!(write(&written, "待機中", true), 1);
+        assert_eq!(write(&written, "処理中", true), 2);
+        assert_eq!(write(&written, "待機中", true), 3);
+        // 登録し直されたトレイには、同じ内容でも書く。
+        written.forget();
+        assert_eq!(write(&written, "待機中", true), 4);
+        assert_eq!(write(&written, "待機中", true), 4);
+        // 作り直したトレイは、記録を持たずに始まる。
+        let written = Written::default();
+        assert_eq!(write(&written, "待機中", true), 5);
+        // 書けなかった内容は、書けるまで繰り返す。
+        assert_eq!(write(&written, "処理中", false), 6);
+        assert_eq!(write(&written, "処理中", true), 7);
+        assert_eq!(write(&written, "処理中", true), 7);
+    }
 }
