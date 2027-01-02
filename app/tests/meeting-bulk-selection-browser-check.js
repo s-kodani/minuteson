@@ -147,6 +147,9 @@ async (page, capturePath) => {
   check(JSON.stringify(audioActions) === JSON.stringify(["publish", "delete_including_unregistered", "publish"]), `audio start actions ${audioActions}`);
   check(!audioLog.includes("cancel_data_operation"), "audio-only cancelled a meeting with unregistered audio");
   check(await page.evaluate(() => window.singleDialogs) === 0, "single audio confirmation appeared during the batch");
+  // 成功通知は「選択」の上に滑り込む。押している間に重なるとクリックにならないので、先に閉じる。
+  await page.getByRole("button", { name: "成功通知を閉じる", exact: true }).click();
+  await page.getByRole("button", { name: "成功通知を閉じる", exact: true }).waitFor({ state: "detached" });
   await select();
   check(await page.getByText("音声は削除済みです。音声のみ削除の対象外です。").count() >= 1, "deleted audio not reflected");
   results.push("audio-only batch uses the audio review path and includes unregistered audio like the single-item flow");
@@ -387,6 +390,8 @@ async (page, capturePath) => {
       return f.reread();
     }, [T.a, on]);
     await page.clock.runFor(300);
+    // 読み直しの結果が一覧に出るまで待つ。待たずに次へ進むと、診断がなくなった状態が一度も反映されないことがある。
+    await page.locator(".meeting-table tbody tr").filter({ hasText: T.a }).getByText(on ? "音声なし" : "録音済み", { exact: true }).waitFor();
   };
   await page.getByRole("button", { name: "通知一覧", exact: true }).click();
   await diagnose(true);
