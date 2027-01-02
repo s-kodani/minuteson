@@ -203,6 +203,7 @@ impl Storage {
             }
             return super::jobs::load_job(&tx, &id)?.ok_or("処理が見つかりません".into());
         }
+        self.require_meeting_writable(&tx, &request.meeting_id)?;
         // Existing operation IDs may be read back after completion, but a new
         // operation must compare its human-confirmed base before copying input.
         if let Some(target) = &target {

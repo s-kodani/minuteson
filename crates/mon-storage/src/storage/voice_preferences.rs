@@ -75,6 +75,7 @@ impl Storage {
         if current.payload == payload {
             return Ok(current);
         }
+        self.require_writable()?;
         let json = serde_json::to_string(&payload).map_err(|e| e.to_string())?;
         let version = expected_version
             .checked_add(1)

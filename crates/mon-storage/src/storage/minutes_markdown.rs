@@ -288,6 +288,17 @@ impl Storage {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
+        // 応答を失った保存の照合は読むだけなので、止めている間も通す。
+        let replayed: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM minutes_markdown WHERE meeting_id=?1 AND operation_id=?2)",
+                [&request.meeting_id, &request.operation_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if !replayed {
+            self.require_meeting_writable(&tx, &request.meeting_id)?;
+        }
         let document = save(&tx, &request)?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok(document)

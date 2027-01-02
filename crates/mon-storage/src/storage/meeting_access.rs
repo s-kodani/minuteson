@@ -78,17 +78,36 @@ impl Storage {
             .map_err(|_| "DBロックを取得できません")?;
         self.begin_meeting_work_locked(&db, meeting, kind, job)
     }
-    /// 利用者が会議を直接書き換える操作の入口。データは SQLite の側の拒否でも守られるが、
+    /// 利用者が直接触る書き込みの入口。データは SQLite の側の拒否でも守られるが、
     /// その文は画面に出せないので、止めている理由をここで返す。
+    /// 保守は接続のロックを持って始まるので、ロックを取ってから呼ぶ。
+    pub(super) fn require_writable(&self) -> Result<(), String> {
+        self.require_data_writable()?;
+        self.require_no_maintenance()
+    }
+    fn require_no_maintenance(&self) -> Result<(), String> {
+        if self.maintenance.load(std::sync::atomic::Ordering::Acquire) {
+            return Err("保存領域の切替・保守が進行中です".into());
+        }
+        Ok(())
+    }
+    /// 会議を書き換える操作の入口。
     pub(super) fn require_meeting_writable(
         &self,
         db: &Connection,
         meeting: &str,
     ) -> Result<(), String> {
         self.require_data_writable()?;
-        if self.maintenance.load(std::sync::atomic::Ordering::Acquire) {
-            return Err("保存領域の切替・保守が進行中です".into());
-        }
+        self.require_meeting_open(db, meeting)
+    }
+    /// SQLite が会議への書き込みを拒む間だけ断る。処理を止める操作のように、
+    /// 書き込みの受付を止めた後も通す必要があるものに使う。
+    pub(super) fn require_meeting_open(
+        &self,
+        db: &Connection,
+        meeting: &str,
+    ) -> Result<(), String> {
+        self.require_no_maintenance()?;
         if reserved(db, meeting)? {
             return Err("この会議は削除の確認・処理中です".into());
         }
