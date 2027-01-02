@@ -43,6 +43,8 @@ export function useDataOperation() {
     if (failed) failures.current.add(key); else failures.current.delete(key);
     observationRef.current?.settle();
   };
+  /** 受付の結果が分からない間は、合図を待たずに状態を読み直し続ける。 */
+  const awaitEvidence = (owner: string, waiting: boolean) => mark(`evidence:${owner}`, waiting);
   const refreshWriteState = async () => {
     const epoch = ++writeRead.current;
     try {
@@ -168,6 +170,6 @@ export function useDataOperation() {
     observationRef.current = observation;
     return () => { disposed = true; observationRef.current = null; observation.stop(); ++readEpoch.current; ++writeRead.current; ++jobsRead.current; pendingLists.current = new Map(); failures.current.clear(); };
   }, []);
-  return { jobs, jobsError, dismissJob, snapshot, connected, availability, deletionListing, deletionSupported, modelDeletionListing, modelDeletionSupported, audioDeletionListing, audioDeletionSupported, listingErrors, writeState, writeStateError, refreshWriteState, error, accept, refresh, subscribe, getSnapshot: () => current.current };
+  return { jobs, jobsError, dismissJob, snapshot, connected, availability, deletionListing, deletionSupported, modelDeletionListing, modelDeletionSupported, audioDeletionListing, audioDeletionSupported, listingErrors, writeState, writeStateError, refreshWriteState, error, accept, refresh, awaitEvidence, subscribe, getSnapshot: () => current.current };
 }
 export type DataOperation = ReturnType<typeof useDataOperation>;

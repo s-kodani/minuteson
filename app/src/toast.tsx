@@ -25,7 +25,9 @@ export function ToastNotice({ scope, type, message, details, level = "success", 
     let active = true;
     const run = async () => { const current = latest.current.action; if (active && current && !current.disabled) await current.run(); };
     if (message) (historyOnly ? toasts.record.bind(toasts) : toasts.show.bind(toasts))({ key, message, details, historyOnly, level, important, eventId, replaceEventHistory, meetingId, onClose: () => { if (active) latest.current.onClose?.(); }, onRendered:()=>{if(active)latest.current.onRendered?.();}, action: action ? { ...action, run } : undefined });
-    else { if(clearHistoryOnResolve)toasts.forget(key);else toasts.resolve(key); if (priorKey.current !== key) toasts.resolve(priorKey.current); }
+    else if(clearHistoryOnResolve)toasts.forget(key);else toasts.resolve(key);
+    // 範囲が変わると、前の範囲の通知を消せるのはここだけになる。文言が続いていても残さない。
+    if (priorKey.current !== key) toasts.resolve(priorKey.current);
     priorKey.current = key;
     return () => { active = false; toasts.detachAction(key, run); };
   }, [key, message, details, level, important, eventId, replaceEventHistory, action?.kind, action?.label, action?.disabled, meetingId, historyOnly, clearHistoryOnResolve]);

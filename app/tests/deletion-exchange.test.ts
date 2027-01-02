@@ -32,3 +32,12 @@ test("concurrent commands coalesce and release the operation lock after failure"
   await exchange.run(async () => { throw { code: "failed", message: "safe message", retryDisposition: "never" }; });
   assert.equal(exchange.getSnapshot().error, "safe message"); assert.equal(exchange.running.current, false);
 });
+test("a review verified while its failure is still being reported leaves no warning behind", async () => {
+  const exchange = new DeletionExchange("meeting_deletion_not_started");
+  const verify = () => exchange.reconcile(snapshot({ busy: true }), undefined, () => true);
+  await exchange.run(() => exchange.review({ id: "meeting", pending: false, revision: 4 }, async () => { throw Error("lost"); })
+    .catch(cause => { assert.equal(verify(), false); throw cause; }));
+  assert.match(exchange.getSnapshot().error, /確認の受付を確定できません/);
+  assert.equal(verify(), true);
+  assert.deepEqual(exchange.getSnapshot(), { rpcBusy: false, unknown: false, error: "" });
+});

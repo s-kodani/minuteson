@@ -187,7 +187,9 @@ impl DataController {
         pending: bool,
     ) -> Result<Snapshot, AppError> {
         let meeting = if pending {
-            app.state::<Storage>().deletion_operation_meeting(&id)?
+            app.state::<Storage>()
+                .deletion_operation_meeting(&id)
+                .map_err(|e| AppError::not_started(DeletionKind::Meeting, e, Some(id.clone())))?
         } else {
             id.clone()
         };
@@ -196,7 +198,9 @@ impl DataController {
                 .map_err(|e| {
                     AppError::not_started(DeletionKind::Meeting, e, pending.then(|| id.clone()))
                 })?;
-        let (snapshot, cancel, previous) = app.state::<Self>().begin(Kind::Deletion)?;
+        let (snapshot, cancel, previous) = app
+            .state::<Self>()
+            .begin_deletion(DeletionKind::Meeting, pending.then_some(id.as_str()))?;
         let token = snapshot
             .token
             .clone()
@@ -224,7 +228,9 @@ impl DataController {
         let lease = Admission::acquire_audio_deletion(app, operation).map_err(|e| {
             AppError::not_started(DeletionKind::Audio, e, operation.map(str::to_owned))
         })?;
-        let (snapshot, cancel, previous) = app.state::<Self>().begin(Kind::AudioDeletion)?;
+        let (snapshot, cancel, previous) = app
+            .state::<Self>()
+            .begin_deletion(DeletionKind::Audio, operation)?;
         let token = snapshot
             .token
             .clone()
@@ -255,8 +261,7 @@ impl DataController {
             .to_owned();
         let (snapshot, cancel, previous) = app
             .state::<Self>()
-            .begin(Kind::ModelDeletion)
-            .map_err(|e| AppError::not_started(DeletionKind::Model, e, operation))?;
+            .begin_deletion(DeletionKind::Model, operation.as_deref())?;
         let token = snapshot
             .token
             .clone()
