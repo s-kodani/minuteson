@@ -328,6 +328,8 @@ Rustの`incremental=false`や`rlib`のみの生成は、既定設定へ自動適
 
 画面検査はPlaywrightを直接実行します。テスト名が検査の名前なので、対象は`--grep`で絞ります。一覧は`test:browser:list`で確認できます。
 
+検査を追加したら、[一覧](../../app/tests/browser-suites.mjs)にも載せます。載せ忘れた検査があると`npm test`が失敗します。製品の不具合が分かっていて、まだ直していないものを確かめる検査は、同じファイルの`knownFailures`に理由を書きます。失敗を期待した結果として扱い、不具合を直すと検査が失敗するので、そのときに記載を消します。検査を通すための置き場所にはしません。
+
 ```sh
 npm --prefix app run test:browser -- --grep internal-logs-
 npm --prefix app run test:browser:list -- --grep workspace

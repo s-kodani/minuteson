@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
-import { browserSuites, fixtureReadiness } from "../browser-suites.mjs";
+import { browserSuites, fixtureReadiness, knownFailures } from "../browser-suites.mjs";
 import { applyMinutesFixtureTheme } from "../minutes-browser-helpers.js";
 import { applyPlaybackFixtureTheme } from "../playback-browser-helpers.js";
 
@@ -11,6 +11,7 @@ const touchTest = test.extend({ hasTouch: true });
 for (const [name, fixture, source] of browserSuites) {
   const run = name === "info" || name === "recognition-review" ? touchTest : test;
   run(name, async ({ page, baseURL, request }, info) => {
+    test.fail(name in knownFailures, knownFailures[name]);
     // One virtual clock covers reloads and popup pages in this isolated context.
     // Time-window assertions advance it explicitly instead of sleeping on CI.
     // 性能検査は実時間とブラウザー本来の描画フレームを使う。

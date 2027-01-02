@@ -117,6 +117,15 @@ async (page,capturePath,detailUI)=>{
   check(await count("start_recording")===0&&await count("create_meeting")===0,"fresh microphone failure saved new meeting");
   results.push("fresh input admission fails before confirmation or any new meeting write");
 
+  await boot();
+  await page.evaluate(()=>window.closeFixture.recordChanged({phase:"recording",sessionId:crypto.randomUUID(),meetingId:window.dataFixture.meetings[0].id}));
+  await page.locator(".sidebar").getByRole("button",{name:"設定",exact:true}).click();
+  await page.keyboard.press("Meta+n");
+  await page.waitForFunction(()=>document.activeElement?.getAttribute("aria-label")==="録音状態");
+  check(await page.evaluate(()=>document.querySelector(".content").textContent.includes(window.dataFixture.meetings[0].title)&&window.closeFixture.recording.phase==="recording"),"Cmd N during a recording left its meeting");
+  check(await count("create_meeting")===0&&await count("start_recording")===0&&await count("stop_recording")===0,"Cmd N during a recording started or stopped one");
+  results.push("Cmd N during a recording returns to its meeting without starting or stopping");
+
   await boot();await page.keyboard.press("Meta+n");await name().waitFor();
   check(await count("create_meeting")===0&&await count("start_recording")===0,"shortcut persisted preparation");
   results.push("Cmd N follows the same dedicated preparation path without creating an empty meeting");

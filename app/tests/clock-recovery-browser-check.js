@@ -29,7 +29,7 @@ async page=>{
     results.push("both main inputs retain the explicit clock interruption, not a connected/saved claim");
     for(const [width,theme] of [[1280,"light"],[960,"dark"],[360,"dark"]]){
       await page.setViewportSize({width,height:900});
-      await page.getByRole("banner").getByRole("combobox",{name:"表示テーマ",exact:true}).selectOption(theme);
+      await page.emulateMedia({colorScheme:theme});await page.waitForFunction(theme=>document.documentElement.dataset.theme===theme,theme);
       await state("disconnected");
       check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`main clock labels overflow ${width}`);
       await page.screenshot({path:`output/playwright/mon-clock-control/clock-recovery-main-${width}-${theme}.png`});

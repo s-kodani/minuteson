@@ -71,5 +71,11 @@ async (page, capturePath, detailUI) => {
   await page.getByRole('alert').filter({ hasText: '模擬の保存音声確認失敗' }).waitFor();
   check((await player.innerText()).includes('0:00 / --:--') && await player.getByRole('button', { name: '再生', exact: true }).isDisabled(), 'failed summary retained a duration or enabled playback');
   results.push('summary failure keeps unknown duration and disables playback');
+  await page.evaluate(() => Object.assign(window.monBrowserFixture, { meetingSummaryFailure: false, meetingPlaybackModes: [] }));
+  await page.locator('.sidebar').getByRole('button', { name:'会議一覧', exact:true }).click();
+  await page.getByRole('button', { name: '会議A', exact: true }).click();
+  await page.getByRole('alert').filter({ hasText: '再生できる確定済み音声がありません' }).first().waitFor();
+  check(await player.getByRole('button', { name: '再生', exact: true }).isDisabled() && await count('prepare_meeting_playback') === 0, 'a meeting without saved audio could be played');
+  results.push('a meeting without saved audio stays disabled');
   return { passed: results.length, results };
 }

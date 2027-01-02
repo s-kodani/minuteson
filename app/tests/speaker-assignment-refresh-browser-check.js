@@ -46,12 +46,12 @@ async (page, capturePath = path => path) => {
     await f.emitTranscriptChange('voice-identity-changed');
   });
   await page.waitForFunction(() => !!window.monBrowserFixture.releaseAnalysisRead);
-  await openText(); await publish();
+  // 読み直しの間は編集を始められない。その間に公開された版も、読み終えてから反映する。
+  await row().getByRole('button', { name: '00:00:00の発言を編集', exact: true }).waitFor({ state: 'detached' });
+  await publish();
   await page.evaluate(() => { const f = window.monBrowserFixture; f.holdAnalysisRead = false; f.releaseAnalysisRead(); });
-  await unchanged();
-  await row().getByRole('button', { name: 'キャンセル', exact: true }).click();
   await replacement().waitFor();
-  results.push('editing started during a read invalidates the stale response and preserves pending refresh');
+  results.push('a read in progress blocks editing and a version published meanwhile is still applied');
 
   await boot();
   await page.getByRole('button', { name: '田中を編集', exact: true }).click();
@@ -80,9 +80,10 @@ async (page, capturePath = path => path) => {
     f.currentId = f.candidate.id; // Deliberately retain a draft from the old revision.
     await f.emitTranscriptChange();
   });
-  await page.getByRole('alert').filter({ hasText: '保存された文字起こしと編集が一致しません。' }).first().waitFor();
-  check(await row().count() === 1 && await replacement().count() === 0, 'inconsistent analysis/draft pair replaced the editor');
-  results.push('inconsistent revision and draft reads are rejected without replacing the editor');
+  await replacement().waitFor();
+  await page.getByRole('button', { name: '文字起こしの注意事項を開く', exact: true }).waitFor();
+  check(await replacement().getByRole('button', { name: /の発言を編集$/ }).count() === 0, 'a draft of another revision became editable');
+  results.push('a draft of another revision is rejected; the confirmed text is shown without editing');
 
   await boot();
   await page.evaluate(async () => {

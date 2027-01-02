@@ -23,5 +23,13 @@ async (page, _capturePath, detailUI) => {
   check(await close.evaluate(e=>e===document.activeElement),"modal Tab did not wrap to safe close");
   await close.press("Escape");
   check(await button("00:00:00の話者を変更").evaluate(e=>e===document.activeElement),"modal dismissal lost keyboard entry");
-  return {passed:1,results:["search, body Enter/Space, commit/cancel, individual speaker modal Tab and Escape through visible controls"]};
+  const results=["search, body Enter/Space, commit/cancel, individual speaker modal Tab and Escape through visible controls"];
+
+  // 画面のショートカットは、開いた画面の中では働かない。
+  await button("00:00:00の話者を変更").press("Space"); await close.waitFor();
+  await close.press(`${primary}+n`); await close.press(`${primary}+f`);
+  check(await close.isVisible()&&await close.evaluate(e=>e===document.activeElement)&&await page.locator("#recording-title").count()===0,"a workspace shortcut escaped the open dialog");
+  await close.press("Escape");
+  results.push("workspace shortcuts do nothing while a dialog is open");
+  return {passed:results.length,results};
 }
