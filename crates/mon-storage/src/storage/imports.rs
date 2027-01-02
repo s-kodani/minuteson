@@ -365,7 +365,7 @@ impl Storage {
     ) -> Result<ImportSnapshot, String> {
         mon_core::observation::stage("import_checking_audio", None, "bytes");
         if cancelled() {
-            return Err("取り込み保存の検証を停止しました".into());
+            return Err(mon_core::cancellation::IMPORT_SAVED_CHECK.into());
         }
         let before = self.audio_import(id)?;
         let _owner = self.begin_meeting_work(&before.meeting_id, "import", None)?;
@@ -475,7 +475,7 @@ impl Storage {
         // Recheck immutable evidence immediately before opening the DB commit.
         self.checked_import_file(&manifest_path, Some(&evidence), cancelled)?;
         if cancelled() {
-            return Err("取り込み保存の検証を停止しました".into());
+            return Err(mon_core::cancellation::IMPORT_SAVED_CHECK.into());
         }
         let mut db = self
             .connection
@@ -668,7 +668,7 @@ impl Storage {
         let mut recovered = Vec::new();
         for (id, meeting) in ids {
             if cancelled() {
-                return Err("取り込み回復の検証を停止しました".into());
+                return Err(mon_core::cancellation::IMPORT_RECOVERY_CHECK.into());
             }
             let result = (|| {
                 let _owner = self.begin_meeting_work(&meeting, "import", None)?;

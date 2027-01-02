@@ -166,3 +166,42 @@ fn shared_decoder_publishes_valid24_in32_as_canonical_wav() {
     assert!(decode(&input, Some(&output), &|| false).is_err());
     assert_eq!(std::fs::read(&output).unwrap(), wav);
 }
+
+fn flac_source(root: &Path, frames: usize) -> Vec<u8> {
+    let (mut input, _) = crate::test_support::caf_audio_fixture(root, 16000, 1, frames);
+    let path = root.join("fixture.flac");
+    crate::audio::flac::write_segment(&mut input, 0, frames as u64, &path, &|| false, &|_| {})
+        .unwrap();
+    std::fs::read(path).unwrap()
+}
+
+// 文言を書き写さず、復号を実際に止めた結果が、取り込みの取り消しと判定されることを確かめる。
+#[test]
+fn a_decode_stopped_at_any_checkpoint_is_recognized_as_a_cancellation() {
+    use std::cell::Cell;
+    let root = tempfile::tempdir().unwrap();
+    let directory = root.path().canonicalize().unwrap();
+    let input = directory.join("input");
+    for bytes in [
+        fixture(16, None, 1, &[0; 2 * 9000]),
+        flac_source(&directory, 9000),
+    ] {
+        std::fs::write(&input, bytes).unwrap();
+        for checkpoints in 0.. {
+            let output = directory.join("output.wav");
+            let calls = Cell::new(0);
+            let result = decode(&input, Some(&output), &|| {
+                calls.set(calls.get() + 1);
+                calls.get() > checkpoints
+            });
+            let _ = std::fs::remove_file(output);
+            if calls.get() <= checkpoints {
+                result.unwrap();
+                assert!(checkpoints > 1, "{checkpoints}");
+                break;
+            }
+            let error = result.unwrap_err();
+            assert!(super::super::is_cancellation_error(&error), "{error}");
+        }
+    }
+}

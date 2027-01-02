@@ -689,13 +689,13 @@ mod tests {
     #[test]
     fn expected_cancellation_does_not_hide_a_failed_cleanup_or_unrequested_stop() {
         let mut snapshot = Snapshot::default();
-        snapshot.finish_error("ファイル照合を中断しました".into(), true);
+        snapshot.finish_error(mon_core::cancellation::FILE_CHECK.into(), true);
         assert_eq!(snapshot.phase, "cancelled");
         assert!(snapshot.error_message.is_none());
 
         for (message, cancel_requested) in [
             ("取り込みの一時ファイルを整理できませんでした", true),
-            ("音声取り込みを中断しました", false),
+            (mon_core::cancellation::IMPORT, false),
         ] {
             snapshot.finish_error(message.into(), cancel_requested);
             assert_eq!(snapshot.phase, "failed");

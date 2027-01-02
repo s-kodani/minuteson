@@ -468,7 +468,7 @@ impl Admission {
             || (include_notices && !state.notice_writers.is_empty())
         {
             if cancelled() {
-                return Err("解析停止の待機を取り消しました".into());
+                return Err(mon_core::cancellation::ANALYSIS_STOP_WAIT.into());
             }
             let remaining = timeout
                 .checked_sub(started.elapsed())
@@ -478,7 +478,7 @@ impl Admission {
                 .map_err(|_| "解析の停止待ちに失敗しました")?;
         }
         if cancelled() {
-            return Err("解析停止の待機を取り消しました".into());
+            return Err(mon_core::cancellation::ANALYSIS_STOP_WAIT.into());
         }
         Ok(())
     }
