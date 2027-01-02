@@ -840,7 +840,17 @@ fn backup_hashes_each_audio_file_only_while_writing_and_reading_back() {
     )
     .unwrap();
     super::super::HASHED.set(written);
-    assert_hashed_twice(&audio_sizes(&verified));
+    // 会議の説明はメモリーから書くので、照合は読み戻しの1回だけになる。
+    let manifest = contents::manifest_bytes().len() as u64;
+    let (manifests, audio): (Vec<_>, Vec<_>) = audio_sizes(&verified)
+        .into_iter()
+        .partition(|size| *size == manifest);
+    assert_eq!(
+        super::super::HASHED.with_borrow(|sizes| sizes.iter().filter(|s| **s == manifest).count()),
+        manifests.len()
+    );
+    assert!(!audio.is_empty());
+    assert_hashed_twice(&audio);
 }
 
 #[test]

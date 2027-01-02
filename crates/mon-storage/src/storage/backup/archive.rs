@@ -204,20 +204,14 @@ impl Snapshot<'_> {
             source_sha256: None,
             transform: Transform::Identity,
         }];
-        let mut sources = vec![data];
+        let data = AssetSource::File(data);
+        let mut sources = vec![&data];
         let mut omitted = Vec::new();
         for item in &self.assets {
             let a = &item.asset;
-            let path = format!(
-                "{}/{}",
-                if a.state == "missing" {
-                    "omitted"
-                } else {
-                    "assets"
-                },
-                item.key
-            );
-            if a.state == "missing" {
+            let omit = matches!(item.source, AssetSource::Omitted);
+            let path = format!("{}/{}", if omit { "omitted" } else { "assets" }, item.key);
+            if omit {
                 omitted.push(OmittedAsset {
                     asset_id: a.id.clone(),
                     meeting_id: a.meeting_id.clone(),
@@ -237,7 +231,7 @@ impl Snapshot<'_> {
                     source_sha256: Some(a.content_hash.clone()),
                     transform: Transform::Identity,
                 });
-                sources.push(item.path.clone());
+                sources.push(&item.source);
             }
         }
         let lookup = |_meeting: &str, id: &str| -> Result<String, String> {
@@ -299,7 +293,18 @@ impl Snapshot<'_> {
         mon_core::observation::stage("writing_backup", Some(required), "bytes");
         mon_core::observation::advance(HEADER_BYTES + bytes.len() as u64);
         let mut source_proofs = Vec::with_capacity(sources.len());
-        for (entry, path) in manifest.entries.iter().zip(&sources) {
+        for (entry, source) in manifest.entries.iter().zip(&sources) {
+            let path = match source {
+                AssetSource::File(path) => path,
+                AssetSource::Manifest => {
+                    check_cancelled(cancelled)?;
+                    let bytes = contents::manifest_bytes();
+                    output.write_all(bytes).map_err(|e| e.to_string())?;
+                    mon_core::observation::advance(bytes.len() as u64);
+                    continue;
+                }
+                AssetSource::Omitted => return Err("削除済みの音声は書き出せません".into()),
+            };
             let (mut source, before) = open_source(path)?;
             // 元の管理ファイルを直接読み、DBに記録した内容との一致をここで確かめる。
             if stream_observed(&mut source, Some(output), entry.size, cancelled)?.1 != entry.sha256
@@ -315,7 +320,7 @@ impl Snapshot<'_> {
                 });
             }
             verify_audio_header(&mut audio, entry, &mut source)?;
-            source_proofs.push(before);
+            source_proofs.push((path, before));
         }
         if !audio.is_empty() {
             return Err("バックアップに音声ファイルがありません".into());
@@ -331,7 +336,7 @@ impl Snapshot<'_> {
         )?;
         mon_core::observation::stage("checking_source", None, "bytes");
         self.verify_control(cancelled)?;
-        for (path, before) in sources.iter().zip(&source_proofs) {
+        for (path, before) in &source_proofs {
             check_cancelled(cancelled)?;
             if !same_file(
                 before,

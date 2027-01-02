@@ -207,8 +207,17 @@ pub(super) struct StagedAsset {
     pub asset: FileAsset,
     // Opaque generated key, not a source relative path or a title.
     pub key: String,
-    // 会議内容の一覧は作業領域に作る。音声は元の管理ファイルを指し、書き出し時に読んで照合する。
-    pub path: PathBuf,
+    pub source: AssetSource,
+}
+
+/// バックアップへ書く内容の出どころ。
+pub(super) enum AssetSource {
+    /// 元の管理ファイル。書き出し時に読んで照合する。
+    File(PathBuf),
+    /// 全会議で同じ会議の説明。作業領域にファイルを作らず、メモリーから書く。
+    Manifest,
+    /// 削除済みの音声。記録だけを書く。
+    Omitted,
 }
 
 impl Storage {
@@ -331,10 +340,8 @@ impl Storage {
         verify_database_schema(&db).map_err(|e| e.to_string())?;
         let meetings = read_meetings(&db)?;
         let deleted_audio = deleted_audio::Native::capture(self, &db, cancelled)?;
-        let asset_directory = stage.path().join("assets");
-        scratch::directories(&asset_directory)?;
         let (contents, mut staged) =
-            contents::Contents::capture(&mut db, stage.path(), &deleted_audio, cancelled)?;
+            contents::Contents::capture(&mut db, &deleted_audio, cancelled)?;
         let voices = super::voice::audio::assets(&db)?;
         let mut selected = Vec::new();
         for (id, meeting, missing) in contents.assets() {
@@ -356,8 +363,8 @@ impl Storage {
         for asset in selected {
             check_cancelled(cancelled)?;
             let key = Uuid::new_v4().to_string();
-            let path = if asset.state == "missing" {
-                asset_directory.join(&key)
+            let source = if asset.state == "missing" {
+                AssetSource::Omitted
             } else {
                 // 中身は読まずに、実体の種類・サイズ・パスを先に確かめる。
                 let path = source_path(self, &asset)?;
@@ -367,9 +374,9 @@ impl Storage {
                 if path.canonicalize().map_err(|e| e.to_string())? != path {
                     return Err("管理ファイルの内容・パスが変更されています".into());
                 }
-                path
+                AssetSource::File(path)
             };
-            staged.push(StagedAsset { asset, key, path });
+            staged.push(StagedAsset { asset, key, source });
         }
         mon_core::observation::stage("checking_source", None, "bytes");
         drop(db);
