@@ -376,10 +376,11 @@ impl Storage {
             .connection
             .lock()
             .map_err(|_| "DBロックを取得できません".to_string())?;
-        self.require_data_writable()?;
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| error.to_string())?;
+        let job = load_job(&transaction, job_id)?.ok_or("処理が見つかりません")?;
+        self.require_meeting_writable(&transaction, &job.meeting_id)?;
         let snapshot = JobStore::resume_job(&transaction, job_id)?;
         transaction.commit().map_err(|error| error.to_string())?;
         mon_core::observation::job(&snapshot);
@@ -539,6 +540,17 @@ impl Storage {
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
+        // 応答を失った再試行の照合は読むだけなので、止めている間も通す。
+        let replayed: bool = transaction
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM processing_jobs WHERE operation_id=?1)",
+                [operation_id],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if !replayed {
+            self.require_meeting_writable(&transaction, &source.meeting_id)?;
+        }
         let next = match JobStore::enqueue_retry_job(
             &transaction,
             source,
@@ -576,6 +588,8 @@ impl Storage {
             .connection
             .lock()
             .map_err(|_| "DBロックを取得できません")?;
+        let job = load_job(&connection, job_id)?.ok_or("処理が見つかりません")?;
+        self.require_meeting_open(&connection, &job.meeting_id)?;
         JobStore::request_job_pause(&connection, job_id, reason)
     }
 
@@ -609,6 +623,8 @@ impl Storage {
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| error.to_string())?;
+        let job = load_job(&transaction, job_id)?.ok_or("処理が見つかりません")?;
+        self.require_meeting_open(&transaction, &job.meeting_id)?;
         let snapshot = JobStore::finish_job(
             &transaction,
             job_id,

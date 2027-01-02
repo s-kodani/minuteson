@@ -425,6 +425,13 @@ impl Storage {
         if flow.stage == "review" {
             return Ok(Publication::Published { flow });
         } // Lost publication response: read-only replay.
+        {
+            let db = self
+                .connection
+                .lock()
+                .map_err(|_| "DBロックを取得できません")?;
+            self.require_meeting_writable(&db, meeting)?;
+        }
         if flow.lock_version != version || !(flow.ready_to_publish || flow.replacement_ready) {
             return Err("再生成の完了状態が変更されています".into());
         }

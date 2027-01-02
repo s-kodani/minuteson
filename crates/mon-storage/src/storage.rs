@@ -63,6 +63,8 @@ mod record_watch;
 pub mod recording_generations;
 mod recording_preparation;
 pub mod recordings;
+#[cfg(all(test, any(unix, windows)))]
+mod refused_writes_tests;
 mod revisions;
 #[cfg(any(unix, windows))]
 pub mod salvage;

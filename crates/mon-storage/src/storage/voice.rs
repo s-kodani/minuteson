@@ -622,6 +622,7 @@ impl Storage {
                 }
                 return jobs::load_job(&db, &id)?.ok_or("声の処理がありません".into());
             }
+            self.require_meeting_writable(&db, &request.meeting_id)?;
         }
         self.require_model_storage()?;
         let post_analysis::Execution {
@@ -638,6 +639,8 @@ impl Storage {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
+        // モデルの確認の間に始まった保守・削除もここで断る。
+        self.require_meeting_writable(&tx, &request.meeting_id)?;
         let (view, _, hash) = working(&tx, &request.meeting_id)?;
         if let Some(intent) = intent {
             intent.check(&tx, &view.id, &hash)?;
@@ -947,6 +950,7 @@ impl Storage {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
+        self.require_meeting_writable(&tx, meeting)?;
         let (view, _, hash) = working(&tx, meeting)?;
         if view.id != analysis
             || hash != expected_working_hash
