@@ -262,7 +262,7 @@
   {
    "label": "メーターが音を示す間の配達途絶を無音とみなすまで(5秒)・macOSの読み出し名",
    "file": "probes/macos-capture/Sources/MONMacOSCapture/CaptureCore.swift",
-   "pattern": "static let playingOverrideNanoseconds = \\w+\\(mon_capture_limit\\((\\w+)\\)\\)",
+   "pattern": "static let playingOverrideNanoseconds = \\w+\\(\\s*mon_capture_limit\\((\\w+)\\)\\)",
    "expect": "MonLimitPlayingOverrideNanoseconds"
   },
   {

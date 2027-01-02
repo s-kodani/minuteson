@@ -8,20 +8,24 @@ enum CaptureCore {
   static let maximumPendingBytes = Int(mon_capture_limit(MonLimitMaxPendingBytes))
   static let maximumPendingNanoseconds = Int64(mon_capture_limit(MonLimitMaxPendingNanoseconds))
   static let maximumPendingPackets = Int(mon_capture_limit(MonLimitMaxPendingPackets))
-  static let acquisitionTimeoutNanoseconds = Int64(mon_capture_limit(MonLimitAcquisitionTimeoutNanoseconds))
+  static let acquisitionTimeoutNanoseconds = Int64(
+    mon_capture_limit(MonLimitAcquisitionTimeoutNanoseconds))
   static let retryNanoseconds = Int64(mon_capture_limit(MonLimitRetryNanoseconds))
   static let maximumStoragePendingBytes = Int(mon_capture_limit(MonLimitMaxStoragePendingBytes))
-  static let maximumStoragePendingNanoseconds = Int64(mon_capture_limit(MonLimitMaxStoragePendingNanoseconds))
+  static let maximumStoragePendingNanoseconds = Int64(
+    mon_capture_limit(MonLimitMaxStoragePendingNanoseconds))
   static let maximumStoragePendingJobs = Int(mon_capture_limit(MonLimitMaxStoragePendingJobs))
   static let maximumSilenceNanoseconds = Int64(mon_capture_limit(MonLimitMaxSilenceNanoseconds))
   static let inputStallNanoseconds = Int64(mon_capture_limit(MonLimitInputStallNanoseconds))
   static let mixLatencyNanoseconds = Int64(mon_capture_limit(MonLimitMixLatencyNanoseconds))
-  static let playingOverrideNanoseconds = Int64(mon_capture_limit(MonLimitPlayingOverrideNanoseconds))
+  static let playingOverrideNanoseconds = Int64(
+    mon_capture_limit(MonLimitPlayingOverrideNanoseconds))
   static let pcmTimeoutNanoseconds = Int64(mon_capture_limit(MonLimitPcmTimeoutNanoseconds))
   static let checkpointFrames = Int(mon_capture_limit(MonLimitCheckpointFrames))
   static let maximumLevelLineBytes = Int(mon_capture_limit(MonLimitMaxLevelLineBytes))
   static let quietRangeNanoseconds: Int64 = Int64(mon_capture_limit(MonLimitQuietRangeNanoseconds))
-  static let quietMeasurementMilliseconds: Int64 = Int64(mon_capture_limit(MonLimitQuietMeasurementNanoseconds) / 1_000_000)
+  static let quietMeasurementMilliseconds: Int64 = Int64(
+    mon_capture_limit(MonLimitQuietMeasurementNanoseconds) / 1_000_000)
   static let waveformBinMilliseconds: Int = Int(mon_capture_limit(MonLimitWaveformBinMilliseconds))
   static let waveformBins: Int = Int(mon_capture_limit(MonLimitWaveformBins))
 
