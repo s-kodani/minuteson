@@ -40,7 +40,7 @@ pub fn meeting(
     let mut prepared =
         super::operations::Prepared::pending(storage, operation, &|| lease.cancelled() || check())?;
     let p = prepared.preview();
-    let next = if p.scope_mode == "directory" && p.pending && p.execute_allowed {
+    let next = if p.pending && p.execute_allowed {
         Action::Finish
     } else {
         action(p.pending, &p.phase, p.execute_allowed, p.keep_allowed)

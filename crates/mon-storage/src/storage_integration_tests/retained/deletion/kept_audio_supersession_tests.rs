@@ -131,7 +131,7 @@ impl Kept {
         }
     }
     fn begin(&self) -> completion::Receipt {
-        let census = files::Census::capture(
+        let census = files::Census::capture_directory(
             &self.storage,
             &self.meeting,
             &crate::storage::test_support::never_cancelled,
@@ -167,7 +167,7 @@ impl Kept {
     }
     #[cfg(feature = "test-support")]
     fn finish(&self) -> String {
-        let mut prepared = operations::Prepared::fresh(
+        let mut prepared = operations::Prepared::fresh_directory(
             &self.storage,
             &self.meeting,
             &crate::storage::test_support::never_cancelled,

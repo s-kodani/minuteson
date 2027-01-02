@@ -1,3 +1,6 @@
+//! 会議のフォルダーの中のファイルの観測。音声だけの削除が使う。会議の削除は
+//! フォルダーだけを記録し、ファイルを1件ずつ観測しない（#596）。
+use super::audio;
 #[cfg(unix)]
 use super::database::Scope;
 use super::files::{Census, Manifest};
@@ -46,7 +49,16 @@ impl Fixture {
         full
     }
     fn census(&self) -> Census {
-        Census::capture(
+        Census::capture_audio_unlocked(
+            &self.storage,
+            &self.meeting,
+            &crate::storage::test_support::never_cancelled,
+        )
+        .unwrap()
+    }
+    /// 音声だけの削除の確認。同じ観測を使い、確認した後の変化を `verify` で見つける。
+    fn review(&self) -> audio::Census {
+        audio::Census::capture(
             &self.storage,
             &self.meeting,
             &crate::storage::test_support::never_cancelled,
@@ -86,7 +98,7 @@ fn deletion_file_census_is_fixed_read_only_and_contains_no_payload_or_other_meet
     let decoded: Manifest = serde_json::from_slice(&encoded).unwrap();
     assert_eq!(decoded, *census.manifest());
     assert_eq!(f.census().hash().unwrap(), census.hash().unwrap());
-    census
+    f.review()
         .verify(&f.storage, &crate::storage::test_support::never_cancelled)
         .unwrap();
     assert_eq!(
@@ -144,8 +156,9 @@ fn deletion_file_census_records_missing_corrupt_and_unknown_without_adopting_the
     assert!(unknown.registered.is_none());
     assert!(unknown.stage_hint.is_none());
     assert!(unknown.proof.is_some());
-    assert!(unknown.sha256.is_some());
-    census
+    // 中身は読まないので、ハッシュはない。
+    assert!(unknown.sha256.is_none());
+    f.review()
         .verify(&f.storage, &crate::storage::test_support::never_cancelled)
         .unwrap();
     assert!(changed.path.ends_with("changed.flac"));
@@ -265,7 +278,7 @@ fn deletion_file_census_reverification_rejects_title_file_inode_contents_additio
     for &change in changes {
         let f = Fixture::new();
         let path = f.asset("audio/file.flac", b"PAYLOAD");
-        let census = f.census();
+        let census = f.review();
         match change {
             "title" => {
                 let m = f.storage.get_meeting(&f.meeting).unwrap().unwrap();
@@ -320,7 +333,7 @@ fn deletion_file_census_refuses_leaf_parent_symlinks_hardlinks_and_registered_di
             _ => unreachable!(),
         }
         assert!(
-            Census::capture(
+            Census::capture_audio_unlocked(
                 &f.storage,
                 &f.meeting,
                 &crate::storage::test_support::never_cancelled
@@ -341,7 +354,7 @@ fn deletion_file_census_refuses_fifo_without_opening_a_blocking_stream() {
     let c = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
     assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
     let start = std::time::Instant::now();
-    assert!(Census::capture(
+    assert!(Census::capture_audio_unlocked(
         &f.storage,
         &f.meeting,
         &crate::storage::test_support::never_cancelled
@@ -379,7 +392,7 @@ fn deletion_file_census_root_and_cached_database_replacements_are_not_adopted_by
             )
             .unwrap();
         }
-        assert!(Census::capture(
+        assert!(Census::capture_audio_unlocked(
             &f.storage,
             &f.meeting,
             &crate::storage::test_support::never_cancelled
@@ -404,7 +417,7 @@ fn deletion_file_census_cancel_and_mid_read_mutation_remove_no_files_or_db_rows(
     use std::io::{Seek, SeekFrom, Write};
     let f = Fixture::new();
     let path = f.asset("file.flac", &vec![b'A'; 256 * 1024]);
-    let before = f.census();
+    let before = f.review();
     assert!(before.verify(&f.storage, &|| true).is_err());
     let scope_checks = Cell::new(0);
     Scope::capture(
@@ -419,7 +432,7 @@ fn deletion_file_census_cancel_and_mid_read_mutation_remove_no_files_or_db_rows(
     .unwrap();
     let calls = Cell::new(0);
     let changed = Cell::new(false);
-    assert!(Census::capture(&f.storage, &f.meeting, &|| {
+    assert!(Census::capture_audio_unlocked(&f.storage, &f.meeting, &|| {
         calls.set(calls.get() + 1);
         if calls.get() == scope_checks.get() + 5 {
             let mut file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
@@ -448,7 +461,7 @@ fn deletion_file_census_rejects_malformed_asset_paths_and_bounded_deep_trees() {
         )
         .unwrap();
     }
-    assert!(Census::capture(
+    assert!(Census::capture_audio_unlocked(
         &f.storage,
         &f.meeting,
         &crate::storage::test_support::never_cancelled
@@ -460,7 +473,7 @@ fn deletion_file_census_rejects_malformed_asset_paths_and_bounded_deep_trees() {
         path = path.join("d");
         std::fs::create_dir(&path).unwrap();
     }
-    assert!(Census::capture(
+    assert!(Census::capture_audio_unlocked(
         &f.storage,
         &f.meeting,
         &crate::storage::test_support::never_cancelled
@@ -483,7 +496,7 @@ fn deletion_file_census_handles_a_draft_without_directory_and_detects_active_wor
             params![id],
         )
         .unwrap();
-    assert!(Census::capture(
+    assert!(Census::capture_audio_unlocked(
         &f.storage,
         &f.meeting,
         &crate::storage::test_support::never_cancelled
@@ -524,7 +537,7 @@ fn storage_anchor_rejects_late_wal_substitution_and_keeps_maintenance_write_bloc
         return;
     }
     std::fs::write(&wal, b"not the cached WAL inode").unwrap();
-    assert!(Census::capture(
+    assert!(Census::capture_audio_unlocked(
         &f.storage,
         &f.meeting,
         &crate::storage::test_support::never_cancelled

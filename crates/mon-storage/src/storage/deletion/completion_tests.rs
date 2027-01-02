@@ -476,7 +476,7 @@ impl Fixture {
         }
     }
     fn files(&self) -> removal::Receipt {
-        let c = Census::capture(
+        let c = Census::capture_directory(
             &self.f.storage,
             &self.f.meeting,
             &crate::storage::test_support::never_cancelled,
@@ -698,7 +698,6 @@ fn compound_deletion_after_row_commit_cancel_retains_partial_state_and_finishes_
     for phase in [
         "rowsCommitted",
         "checkpointed",
-        "vacuumed",
         "purged",
         "beforeCompletionCommit",
         "completed",
@@ -978,7 +977,6 @@ fn compound_deletion_reappearing_unknown_after_row_commit_is_kept_and_never_ackn
     for phase in [
         "rowsCommitted",
         "checkpointed",
-        "vacuumed",
         "purged",
         "beforeCompletionCommit",
         "completed",
@@ -1017,7 +1015,7 @@ fn compound_deletion_reappearing_unknown_after_row_commit_is_kept_and_never_ackn
 #[cfg(unix)]
 #[test]
 fn compound_deletion_database_replacement_stops_before_commit_or_next_purge_operation() {
-    for phase in ["beforeRowsCommit", "checkpointed", "vacuumed", "completed"] {
+    for phase in ["beforeRowsCommit", "checkpointed", "completed"] {
         let f = Fixture::new();
         let mut r = f.begin();
         let path = f.f.storage.root().join("meetings.sqlite3");
@@ -1083,13 +1081,12 @@ fn compound_deletion_checkpoint_child_fixture() {
     panic!("compound checkpoint not reached");
 }
 #[test]
-fn compound_deletion_sigkill_at_eight_database_boundaries_reopens_and_finishes_all_phases() {
+fn compound_deletion_sigkill_at_each_database_boundary_reopens_and_finishes_all_phases() {
     for phase in [
         "rowsErased",
         "beforeRowsCommit",
         "rowsCommitted",
         "checkpointed",
-        "vacuumed",
         "purged",
         "beforeCompletionCommit",
         "completed",

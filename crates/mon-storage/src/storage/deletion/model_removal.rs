@@ -738,6 +738,7 @@ fn run_directory(
                 expected,
                 pending,
                 &cancelled,
+                &|| storage.managed_anchor.verify(),
                 |boundary| {
                     let mut next = r.progress.clone();
                     match boundary {

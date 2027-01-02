@@ -63,7 +63,8 @@ fn everything_created_directly_under_the_data_folders_is_listed_for_reset() {
     )
     .unwrap();
     let mut deletion =
-        operations::Prepared::fresh(&storage, &captures[1].meeting_id, &|| false).unwrap();
+        operations::Prepared::fresh_directory(&storage, &captures[1].meeting_id, &|| false)
+            .unwrap();
     let preview = deletion.preview();
     deletion
         .execute(

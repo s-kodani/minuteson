@@ -18,7 +18,8 @@ fn owned_voice_audio_roundtrips_without_its_deleted_source_meeting() {
     let lease = controller
         .begin_data_maintenance(false, false, &|| false)
         .unwrap();
-    let mut deletion = operations::Prepared::fresh(&storage, &meeting, &|| false).unwrap();
+    let mut deletion =
+        operations::Prepared::fresh_directory(&storage, &meeting, &|| false).unwrap();
     let preview = deletion.preview();
     assert!(
         deletion

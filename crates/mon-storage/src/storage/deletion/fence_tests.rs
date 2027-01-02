@@ -55,7 +55,7 @@ impl Fixture {
         intent::prepare(
             &self.storage,
             &self.operation,
-            &Census::capture(
+            &Census::capture_directory(
                 &self.storage,
                 &self.meeting,
                 &crate::storage::test_support::never_cancelled,
@@ -429,9 +429,14 @@ fn deletion_fence_cold_open_recovers_unrelated_rows_and_protects_target_until_re
 }
 
 #[test]
-fn deletion_fence_keep_unstarted_preserves_changed_files_intent_paths_and_original_consent() {
+fn deletion_fence_keep_unstarted_preserves_a_replaced_folder_intent_paths_and_original_consent() {
     let f = Fixture::new();
     let p = f.prepare();
+    // 同じ名前の別のフォルダーへの置き換えだけが、確認した後の変化になる。
+    let folder = f.storage.root().join("meetings").join(&f.meeting);
+    let retained = f.base.path().join("retained-original");
+    std::fs::rename(&folder, &retained).unwrap();
+    std::fs::create_dir_all(f.file.parent().unwrap()).unwrap();
     std::fs::write(&f.file, b"CHANGED OUTSIDE THE APPLICATION").unwrap();
     assert!(p
         .verify_live(&f.storage, &crate::storage::test_support::never_cancelled)
@@ -462,7 +467,7 @@ fn deletion_fence_keep_unstarted_preserves_changed_files_intent_paths_and_origin
             |r| r.get::<_, i64>(0)
         )
         .unwrap(),
-        3
+        1
     );
     assert!(db
         .execute(
@@ -486,6 +491,10 @@ fn deletion_fence_keep_unstarted_preserves_changed_files_intent_paths_and_origin
     assert_eq!(
         std::fs::read(&f.file).unwrap(),
         b"CHANGED OUTSIDE THE APPLICATION"
+    );
+    assert_eq!(
+        std::fs::read(retained.join("audio/source.flac")).unwrap(),
+        b"PRIVATE ORIGINAL AUDIO"
     );
     f.storage.create_meeting("ordinary writes resumed").unwrap();
 }

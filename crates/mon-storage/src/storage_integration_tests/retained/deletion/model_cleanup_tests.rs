@@ -1060,6 +1060,61 @@ fn model_deletion_resumes_after_only_the_folder_permission_changed() {
     }
 }
 
+// Windows refuses to rename the held database that the test substitutes.
+#[cfg(all(test, unix))]
+#[test]
+fn model_deletion_stops_before_moving_or_removing_the_folder_when_the_database_is_replaced() {
+    use super::super::{intent::removal, operations::Prepared};
+    let lease = crate::test_support::maintenance::DataMaintenanceLease;
+    for phase in ["armed", "staged"] {
+        let f = Fixture::new();
+        let (operation, folder) = interrupted_model_deletion(&f, "deleting_model_files");
+        let database = f.storage.root().join("meetings.sqlite3");
+        let kept = f.root.with_file_name("kept.sqlite3");
+        let changed = std::cell::Cell::new(false);
+        assert!(
+            removal::run_observed(&f.storage, &operation, &lease, &|| false, &|at| {
+                if at == phase && !changed.replace(true) {
+                    std::fs::rename(&database, &kept).unwrap();
+                    std::fs::write(&database, b"KEEP REPLACEMENT DB").unwrap();
+                }
+            })
+            .is_err(),
+            "{phase}"
+        );
+        assert!(changed.get(), "{phase}");
+        assert_eq!(std::fs::read(&database).unwrap(), b"KEEP REPLACEMENT DB");
+        let moved = std::fs::read_dir(&f.root)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with(".mon-delete-"))
+            });
+        assert_eq!(folder.exists(), phase == "armed");
+        assert_eq!(moved.is_some(), phase == "staged");
+        // Nothing in the folder was removed: it still holds every entry.
+        let present = moved.unwrap_or_else(|| folder.clone());
+        assert!(std::fs::read_dir(&present).unwrap().next().is_some());
+        // With the original database back, the recorded position is resumed.
+        std::fs::remove_file(&database).unwrap();
+        std::fs::rename(&kept, &database).unwrap();
+        let f = f.cold();
+        let mut p = Prepared::pending(&f.storage, &f.root, &operation, &lease, &|| false).unwrap();
+        p.execute(
+            &f.storage,
+            &lease,
+            &p.preview().confirmation_id,
+            false,
+            &|| false,
+            &|_| {},
+        )
+        .unwrap();
+        assert!(!folder.exists() && !present.exists(), "{phase}");
+    }
+}
+
 #[cfg(all(test, any(unix, windows)))]
 #[test]
 fn model_deletion_accepts_a_permission_change_during_review() {

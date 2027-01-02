@@ -1029,10 +1029,7 @@ impl Storage {
             .connection
             .lock()
             .map_err(|_| "DBロックを取得できません".to_string())?;
-        self.require_data_writable()?;
-        if meeting_access::reserved(&connection, id)? {
-            return Err("この会議は削除の確認・処理中です".into());
-        }
+        self.require_meeting_writable(&connection, id)?;
         let changed = connection
             .execute(
                 "UPDATE meetings SET title = ?1, updated_at = ?2, lock_version = lock_version + 1 WHERE id = ?3 AND lock_version = ?4",

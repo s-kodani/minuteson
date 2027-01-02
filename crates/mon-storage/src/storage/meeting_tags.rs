@@ -2,7 +2,7 @@
 //!
 //! 名前の検査と正規化の正本はここ。画面は同じ規則で入力を案内するだけで、
 //! 保存の前に必ずこの検査を通る。
-use super::{meeting_access, now_ms, Storage};
+use super::{now_ms, Storage};
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -261,10 +261,7 @@ impl Storage {
             .connection
             .lock()
             .map_err(|_| "DBロックを取得できません".to_string())?;
-        self.require_data_writable()?;
-        if meeting_access::reserved(&db, meeting_id)? {
-            return Err("この会議は削除の確認・処理中です".into());
-        }
+        self.require_meeting_writable(&db, meeting_id)?;
         let found: Option<i64> = db
             .query_row("SELECT 1 FROM meetings WHERE id=?1", [meeting_id], |row| {
                 row.get(0)

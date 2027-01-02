@@ -725,7 +725,7 @@ fn completed_deletion_stays_completed_after_copy_without_fencing_normal_use() {
     let lease = analysis
         .begin_data_maintenance(false, false, &crate::test_support::never_cancelled)
         .unwrap();
-    let mut prepared = crate::storage::deletion::operations::Prepared::fresh(
+    let mut prepared = crate::storage::deletion::operations::Prepared::fresh_directory(
         &s,
         &deleted.id,
         &crate::test_support::never_cancelled,

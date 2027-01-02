@@ -128,7 +128,7 @@ impl NativeFixture {
         drop(lease);
         let mut full_deletion = None;
         if full {
-            let mut p = operations::Prepared::fresh(
+            let mut p = operations::Prepared::fresh_directory(
                 &storage,
                 &meeting,
                 &crate::test_support::never_cancelled,

@@ -786,8 +786,8 @@ pub mod storage_integration_tests_retained_deletion_model_startup_tests {
 }
 pub mod storage_integration_tests_retained_deletion_operations_tests {
     #[cfg(any(unix, windows))]
-    pub fn automatic_cleanup_cancels_unstarted_without_deleting_changed_audio() {
-        crate::storage::deletion::operations::tests::automatic_cleanup_cancels_unstarted_without_deleting_changed_audio();
+    pub fn automatic_cleanup_cancels_unstarted_without_deleting_a_replaced_folder() {
+        crate::storage::deletion::operations::tests::automatic_cleanup_cancels_unstarted_without_deleting_a_replaced_folder();
     }
     #[cfg(any(unix, windows))]
     pub fn automatic_cleanup_finishes_fixed_scope_and_preserves_reappeared_files() {
@@ -830,13 +830,9 @@ pub mod storage_integration_tests_retained_deletion_operations_tests {
         crate::storage::deletion::operations::tests::deletion_review_is_read_only_and_wrong_confirmation_never_writes_or_removes();
     }
     #[cfg(any(unix, windows))]
-    pub fn deletion_unregistered_contents_require_separate_explicit_decision_before_any_intent() {
-        crate::storage::deletion::operations::tests::deletion_unregistered_contents_require_separate_explicit_decision_before_any_intent();
-    }
-    #[cfg(any(unix, windows))]
-    pub fn deletion_unstarted_keep_preserves_changed_contents_and_replays_without_claiming_restore()
-    {
-        crate::storage::deletion::operations::tests::deletion_unstarted_keep_preserves_changed_contents_and_replays_without_claiming_restore();
+    pub fn deletion_unstarted_keep_preserves_a_replaced_folder_and_replays_without_claiming_restore(
+    ) {
+        crate::storage::deletion::operations::tests::deletion_unstarted_keep_preserves_a_replaced_folder_and_replays_without_claiming_restore();
     }
     #[cfg(any(unix, windows))]
     pub fn directory_request_resumes_after_only_the_folder_permission_changed() {

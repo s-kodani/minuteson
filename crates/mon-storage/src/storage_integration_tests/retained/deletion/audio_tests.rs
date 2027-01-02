@@ -1159,7 +1159,7 @@ fn audio_only_census_cancellation_and_mid_inspection_mutation_leave_all_rows_and
     // of schema/FK cancellation checkpoints. Audio capture has two entry
     // checks instead of MeetingCensus's one, then starts its record checks.
     let first_pass_checks = Cell::new(0);
-    MeetingCensus::capture(&f.storage, &f.meeting, &|| {
+    MeetingCensus::capture_audio_unlocked(&f.storage, &f.meeting, &|| {
         first_pass_checks.set(first_pass_checks.get() + 1);
         false
     })
