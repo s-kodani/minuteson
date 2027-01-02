@@ -38,4 +38,4 @@ mon-native = { path = "../mon-native", features = ["test-support"] }
 mon-test-worker = { path = "../mon-test-worker" }
 mon-media = { path = "../mon-media", features = ["test-support"] }
 mon-storage = { path = "../mon-storage", features = ["test-support"] }
-rusqlite = { version = "0.43", features = ["bundled", "backup", "hooks"] }
+rusqlite = { version = "0.44", features = ["bundled", "backup", "hooks"] }
