@@ -196,7 +196,7 @@ class DesktopWorkflowTests(unittest.TestCase):
     def native_steps(self, event="pull_request", full=False, suite="", operating_system="Windows", rust_cache_hit=False,
                      build_release=False, workflow="Desktop platform validation", seed_runtime_cache=False,
                      ref="refs/heads/main", runtime_cache_status="built", source_ref="", native_scope="desktop",
-                     package_qa=False, capture_integration=False, worker_tests=False):
+                     package_qa=False, capture_integration=False, worker_tests=False, swift_tests=False):
         context = {"inputs.full": full, "inputs.suite": suite, "github.event_name": event,
                    "inputs.build_release": build_release,
                    "inputs.package_qa": package_qa,
@@ -210,7 +210,8 @@ class DesktopWorkflowTests(unittest.TestCase):
                        "windows_runtime", "windows_capture", "macos_capture", "macos_workers")},
                    "steps.rust_cache.outputs.cache-hit": str(rust_cache_hit).lower(),
                    "env.MON_CAPTURE_INTEGRATION": str(capture_integration).lower(),
-                   "env.MON_WORKER_TESTS": str(worker_tests).lower()}
+                   "env.MON_WORKER_TESTS": str(worker_tests).lower(),
+                   "env.MON_SWIFT_TESTS": str(swift_tests).lower()}
         native = self.workflow["jobs"]["native"]
         context["env.MON_CI_FULL"] = str(self.expression(native["env"]["MON_CI_FULL"], context)).lower()
         context["env.MON_SAVE_CI_CACHE"] = str(self.expression(native["env"]["MON_SAVE_CI_CACHE"], context)).lower()
@@ -228,7 +229,8 @@ class DesktopWorkflowTests(unittest.TestCase):
                 ("macOS", "macOS Swift compiler and capture regression tests")):
             with self.subTest(os=operating_system):
                 capture = {step.get("name") for step in self.native_steps(
-                    operating_system=operating_system, native_scope="capture", capture_integration=True)}
+                    operating_system=operating_system, native_scope="capture", capture_integration=True,
+                    swift_tests=True)}
                 updater = {step.get("name") for step in self.native_steps(
                     operating_system=operating_system, native_scope="updater")}
                 self.assertIn(capture_step, capture)
@@ -322,6 +324,39 @@ class DesktopWorkflowTests(unittest.TestCase):
         self.assertEqual(self.workflow["jobs"]["native"]["env"]["MON_WORKER_TESTS"],
                          "${{ needs.changes.outputs.worker_tests }}")
 
+    def test_only_a_pr_without_helper_changes_skips_the_swift_build_and_tests(self):
+        name = "macOS Swift compiler and capture regression tests"
+        lint = "macOS Swift formatting and plist lint"
+        def names(**options):
+            return [step.get("name") for step in self.native_steps(**{"operating_system": "macOS", **options})]
+        for native_scope in ("desktop", "capture"):
+            with self.subTest(native_scope=native_scope):
+                self.assertNotIn(name, names(native_scope=native_scope, swift_tests=False))
+                # The lint stays on every one of these pull requests, before the build.
+                self.assertIn(lint, names(native_scope=native_scope, swift_tests=False))
+                steps = names(native_scope=native_scope, swift_tests=True)
+                self.assertLess(steps.index(lint), steps.index(name))
+        # Anything but an explicit "false" runs them.
+        self.assertIn(name, names(swift_tests=""))
+        # Main pushes, nightly and manual runs always run them.
+        for options in (dict(event="push"), dict(event="schedule", full=True), dict(event="workflow_dispatch", suite="quick"),
+                        dict(event="workflow_dispatch", full=True, suite="full")):
+            with self.subTest(options=options):
+                self.assertIn(name, names(swift_tests=False, **options))
+        for options in (dict(operating_system="Windows"), dict(native_scope="updater")):
+            with self.subTest(options=options):
+                self.assertNotIn(name, names(swift_tests=True, **options))
+        steps = {step.get("name"): step for step in self.workflow["jobs"]["native"]["steps"]}
+        # The lint step selects the Xcode for itself and, through GITHUB_ENV, for the build.
+        self.assertIn("source tools/select-xcode.sh", steps[lint]["run"])
+        for command in ("build-core.sh", "swift build", "swift test"):
+            self.assertIn(command, steps[name]["run"])
+            self.assertNotIn(command, steps[lint]["run"])
+        self.assertEqual(self.workflow["jobs"]["changes"]["outputs"]["swift_tests"],
+                         "${{ steps.scope.outputs.swift_tests }}")
+        self.assertEqual(self.workflow["jobs"]["native"]["env"]["MON_SWIFT_TESTS"],
+                         "${{ needs.changes.outputs.swift_tests }}")
+
     def test_desktop_scope_runs_clippy_with_warnings_denied_on_both_systems(self):
         command = "cargo clippy --workspace --all-targets --locked -- -D warnings"
         for operating_system in ("Windows", "macOS"):
@@ -365,7 +400,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         for native_scope in ("desktop", "capture"):
             with self.subTest(native_scope=native_scope):
                 lines = [line.strip() for step in self.native_steps(operating_system="macOS", native_scope=native_scope)
-                         if step.get("name") == "macOS Swift compiler and capture regression tests"
+                         if step.get("name") == "macOS Swift formatting and plist lint"
                          for line in step["run"].splitlines()]
                 commands = ["swift format lint --strict -r Sources Tests Package.swift",
                             "plutil -lint probes/macos-capture/Info.plist",
@@ -373,11 +408,9 @@ class DesktopWorkflowTests(unittest.TestCase):
                 for command in commands:
                     line = next((line for line in lines if command in line), None)
                     self.assertIsNotNone(line, command)
-                    # 指摘があればビルド・テストを待たずに失敗する。
-                    self.assertLess(lines.index(line), lines.index("sh probes/macos-capture/build-core.sh"), command)
                 self.assertIn("(cd probes/macos-capture && " + commands[0] + ")", lines)
         updater = [step.get("name") for step in self.native_steps(operating_system="macOS", native_scope="updater")]
-        self.assertNotIn("macOS Swift compiler and capture regression tests", updater)
+        self.assertNotIn("macOS Swift formatting and plist lint", updater)
         # 検査の実行条件は native の判定（probes/ の変更は native）に任せ、gate の必須条件は native のまま。
         self.assertIn("native", self.workflow["jobs"]["gate"]["needs"])
 
@@ -792,7 +825,8 @@ class DesktopWorkflowTests(unittest.TestCase):
             for operating_system in ("Windows", "macOS"):
                 with self.subTest(event=event, os=operating_system):
                     commands = self.native_commands(event=event, operating_system=operating_system,
-                                                    capture_integration=event == "pull_request")
+                                                    capture_integration=event == "pull_request",
+                                                    swift_tests=event == "pull_request")
                     self.assertIn("--suite quick --threads 8", commands)
                     self.assert_nextest_installed_before_native_tests(
                         self.native_steps(event=event, operating_system=operating_system))
@@ -1086,6 +1120,63 @@ class SecurityPolicyTests(unittest.TestCase):
         self.assertFalse(scope.worker_tests([]))
         # Without a diff the plan fails closed.
         self.assertTrue(scope.worker_tests(None))
+
+    def test_macos_helper_inputs_select_the_swift_tests_in_a_native_job(self):
+        for path in ('probes/macos-capture/Sources/MONMacOSCapture/App.swift',
+                     'probes/macos-capture/Tests/MONMacOSCaptureTests/TapFormatTests.swift',
+                     'probes/macos-capture/Package.swift', 'probes/macos-capture/build-core.sh',
+                     'probes/macos-capture/Info.plist', 'crates/mon-capture-ffi/src/lib.rs',
+                     'crates/mon-capture-ffi/include/mon_capture.h', 'crates/mon-core/src/capture/wav.rs',
+                     'crates/mon-core/src/model.rs', 'crates/mon-contracts/src/model.rs', 'Cargo.toml', 'Cargo.lock',
+                     'rust-toolchain.toml', '.cargo/config.toml', 'tools/select-xcode.sh',
+                     'tools/mon_ci_scope.py', '.github/workflows/desktop-platform-build.yml'):
+            with self.subTest(path=path):
+                self.assertTrue(scope.swift_tests([path]), path)
+                plan, _ = scope.desktop_plan(scope.select([path]), [("M", path)])
+                self.assertIn("macos-15", [job["os"] for job in plan["native_matrix"]["include"]], path)
+        # main() selects the native job itself for changed fixtures.
+        self.assertTrue(scope.swift_tests(['tests/fixtures/audio-import/manifest.json']))
+        for path in ('docs/guides/testing.md', 'app/src/main.ts', 'probes/macos-capture/README.md',
+                     'probes/windows-capture/main.cpp', 'crates/mon-processing/src/generation.rs',
+                     'crates/mon-storage/src/storage.rs', 'app/src-tauri/src/recorder.rs'):
+            with self.subTest(path=path):
+                self.assertFalse(scope.swift_tests([path]), path)
+        self.assertFalse(scope.swift_tests([]))
+        # Without a diff the plan fails closed.
+        self.assertTrue(scope.swift_tests(None))
+
+    def test_swift_test_inputs_cover_every_crate_the_helper_links(self):
+        root = Path(__file__).resolve().parents[1]
+        pending, linked = [root / "crates/mon-capture-ffi"], set()
+        while pending:
+            crate = pending.pop()
+            if crate in linked:
+                continue
+            linked.add(crate)
+            manifest = tomllib.loads((crate / "Cargo.toml").read_text(encoding="utf8"))
+            for table in ("dependencies", "build-dependencies"):
+                pending.extend((crate / value["path"]).resolve() for value in manifest.get(table, {}).values()
+                               if isinstance(value, dict) and "path" in value)
+        self.assertGreater(len(linked), 1)
+        for crate in linked:
+            self.assertTrue(scope.swift_tests([f"{crate.relative_to(root).as_posix()}/src/lib.rs"]), crate)
+
+    def test_scope_program_writes_the_swift_tests_output(self):
+        def output(names, **environment):
+            with tempfile.TemporaryDirectory() as temporary:
+                target = Path(temporary) / "output.txt"
+                values = {"MON_BASE": SHA, "MON_FULL": "false", "MON_MAIN": "false", "MON_DESKTOP": "true",
+                          "MON_DESKTOP_PR": "true", "MON_SECURITY_PR": "false", "GITHUB_OUTPUT": str(target),
+                          "GITHUB_STEP_SUMMARY": str(Path(temporary) / "summary"), **environment}
+                changes = None if names is None else [("M", name) for name in names]
+                with patch.dict(os.environ, values), patch.object(scope, "pr_changes", return_value=changes):
+                    scope.main()
+                return json.loads(dict(line.split("=", 1) for line in target.read_text().splitlines())["swift_tests"])
+        unrelated = ["crates/mon-processing/src/generation.rs"]
+        self.assertTrue(output(["crates/mon-core/src/capture/wav.rs"]))
+        self.assertFalse(output(unrelated))
+        self.assertTrue(output(None))
+        self.assertTrue(output(unrelated, MON_FULL="true"))
 
     def test_scope_program_writes_the_capture_integration_output_for_pull_requests_and_runs(self):
         def outputs(changes, **environment):

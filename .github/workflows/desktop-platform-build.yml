@@ -54,6 +54,7 @@ jobs:
       frontend: ${{ steps.scope.outputs.frontend }}
       capture_integration: ${{ steps.scope.outputs.capture_integration }}
       worker_tests: ${{ steps.scope.outputs.worker_tests }}
+      swift_tests: ${{ steps.scope.outputs.swift_tests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -337,6 +338,8 @@ jobs:
       MON_CAPTURE_INTEGRATION: ${{ needs.changes.outputs.capture_integration }}
       # Inference worker or diarization helper changed: run their tests (PRs only skip them).
       MON_WORKER_TESTS: ${{ needs.changes.outputs.worker_tests }}
+      # The macOS recording helper's inputs changed: build it and run its tests (PRs only skip them).
+      MON_SWIFT_TESTS: ${{ needs.changes.outputs.swift_tests }}
       MON_SAVE_CI_CACHE: ${{ github.ref == 'refs/heads/main' && inputs.restore_cache_only != true && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (inputs.source_ref == '' || inputs.source_ref == github.sha) }}
     strategy:
       fail-fast: false
@@ -500,21 +503,27 @@ jobs:
         env:
           MON_UPDATER_INTEGRATION: '1'
         run: python -m unittest discover -s tests -p test_mon_updater_artifacts.py -v
-      - name: macOS Swift compiler and capture regression tests
-        # Native PR validation must exercise Swift capture too. Rust-only
-        # quick checks cannot validate device rebind/PCM format transitions.
-        # The same step first lints Swift formatting and plists (make lint).
+      - name: macOS Swift formatting and plist lint
+        # Every macOS job except the updater one runs this, whether or not the Swift tests below run.
+        # It also selects the Xcode (DEVELOPER_DIR) the later steps use.
         if: runner.os == 'macOS' && matrix.scope != 'updater'
         shell: bash
         run: |
           set -euo pipefail
           source tools/select-xcode.sh
-          # make lint の Swift・plist の検査。ビルドの前に実行し、指摘があればビルドを待たずに失敗する。
+          # make lint の Swift・plist の検査。Swift のビルドの前に実行し、指摘があればビルドを待たずに失敗する。
           # swift format は選んだ Xcode に同梱の版を使う。指摘は --strict で失敗にする。
           swift format --version
           plutil -lint probes/macos-capture/Info.plist
           plutil -lint probes/macos-capture/PrivacyInfo.xcprivacy
           (cd probes/macos-capture && swift format lint --strict -r Sources Tests Package.swift)
+      - name: macOS Swift compiler and capture regression tests
+        # Rust-only quick checks cannot validate device rebind/PCM format transitions.
+        # A PR that changes nothing the helper is built from skips them; main, nightly and manual runs do not.
+        if: runner.os == 'macOS' && matrix.scope != 'updater' && (github.event_name != 'pull_request' || env.MON_SWIFT_TESTS != 'false')
+        shell: bash
+        run: |
+          set -euo pipefail
           sh probes/macos-capture/build-core.sh
           swift build --package-path probes/macos-capture --configuration release
           swift test --package-path probes/macos-capture

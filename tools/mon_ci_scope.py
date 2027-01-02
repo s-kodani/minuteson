@@ -73,6 +73,19 @@ WORKER_TEST_INPUTS = (
     # This mechanism itself.
     "tools/mon_ci_scope.py", ".github/workflows/desktop-platform-build.yml",
 )
+# A pull request that changes one of these builds the macOS recording helper and runs its Swift tests.
+# The Swift format and plist lint does not depend on this list.
+SWIFT_TEST_INPUTS = (
+    "probes/macos-capture/",
+    # The static library the helper links (build-core.sh) and its path dependencies.
+    "crates/mon-capture-ffi/", "crates/mon-core/", "crates/mon-contracts/",
+    "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/",
+    # Read by AudioImportTests.swift.
+    "tests/fixtures/audio-import/",
+    "tools/select-xcode.sh",
+    # This mechanism itself.
+    "tools/mon_ci_scope.py", ".github/workflows/desktop-platform-build.yml",
+)
 SHARED_RUST_INPUTS = ("Cargo.toml", "Cargo.lock", "rust-toolchain", "rust-toolchain.toml")
 # Rust tests include or read these files from outside their packages.
 RUST_TEST_INPUT_ROOTS = ("app/tests/fixtures/", "tests/contracts/", "tests/fixtures/")
@@ -347,6 +360,11 @@ def worker_tests(names):
     return touches(names, WORKER_TEST_INPUTS)
 
 
+def swift_tests(names):
+    """Whether this change must build the macOS recording helper and run its Swift tests in the PR."""
+    return touches(names, SWIFT_TEST_INPUTS)
+
+
 def widen_for_rust_readers(values, names):
     """JavaScript and Python tests read Rust sources outside Cargo's dependency graph."""
     if not any(job["scope"] == "desktop" for job in values["native_matrix"]["include"]):
@@ -390,6 +408,7 @@ def main():
         # A manual run is "full" for the plan but may still choose the quick suite; run the helper tests there.
         values["capture_integration"] = full or capture_integration(names)
         values["worker_tests"] = full or worker_tests(names)
+        values["swift_tests"] = full or swift_tests(names)
         if pr:
             widen_for_rust_readers(values, names or [])
         if names is None:
@@ -402,6 +421,7 @@ def main():
                     f"- Browser: {', '.join(plan['browser_suites']) or ('all' if values['browser'] else 'none')}\n"
                     f"- Windows recording helper integration tests: {values['capture_integration']}\n"
                     f"- Inference worker and diarization helper tests: {values['worker_tests']}\n"
+                    f"- macOS recording helper Swift build and tests: {values['swift_tests']}\n"
                     f"- Python: {values['python']}, separate frontend tests: {values['frontend']}\n"
                 )
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf8") as stream:
