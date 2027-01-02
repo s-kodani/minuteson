@@ -227,19 +227,21 @@ function MainWindow() {
   const deletion = useMeetingDeletion({ operation: dataOperation, detailId: screen === "overview" ? selectedMeeting?.id ?? null : null, menuId: deletionMenuMeeting,
     recordingContext: JSON.stringify([savingRecording?.phase, savingRecording?.meetingId, recovery.snapshot?.phase, modelCleanupActive]),
     locked: storageReadOnly || writeStateUnverified || captureTest.blocked || navigationBusy || dataPending || audioDeletionPending, withSavedEdits,
-    onDeleted: async receipt => {
+    onDeleted: receipt => {
       if (selectedMeeting?.id === receipt.meetingId) {
         setSelectedMeeting(null);
         setScreen("meetings");
       }
-      await refreshMeetings(); await loadOrigins();
-    } });
+      meetingList.applyLocally(rows => rows.filter(row => row.id !== receipt.meetingId));
+    },
+    reload: async () => { await refreshMeetings(); await loadOrigins(); } });
   const audioDeletion = useAudioDeletion({ operation: dataOperation, availability: deletion.audioAvailability, locked: storageReadOnly || writeStateUnverified || captureTest.blocked || navigationBusy || dataPending || deletion.protectedNow, withSavedEdits,
-    onProtectionChange: setAudioDeletionPending, onDeleted: async () => {
-      // Audio availability changes, not document heads. Keep mounted editors and
-      // their local buffers, including when recovery deliberately skipped writes.
-      await refreshMeetings();
-    } });
+    onProtectionChange: setAudioDeletionPending, onDeleted: receipt => {
+      meetingList.applyLocally(rows => rows.map(row => row.id === receipt.meetingId ? { ...row, audioDurationUs: null } : row));
+    },
+    // Audio availability changes, not document heads. Keep mounted editors and
+    // their local buffers, including when recovery deliberately skipped writes.
+    reload: refreshMeetings });
   const [modelRefreshEpoch, setModelRefreshEpoch] = useState(0);
   const [modelRuntimeEpoch, setModelRuntimeEpoch] = useState(0);
   const modelDeletion = useModelDeletion({ operation: dataOperation, locked: writeStateUnverified || captureTest.blocked || navigationBusy || dataPending || deletion.protectedNow || audioDeletion.protectedNow || captureBusy || closingBusy || recordingDecision.visible || recordingDecision.requestBusy || state.kind !== "ready" || !canStartRecording(state.snapshot.phase), withSavedEdits,

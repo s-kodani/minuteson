@@ -52,6 +52,13 @@ async (page, capturePath) => {
     for (const name of Object.keys(window.monRenders)) delete window.monRenders[name];
     return counts;
   });
+  // まとめての処理の前後で、会議の一覧と一緒に読むものを数える。
+  const resetReads = () => page.evaluate(() => { window.bulkFixture.counts = {}; });
+  const expectReads = async (expected, message) => {
+    await page.clock.runFor(500);
+    const counts = await page.evaluate(() => ["list_meetings", "get_meeting_list_diagnostics", "list_meeting_tags"].map(command => window.bulkFixture.counts[command] ?? 0));
+    check(counts.every(count => count === expected), `${message}: list reads ${counts}`);
+  };
   const search = () => page.getByRole("searchbox", { name: "会議名を検索" });
   const nav = name => page.getByRole("button", { name, exact: true }).click();
 
@@ -107,6 +114,7 @@ async (page, capturePath) => {
   await press("キャンセル");
   check((await fixture()).log.length === 0, "cancelling reached native deletion");
   await page.getByRole("button", { name: "削除", exact: true }).click();
+  await resetReads();
   await press("削除（3件）");
   await until(async () => (await fixture()).deleted === 3, "three meetings deleted");
   await page.getByText("3件の会議を削除しました。この操作は取り消せません。").first().waitFor();
@@ -114,6 +122,7 @@ async (page, capturePath) => {
   check(JSON.stringify(log) === JSON.stringify(Array(3).fill(["review_meeting_deletion", "start_data_operation:publish"]).flat()), `native order ${log}`);
   check(JSON.stringify(await listed()) === JSON.stringify([T.d, T.e, T.f, T.g, T.h]), `list after delete ${await listed()}`);
   check(await page.getByRole("checkbox").count() === 0, "selection mode stayed after full success");
+  await expectReads(1, "three deletions");
   check(await page.evaluate(() => window.singleDialogs) === 0, "single-meeting confirmation appeared during the batch");
   await shot("after-done-toast-wide");
   results.push("one confirmation; each meeting reviewed then started in order; toast; no per-meeting dialog");
@@ -127,9 +136,11 @@ async (page, capturePath) => {
   await page.getByRole("button", { name: "音声のみ削除", exact: true }).click();
   await dialog().getByRole("heading", { name: "3件の音声だけを削除" }).waitFor();
   await shot("after-confirm-audio-wide");
+  await resetReads();
   await press("音声のみ削除（3件）");
   await until(async () => (await fixture()).audioDeleted === 3, "three audio deleted");
   await page.getByText("3件の会議の音声だけを削除しました。").first().waitFor();
+  await expectReads(1, "three audio deletions");
   const audioLog = (await fixture()).log.map(item => item.command);
   check(audioLog.filter(c => c === "review_meeting_audio_deletion").length === 3 && !audioLog.includes("review_meeting_deletion"), `audio native calls ${audioLog}`);
   const audioActions = (await fixture()).log.filter(item => item.command === "start_data_operation").map(item => item.action);
@@ -146,6 +157,7 @@ async (page, capturePath) => {
   await select();
   await pick("a", "b", "c", "h");
   await page.getByRole("button", { name: "削除", exact: true }).click();
+  await resetReads();
   await press("削除（4件）");
   await until(async () => await dialog().getByRole("heading", { name: "3件を処理できませんでした" }).count() === 1, "failure report");
   const failures = await dialog().getByRole("list", { name: "処理できなかった会議" }).locator("li").allTextContents();
@@ -153,6 +165,7 @@ async (page, capturePath) => {
   check((await dialog().textContent()).includes("4件中1件の削除が完了しました。"), "failure summary");
   check((await fixture()).log.some(item => item.command === "cancel_data_operation"), "unregistered review was not cancelled");
   check((await fixture()).log.filter(item => item.command === "start_data_operation").length === 2, "unregistered or refused meeting reached start");
+  await expectReads(1, "a batch with failures");
   await shot("after-result-failure-wide");
   check(await page.evaluate(() => window.bulkFixture.deleted.length) === 1, "only the clean meeting should be deleted");
   await dialog().getByRole("button", { name: "閉じる", exact: true }).click();
@@ -167,6 +180,7 @@ async (page, capturePath) => {
   await select();
   await pick("a", "b", "c");
   await page.getByRole("button", { name: "削除", exact: true }).click();
+  await resetReads();
   await press("削除（3件）");
   await dialog().getByRole("button", { name: "残りを中止" }).waitFor();
   await until(async () => await page.evaluate(() => window.bulkFixture.log.some(item => item.command === "start_data_operation") && !!window.bulkFixture.release), "first meeting running");
@@ -179,10 +193,42 @@ async (page, capturePath) => {
   check((await dialog().textContent()).includes("3件中1件の削除が完了しました。残り2件は、中止したため始めていません。"), "abort summary");
   check((await fixture()).log.filter(item => item.command === "review_meeting_deletion").length === 1, "meetings started after abort");
   check((await fixture()).deleted === 1, "the running meeting was not finished");
+  await expectReads(1, "a stopped batch");
   await shot("after-result-abort-wide");
   await dialog().getByRole("button", { name: "閉じる", exact: true }).click();
+  check(JSON.stringify(await listed()) === JSON.stringify(Object.values(T).slice(1)), `list after a stopped batch ${await listed()}`);
   check(await box("b").isChecked() && await box("c").isChecked(), "unstarted meetings are not kept selected");
   results.push("abort finishes the running meeting and starts nothing else");
+
+  // 7b. 処理の途中は、終わった会議を手元の一覧から除くだけで、読み直さない。
+  await open();
+  await behave({ [T.b]: "slow" });
+  await select();
+  await pick("a", "b");
+  await page.getByRole("button", { name: "削除", exact: true }).click();
+  await resetReads();
+  await press("削除（2件）");
+  await until(async () => await page.evaluate(() => !!window.bulkFixture.release), "second meeting running");
+  await until(async () => !(await listed()).includes(T.a), "finished meeting leaves the list during the batch");
+  await expectReads(0, "a running batch");
+  await page.evaluate(() => window.bulkFixture.release());
+  await until(async () => (await fixture()).deleted === 2, "two meetings deleted");
+  await expectReads(1, "the end of the batch");
+  check(JSON.stringify(await listed()) === JSON.stringify(Object.values(T).slice(2)), `list after the batch ${await listed()}`);
+  results.push("finished meetings leave the list locally and the list is read once at the end, also after stops and failures");
+
+  // 7c. 再起動が必要になって止まったときも、最後に1回読み直す。
+  await open();
+  await behave({ [T.a]: "restart" });
+  await select();
+  await pick("a", "b");
+  await page.getByRole("button", { name: "削除", exact: true }).click();
+  await resetReads();
+  await press("削除（2件）");
+  await until(async () => await dialog().getByRole("heading", { name: "処理を途中で止めました" }).count() === 1, "restart report");
+  await expectReads(1, "a batch stopped by a required restart");
+  check(JSON.stringify(await listed()) === JSON.stringify(Object.values(T).slice(1)), `list after a required restart ${await listed()}`);
+  results.push("a batch stopped by a required restart reads the list once");
 
   // 8. An unfinished record stops the batch: later meetings are not started.
   await open();

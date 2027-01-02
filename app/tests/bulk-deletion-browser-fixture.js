@@ -19,13 +19,15 @@ f.meetingBlockers = {
   [idOf("障害対応の事後検討")]: [{ kind: "job", reason: "文字起こしを実行中のため、完了するまで削除できません。", jobId: crypto.randomUUID() }],
 };
 const b = window.bulkFixture = {
-  // 会議ごとの模擬: unregistered | refuse | fail | unknown | attention | slow
+  // 会議ごとの模擬: unregistered | refuse | fail | unknown | attention | slow | restart（完了したが、続けるには再起動が要る）
   behavior: {}, audioDeletedIds: new Set([idOf("採用面接の振り返り")]), log: [], release: null,
   deleted: [], audioDeleted: [], idOf,
   // 削除できるかの問い合わせ1回ごとの会議名。
   checked: [],
   // 一覧の会議から行を組み立てるときに読む値（状態）の、読み取りの回数。
   rowReads: 0,
+  // コマンドごとの呼び出しの回数。
+  counts: {},
   diagnostics: [],
   reread: () => emit("background-cleanup-finished"),
   addMeetings: count => { f.meetings = [...f.meetings, ...Array.from({ length: count }, (_, i) => make(`多数の会議${i}`, "recorded", 9 + i))]; return emit("background-cleanup-finished"); },
@@ -44,6 +46,7 @@ const preview = (kind, meetingId) => kind === "deletion"
     retained: { analysisRevisions: 2, utterances: 105, minutesRevisions: 2, drafts: 2, jobs: 3, externalExportRecords: 1 }, tracks: [], priorDeletionCompleted: false };
 const start = (kind, patch) => f.changed({ ...idle, token: crypto.randomUUID(), kind, ...patch });
 mockIPC(async (command, args) => {
+  b.counts[command] = (b.counts[command] ?? 0) + 1;
   if (command === "get_meeting_deletion_availability") {
     b.checked.push(args.meetingIds.map(id => f.meetings.find(row => row.id === id).title));
     if (b.availabilityFail) throw Error("会議の状態を読み込めませんでした");
@@ -99,7 +102,8 @@ mockIPC(async (command, args) => {
       } else {
         b.deleted.push(p.meetingId); f.meetings = f.meetings.filter(m => m.id !== p.meetingId);
         await f.changed({ phase: "completed", busy: false, retryAllowed: false, errorMessage: null, deletionPreview: { ...p, phase: "completed", pending: false, executeAllowed: false, keepAllowed: false, processedPaths: p.pathCount, rowPhaseCommitted: true },
-          deletionReceipt: { operationId: p.operationId, meetingId: p.meetingId, deleted: true, retained: false, restartRequired: false } });
+          restartRequired: mode === "restart",
+          deletionReceipt: { operationId: p.operationId, meetingId: p.meetingId, deleted: true, retained: false, restartRequired: mode === "restart" } });
       }
     };
     if (mode === "slow") await new Promise(resolve => { b.release = () => { b.release = null; resolve(); }; });
