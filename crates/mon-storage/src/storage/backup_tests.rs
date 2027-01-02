@@ -69,7 +69,10 @@ fn wal_snapshot_preserves_all_rows_markdown_transcript_edits() {
         .unwrap();
     let stage = snapshot.stage.path().to_path_buf();
     assert_eq!(snapshot.assets.len(), 2);
-    assert_eq!(snapshot.meetings[0].id, meeting);
+    assert_eq!(
+        read_meetings(&read_only(&snapshot.database).unwrap()).unwrap()[0].id,
+        meeting
+    );
     let saved = read_only(&snapshot.database).unwrap();
     let original = storage.connection.lock().unwrap();
     let tables: Vec<String> = original.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").unwrap()

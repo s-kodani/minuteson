@@ -705,6 +705,8 @@ impl Census {
 
 #[cfg(any(test, feature = "test-support"))]
 #[path = "../../storage_integration_tests/retained/deletion/audio_tests.rs"]
+// test-support だけの構成では、テストの関数が外れて補助が余る。
+#[cfg_attr(not(test), allow(dead_code))]
 pub mod tests;
 
 #[cfg(feature = "test-support")]

@@ -21,6 +21,7 @@ impl Native {
     pub(super) fn contains_meeting(&self, meeting: &str) -> bool {
         self.meetings.contains(meeting)
     }
+    #[cfg(test)]
     pub(super) fn empty() -> Self {
         Self {
             meetings: BTreeSet::new(),
@@ -52,15 +53,6 @@ impl Native {
         }
         Ok(())
     }
-    pub(super) fn contains_asset(&self, asset: &FileAsset) -> bool {
-        self.meetings.contains(&asset.meeting_id)
-            && audio_media(&asset.media_type)
-            && asset.state == "missing"
-    }
-    pub(super) fn is_empty(&self) -> bool {
-        self.meetings.is_empty()
-    }
-
     // Capture AFTER path/config redaction. Native row hashes bind machine paths,
     // device fields and IDs and must never be reused as portable fingerprints.
     pub(super) fn bind(
@@ -141,7 +133,6 @@ pub(in crate::storage) struct Verified {
 }
 pub(super) struct MissingSourceAsset {
     meeting: String,
-    pub(super) media: String,
     pub(super) size: i64,
     pub(super) hash: String,
 }
@@ -221,20 +212,19 @@ pub(super) fn verify(
         if fingerprints(db, &item.meeting_id, check)? != item.tables {
             return Err("音声削除の持ち運び用履歴とDBが一致しません".into());
         }
-        let mut statement = db.prepare("SELECT id,media_type,size_bytes,content_hash FROM file_assets WHERE meeting_id=?1 AND media_type LIKE 'audio/%' ORDER BY id").map_err(|e| e.to_string())?;
+        let mut statement = db.prepare("SELECT id,size_bytes,content_hash FROM file_assets WHERE meeting_id=?1 AND media_type LIKE 'audio/%' ORDER BY id").map_err(|e| e.to_string())?;
         let ids = statement
             .query_map([&item.meeting_id], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, i64>(2)?,
-                    r.get::<_, String>(3)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
                 ))
             })
             .map_err(|e| e.to_string())?;
         for id in ids {
             check_cancelled(check)?;
-            let (id, media, size, hash) = id.map_err(|e| e.to_string())?;
+            let (id, size, hash) = id.map_err(|e| e.to_string())?;
             if size < 0 || !portable::valid_hash(&hash) {
                 return Err("削除済み音声の容量・ハッシュが不正です".into());
             }
@@ -243,7 +233,6 @@ pub(super) fn verify(
                 id,
                 MissingSourceAsset {
                     meeting: item.meeting_id.clone(),
-                    media,
                     size,
                     hash,
                 },

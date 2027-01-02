@@ -506,7 +506,7 @@ pub(in crate::storage) fn admitted_history(
     })))
 }
 impl Aliases {
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(all(feature = "test-support", target_os = "macos"))]
     pub(crate) fn effective_identity(
         &self,
         owner: &str,

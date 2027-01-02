@@ -197,7 +197,6 @@ pub(crate) struct Snapshot<'a> {
     // 写しを作った時点のサイズ・更新日時・ファイルID。
     database_stamp: Metadata,
     pub(super) assets: Vec<StagedAsset>,
-    pub(super) meetings: Vec<Meeting>,
     contents: contents::Contents,
     deleted_audio: deleted_audio::Native,
     _maintenance: Maintenance<'a>,
@@ -338,7 +337,6 @@ impl Storage {
         snapshot_database(self, &database, cancelled)?;
         let mut db = read_only(&database)?;
         verify_database_schema(&db).map_err(|e| e.to_string())?;
-        let meetings = read_meetings(&db)?;
         let deleted_audio = deleted_audio::Native::capture(self, &db, cancelled)?;
         let (contents, mut staged) =
             contents::Contents::capture(&mut db, &deleted_audio, cancelled)?;
@@ -388,7 +386,6 @@ impl Storage {
             database,
             database_stamp,
             assets: staged,
-            meetings,
             deleted_audio,
             contents,
             _maintenance: maintenance,
@@ -754,6 +751,7 @@ fn open_source(path: &Path) -> Result<(File, Metadata), String> {
     Ok((file, before))
 }
 
+#[cfg(test)]
 fn stream(
     file: &mut File,
     output: Option<&mut File>,
@@ -824,7 +822,7 @@ fn stream_buffered(
 }
 
 // 試験で、置いたファイルや台帳の中身を確かめる。
-#[cfg(any(test, all(feature = "test-support", target_os = "macos")))]
+#[cfg(test)]
 fn digest_file(path: &Path, cancelled: &impl Fn() -> bool) -> Result<(u64, String), String> {
     digest_file_with(path, |file, size| stream(file, None, size, cancelled))
 }

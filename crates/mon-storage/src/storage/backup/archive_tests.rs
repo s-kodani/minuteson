@@ -27,33 +27,18 @@ pub(in crate::storage::backup) fn cached_archive(
 }
 
 pub(in crate::storage) fn meeting(storage: &Storage, operation: &str) -> String {
-    meeting_source(storage, operation, false)
-}
-pub(in crate::storage::backup) fn meeting_with_mix(storage: &Storage, operation: &str) -> String {
-    meeting_source(storage, operation, true)
-}
-fn meeting_source(storage: &Storage, operation: &str, mixed: bool) -> String {
     let options = ImportOptions::default();
     let (import, _, _) =
         super::super::super::imports::tests::pending_configured(storage, operation, &options);
     let saved = storage.finalize_audio_import(&import.id).unwrap();
-    let mixed_track = mixed.then(|| {
-        storage
-            .ensure_meeting_mix(&saved.meeting_id, &|| false, &|_, _| {})
-            .unwrap()
-            .tracks[0]
-            .id
-            .clone()
-    });
     let db = storage.connection.lock().unwrap();
-    let track: String = mixed_track.unwrap_or_else(|| {
-        db.query_row(
+    let track: String = db
+        .query_row(
             "SELECT id FROM audio_tracks WHERE meeting_id=?1",
             params![saved.meeting_id],
             |r| r.get(0),
         )
-        .unwrap()
-    });
+        .unwrap();
     let manifest_hash: String = db
         .query_row(
             "SELECT manifest_hash FROM audio_import_commits WHERE import_id=?1",
@@ -244,7 +229,7 @@ fn format10_to_12_archives_restore_with_tags_and_other_pairs_are_refused() {
 fn current_contents_roundtrip_has_one_baseline_and_no_jobs_or_edits() {
     let root = tempfile::tempdir().unwrap();
     let storage = Storage::open(root.path().into()).unwrap();
-    meeting_source(&storage, "current-content", false);
+    meeting(&storage, "current-content");
     let out = tempfile::tempdir().unwrap();
     let (path, _) = write(&storage, out.path());
     let archive = verified(&path, out.path());

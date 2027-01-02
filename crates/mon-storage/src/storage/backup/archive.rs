@@ -854,8 +854,12 @@ fn validate_inventory(
 
 #[cfg(any(test, feature = "test-support"))]
 #[path = "archive_tests.rs"]
+// test-support だけの構成では、テストの関数が外れて補助が余る。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(in crate::storage) mod tests;
 
 #[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 #[path = "../../storage_integration_tests/retained/backup/deleted_audio_tests.rs"]
+// test-support だけの構成では、テストの関数が外れて補助が余る。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(in crate::storage) mod deleted_audio_tests;

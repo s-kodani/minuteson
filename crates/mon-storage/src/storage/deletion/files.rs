@@ -395,6 +395,7 @@ impl Records {
     }
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Summary {
@@ -1147,6 +1148,7 @@ impl Census {
         }
         storage.managed_anchor.verify()
     }
+    #[cfg(test)]
     pub(super) fn summary(&self) -> Result<Summary, String> {
         let mut result = Summary {
             files: 0,

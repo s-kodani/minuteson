@@ -152,6 +152,8 @@ impl Registry {
             live,
         })
     }
+    // 回収の確認は製品の画面から呼ばない。保存済みの確認の記録の扱いをテストで確かめる。
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::storage::backup) fn pending_scratch(&self) -> Result<Vec<String>, String> {
         self.guard()?;
         let db = self
@@ -192,6 +194,7 @@ impl Registry {
         validate_decision(source, id, intent, &json, &sha)?;
         Ok(true)
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::storage::backup) fn keep(
         &self,
         source: &str,
@@ -225,6 +228,7 @@ impl Registry {
         .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::storage::backup) fn recover_selected(&self, id: &str) -> Result<(), String> {
         let evidence = self.scratch_evidence(id)?;
         if evidence.live || self.retained("scratch", id, &evidence.intent_hash)? {

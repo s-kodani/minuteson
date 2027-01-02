@@ -832,6 +832,7 @@ pub(in crate::storage::backup) fn source_record_valid(
         })
     })
 }
+#[cfg(any(test, feature = "test-support"))]
 pub(in crate::storage::backup) fn recover_selected(
     root: &Path,
     db: &Connection,

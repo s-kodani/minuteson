@@ -505,12 +505,6 @@ impl RootAnchor {
         }
         Err("履歴の保存先フォルダーの実体が一致しません".into())
     }
-    /// Read-only backup traversal starts from the SAME root inode as SQLite,
-    /// never a newly opened path that could have been substituted meanwhile.
-    pub(in crate::storage) fn backup_input_root(&self) -> Result<File, String> {
-        self.verify()?;
-        self.root.file.try_clone().map_err(|e| e.to_string())
-    }
     #[cfg(any(target_os = "macos", windows))]
     pub(in crate::storage) fn verify_sqlite_header(&self) -> Result<(), String> {
         self.verify()?;
@@ -593,18 +587,6 @@ impl RootAnchor {
             self.controls.push((name, identity));
         }
         self.verify()
-    }
-    #[cfg(test)]
-    pub(in crate::storage) fn owned_image(
-        path: &Path,
-        database_name: &'static str,
-    ) -> Result<Self, String> {
-        let mut anchor = Self::bind_leaf(
-            Directory::root(&path.canonicalize().map_err(|e| e.to_string())?)?,
-            database_name,
-        )?;
-        anchor.seal_controls()?;
-        Ok(anchor)
     }
     pub(in crate::storage) fn verify(&self) -> Result<(), String> {
         #[cfg(test)]

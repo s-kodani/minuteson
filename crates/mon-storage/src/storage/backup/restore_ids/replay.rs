@@ -108,6 +108,7 @@ impl<'a> RestoreIds<'a> {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn reused(&self) -> bool {
         self.saved.is_some()
     }

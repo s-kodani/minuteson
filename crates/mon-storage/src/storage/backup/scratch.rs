@@ -902,6 +902,8 @@ impl Registry {
 
 pub(in crate::storage) struct Stage {
     path: PathBuf,
+    // 破棄する時にフォルダーを消すために持つ。中を見るのはテストだけ。
+    #[cfg_attr(not(test), allow(dead_code))]
     temporary: Option<tempfile::TempDir>,
     owner: Option<(Arc<Registry>, String)>,
 }

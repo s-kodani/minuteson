@@ -663,12 +663,6 @@ impl RootAnchor {
         directory.verify()?;
         history.verify_models_directory(operation, &directory.path, saved, &directory.identity)
     }
-    /// Read-only backup traversal starts from the SAME root inode as SQLite,
-    /// never a newly opened path that could have been substituted meanwhile.
-    pub(in crate::storage) fn backup_input_root(&self) -> Result<File, String> {
-        self.verify()?;
-        self.root.file.try_clone().map_err(|e| e.to_string())
-    }
     #[cfg(target_os = "macos")]
     pub(in crate::storage) fn verify_sqlite_header(&self) -> Result<(), String> {
         use std::os::unix::fs::FileExt;

@@ -89,6 +89,7 @@ impl<'a> Installed<'a> {
         }
         Ok(())
     }
+    #[cfg(test)]
     pub(super) fn prepare(
         root: &Path,
         sealed: &SealedWorkspace,
