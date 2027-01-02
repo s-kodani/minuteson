@@ -142,6 +142,11 @@ impl Wave {
         Ok(value)
     }
 }
+#[cfg(test)]
+thread_local! {
+    /// 試験用：検査か書き込みのために取り出したフレームの数。FLAC の検証の復号は含まない。
+    static DECODED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
 pub(super) fn decode(
     input: &Path,
     output: Option<&Path>,
@@ -192,7 +197,16 @@ pub(super) fn decode(
     let mut writer = output
         .map(|p| super::VoiceWavWriter::new(p, rate, channels))
         .transpose()?;
-    let mut first = 0;
+    // 書き込み先がなければ、値を取り出して初めて分かる不良がある形式（小数の WAV）だけを読む。
+    // FLAC は上の検証で全フレームを復号し終えている。整数の WAV は、ヘッダーの長さが実際の容量と
+    // 一致することを `wave` が確かめ、どのビット列も正しい値になる。
+    check_cancelled(cancelled)?;
+    let inspect_values = wav.as_ref().is_some_and(|w| w.float);
+    let mut first = if writer.is_none() && !inspect_values {
+        frames
+    } else {
+        0
+    };
     while first < frames {
         check_cancelled(cancelled)?;
         let count = (frames - first).min(4096);
@@ -218,6 +232,8 @@ pub(super) fn decode(
             w.push(&samples)?;
         }
         first += count;
+        #[cfg(test)]
+        DECODED.with(|total| total.set(total.get() + count));
     }
     if let Some(w) = writer {
         w.finish()?;

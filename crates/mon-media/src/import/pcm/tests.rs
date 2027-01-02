@@ -205,3 +205,77 @@ fn a_decode_stopped_at_any_checkpoint_is_recognized_as_a_cancellation() {
         }
     }
 }
+
+fn inspected(input: &Path, output: Option<&Path>) -> (Result<AudioInfo, String>, u64, u64) {
+    DECODED.with(|total| total.set(0));
+    let observed = mon_core::observation::Scope::enter("import", |_| {});
+    let result = decode(input, output, &|| false);
+    let (verified, _) = mon_core::observation::measurements();
+    drop(observed);
+    (result, verified, DECODED.with(|total| total.get()))
+}
+
+// 選択では、FLAC は検証の1回だけ、整数の WAV は0回の復号で済ませる。
+#[test]
+fn a_selection_reads_pcm_again_only_to_check_float_values() {
+    let root = tempfile::tempdir().unwrap();
+    let directory = root.path().canonicalize().unwrap();
+    let input = directory.join("input");
+    let output = directory.join("output.wav");
+    let flac = flac_source(&directory, 9000);
+    let size = flac.len() as u64;
+    for (bytes, verified, values) in [
+        (flac, size, 0),
+        (fixture(16, None, 1, &[0; 2 * 9000]), 0, 0),
+        (fixture(32, Some(24), 1, &[0; 4 * 9000]), 0, 0),
+        (fixture(32, None, 3, &[0; 4 * 9000]), 0, 9000),
+    ] {
+        std::fs::write(&input, bytes).unwrap();
+        let (selected, reads, decoded) = inspected(&input, None);
+        let selected = selected.unwrap();
+        assert_eq!((selected.frames, reads, decoded), (9000, verified, values));
+        // 変換では、今までどおり全フレームを書く。
+        let (converted, reads, decoded) = inspected(&input, Some(&output));
+        let converted = converted.unwrap();
+        assert_eq!((converted.frames, reads, decoded), (9000, verified, 9000));
+        std::fs::remove_file(&output).unwrap();
+    }
+}
+
+#[test]
+fn a_selection_still_refuses_damaged_sources() {
+    let root = tempfile::tempdir().unwrap();
+    let directory = root.path().canonicalize().unwrap();
+    let input = directory.join("input");
+    let refused = |name: &str, bytes: &[u8]| {
+        std::fs::write(&input, bytes).unwrap();
+        assert!(decode(&input, None, &|| false).is_err(), "{name}");
+    };
+    let riff = |mut bytes: Vec<u8>| {
+        let length = (bytes.len() - 8) as u32;
+        bytes[4..8].copy_from_slice(&length.to_le_bytes());
+        bytes
+    };
+    let wav = fixture(16, None, 1, &[1; 2 * 9000]);
+    for end in [wav.len() - 1, wav.len() - 2, wav.len() / 2, 45, 44, 30] {
+        refused("truncated", &wav[..end]);
+        // RIFF の長さだけを、切れた容量に合わせた場合。
+        refused("truncated data chunk", &riff(wav[..end].to_vec()));
+    }
+    refused("partial frame", &fixture(16, None, 1, &[0; 3]));
+    let nan = [0.0f32, f32::NAN].map(f32::to_le_bytes).concat();
+    refused("non-finite", &fixture(32, None, 3, &nan));
+
+    let flac = flac_source(&directory, 9000);
+    refused("truncated flac", &flac[..flac.len() - 9]);
+    for (name, position) in [
+        ("crc", flac.len() - 1),
+        ("audio", flac.len() / 2),
+        ("md5", 26),
+        ("count", 25),
+    ] {
+        let mut broken = flac.clone();
+        broken[position] ^= 1;
+        refused(name, &broken);
+    }
+}
