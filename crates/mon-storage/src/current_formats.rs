@@ -50,6 +50,30 @@ pub fn job(kind: &str, parameters: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// `job` が読む値だけを、元と同じ位置に持つ JSON を取り出す SQL の式。`kind` と `parameters` は列の名前。
+/// 設定の全文（文字起こしの区間の一覧など）を Rust へ渡さずに、`job` と同じ判定をするために使う。
+/// `->` は値を JSON のまま返すので、`5.0` や `true` を整数とみなさない。
+pub fn job_format_sql(kind: &str, parameters: &str) -> String {
+    let cases: String = mon_contracts::JobKind::ALL
+        .iter()
+        .map(|item| {
+            let path = item.parameter_path();
+            let mut value = format!("{parameters} -> '$.{}'", path.join("."));
+            for (depth, key) in path.iter().enumerate().rev() {
+                // 文字起こしは、形式の番号とモードの組で受け付ける（`continuous_transcription`）。
+                let mode = if depth == 0 && *item == mon_contracts::JobKind::Transcription {
+                    format!(",'mode',{parameters} -> '$.mode'")
+                } else {
+                    String::new()
+                };
+                value = format!("json_object('{key}',{value}{mode})");
+            }
+            format!(" WHEN '{item}' THEN {value}")
+        })
+        .collect();
+    format!("CASE {kind}{cases} END")
+}
+
 pub fn optional<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -103,6 +127,78 @@ mod tests {
         )
         .is_err());
     }
+    // 取り出した値だけでも、設定の全文と同じ判定と同じエラーになる。
+    #[test]
+    fn extracted_job_formats_are_judged_like_the_whole_parameters() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        let sql = format!(
+            "SELECT {} FROM (SELECT ?1 AS kind, ?2 AS parameters_json)",
+            job_format_sql("kind", "parameters_json")
+        );
+        let runs = vec![json!({"startUs":0,"endUs":1}); 50];
+        let (mut accepted, mut rejected) = (0, 0);
+        for kind in mon_contracts::JobKind::ALL {
+            for version in [
+                "0",
+                "1",
+                "2",
+                "3",
+                "4",
+                "5",
+                "6",
+                "9",
+                "10",
+                "-4",
+                "4.0",
+                "5.0",
+                "4e0",
+                "true",
+                "null",
+                "\"4\"",
+                "[4]",
+                "{\"schemaVersion\":4}",
+                "18446744073709551616",
+            ] {
+                let version: Value = serde_json::from_str(version).unwrap();
+                for mode in [
+                    Value::Null,
+                    json!(WHISPER_WHOLE_MODE),
+                    json!(REAZON_CONTINUOUS_MODE),
+                    json!("unknown"),
+                    json!([WHISPER_WHOLE_MODE]),
+                ] {
+                    for parameters in [
+                        json!({"schemaVersion":version,"mode":mode,"runs":runs}),
+                        json!({"generation":{"schemaVersion":version},"mode":mode}),
+                        json!({"voice":{"schemaVersion":version,"runs":runs}}),
+                        json!({"completion":{"schemaVersion":version}}),
+                        json!({"voice":4,"completion":[2],"generation":"9"}),
+                        json!({"runs":runs}),
+                        json!([version]),
+                    ] {
+                        let extracted: String = db
+                            .query_row(
+                                &sql,
+                                rusqlite::params![kind.as_str(), parameters.to_string()],
+                                |row| row.get(0),
+                            )
+                            .unwrap();
+                        assert!(extracted.len() < 100, "{extracted}");
+                        let whole = job(kind.as_str(), &parameters);
+                        assert_eq!(
+                            job(kind.as_str(), &serde_json::from_str(&extracted).unwrap()),
+                            whole,
+                            "{kind} {version} {mode}"
+                        );
+                        accepted += usize::from(whole.is_ok());
+                        rejected += usize::from(whole.is_err());
+                    }
+                }
+            }
+        }
+        assert!(accepted > 20 && rejected > 1_000, "{accepted} {rejected}");
+    }
+
     #[test]
     fn fresh_database_and_current_draft_are_canonical() {
         let temp = tempfile::tempdir().unwrap();
