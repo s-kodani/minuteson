@@ -15,8 +15,8 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 RULES = Path(__file__).with_name("rust-test-suites.json")
 RUST_SOURCES = ("crates", "app/src-tauri/src")
-# `#[path = "x_tests.rs"] mod tests;`, possibly with other attributes in between.
-PATH_MODULE = re.compile(r'#\[path\s*=\s*"([^"]+)"\](?:\s*#\[[^\]]*\])*\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;')
+# `#[path = "x_tests.rs"] mod tests;`, possibly with other attributes and comments in between.
+PATH_MODULE = re.compile(r'#\[path\s*=\s*"([^"]+)"\](?:\s*(?:#\[[^\]]*\]|//[^\n]*\n))*\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;')
 SUITES = ("quick", "heavy", "full", "helper")
 
 

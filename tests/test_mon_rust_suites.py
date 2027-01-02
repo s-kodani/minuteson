@@ -38,7 +38,7 @@ class SuiteDefinitionTests(unittest.TestCase):
             source = Path(temporary) / "crates/sample/src"
             source.mkdir(parents=True)
             (source / "capture.rs").write_text(
-                '#[cfg(test)]\n#[path = "capture_tests.rs"]\nmod tests;\n'
+                '#[cfg(test)]\n#[path = "capture_tests.rs"]\n// A comment.\n#[allow(dead_code)]\nmod tests;\n'
                 "#[cfg(windows)]\nmod windows_tests {\n    fn windows_only() {}\n}\n", encoding="utf-8")
             (source / "capture_tests.rs").write_text("fn kept() {}\n", encoding="utf-8")
             (source / "retained.rs").write_text(
