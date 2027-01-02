@@ -577,7 +577,7 @@ fn directory_controller_holds_a_reappeared_tree_at_the_database_boundary() {
     std::fs::write(&f.audio, b"reappeared").unwrap();
     let inspected = f.run(&paused, Action::Refresh);
     let preview = inspected.deletion_preview.as_ref().unwrap();
-    assert!(!preview.execute_allowed && !preview.reconfirmation_allowed);
+    assert!(!preview.execute_allowed);
     assert!(f
         .controller
         .begin_request(f.request(&inspected, Action::Publish))

@@ -39,7 +39,7 @@ fn deletion_relocated_reappearance_blocks_writes_and_keeps_both_roots_and_record
         operations::Prepared::pending(&storage, operation, &crate::test_support::never_cancelled)
             .unwrap();
     let preview = p.preview();
-    assert!(!preview.execute_allowed && !preview.reconfirmation_allowed);
+    assert!(!preview.execute_allowed);
     assert!(preview.row_phase_committed && !preview.keep_allowed);
     let lease = Admission::default()
         .begin_deletion_maintenance(
@@ -122,7 +122,7 @@ fn deletion_relocated_external_link_is_never_censused_or_adopted() {
     let mut p =
         operations::Prepared::pending(&storage, operation, &crate::test_support::never_cancelled)
             .unwrap();
-    assert!(!p.preview().execute_allowed && !p.preview().reconfirmation_allowed);
+    assert!(!p.preview().execute_allowed);
     let controller = Admission::default();
     let lease = controller
         .begin_deletion_maintenance(

@@ -470,8 +470,7 @@ impl DataController {
         let deletion_resolution = matches!(
             (&s.selection, request.action),
             (Some(Selection::Deletion(_)), Action::Refresh)
-        ) || matches!((&s.selection,request.action),(Some(Selection::Deletion(p)),Action::Keep) if p.preview().keep_allowed)
-            || matches!((&s.selection,request.action),(Some(Selection::Deletion(p)),Action::ReviewRemaining) if p.preview().reconfirmation_allowed);
+        ) || matches!((&s.selection,request.action),(Some(Selection::Deletion(p)),Action::Keep) if p.preview().keep_allowed);
         #[cfg(any(unix, windows))]
         let deletion_resolution = deletion_resolution
             || matches!(
@@ -486,8 +485,7 @@ impl DataController {
                 (&s.selection, request.action),
                 (Some(Selection::ModelDeletion(_)), Action::Refresh)
             )
-            || matches!((&s.selection, request.action), (Some(Selection::ModelDeletion(p)), Action::Keep) if p.preview().keep_allowed)
-            || matches!((&s.selection, request.action), (Some(Selection::ModelDeletion(p)), Action::ReviewRemaining) if p.preview().reconfirmation_allowed);
+            || matches!((&s.selection, request.action), (Some(Selection::ModelDeletion(p)), Action::Keep) if p.preview().keep_allowed);
         #[cfg(not(any(unix, windows)))]
         let deletion_resolution = false;
         #[cfg(any(unix, windows))]
@@ -520,9 +518,6 @@ impl DataController {
         let allowed = allowed
             || match (selection, request.action) {
                 (Selection::Deletion(_), Action::Refresh) => true,
-                (Selection::Deletion(p), Action::ReviewRemaining) => {
-                    p.preview().reconfirmation_allowed
-                }
                 (Selection::Deletion(p), Action::Keep) => p.preview().keep_allowed,
                 (Selection::Deletion(p), Action::Publish) => {
                     let v = p.preview();
@@ -530,21 +525,12 @@ impl DataController {
                     // fixed file plans already retain that recorded policy.
                     v.execute_allowed
                         && !(v.unregistered_count > 0
-                            && matches!(
-                                v.phase.as_str(),
-                                "review"
-                                    | "not_started"
-                                    | "reconfirmation"
-                                    | "database_reconfirmation"
-                            ))
+                            && matches!(v.phase.as_str(), "review" | "not_started"))
                 }
                 (Selection::Deletion(p), Action::DeleteIncludingUnregistered) => {
                     let v = p.preview();
                     v.execute_allowed
-                        && matches!(
-                            v.phase.as_str(),
-                            "review" | "not_started" | "reconfirmation" | "database_reconfirmation"
-                        )
+                        && matches!(v.phase.as_str(), "review" | "not_started")
                         && v.unregistered_count > 0
                 }
                 _ => false,
@@ -576,18 +562,12 @@ impl DataController {
             || match (selection, request.action) {
                 (Selection::ModelDeletion(_), Action::Refresh) => true,
                 (Selection::ModelDeletion(p), Action::Keep) => p.preview().keep_allowed,
-                (Selection::ModelDeletion(p), Action::ReviewRemaining) => {
-                    p.preview().reconfirmation_allowed
-                }
                 (
                     Selection::ModelDeletion(p),
                     action @ (Action::Publish | Action::DeleteIncludingUnregistered),
                 ) => {
                     let v = p.preview();
-                    let new_scope = matches!(
-                        v.phase.as_str(),
-                        "review" | "not_started" | "reconfirmation"
-                    );
+                    let new_scope = matches!(v.phase.as_str(), "review" | "not_started");
                     v.execute_allowed
                         && if action == Action::Publish {
                             !(new_scope && v.unregistered_count > 0)

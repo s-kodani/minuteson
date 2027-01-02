@@ -22,13 +22,12 @@ export interface ModelDeletionPreview {
   scopeMode?: "manifest" | "directory"; targetDirectory?: string;
   confirmationId: string; operationId: string; packageId: string; reviewHash: string;
   modelName: string; modelVersion: string; modelsRoot: string;
-  phase: "review" | "not_started" | "files" | "reconfirmation" | "awaiting_ack" | "retained" | "completed";
+  phase: "review" | "not_started" | "files" | "awaiting_ack" | "retained" | "completed";
   pending: boolean; executeAllowed: boolean; resumeReason: string | null; keepAllowed: boolean;
-  reconfirmationAllowed: boolean; includeUnregisteredRecorded: boolean | null;
+  includeUnregisteredRecorded: boolean | null;
   pathCount: number; processedPaths: number; fileCount: number; missingCount: number;
   changedCount: number; unregisteredCount: number; bytes: number;
   profileReferences: number; jobReferences: number; activeJobs: number;
-  previousProcessedPaths: number | null; previousPathCount: number | null;
   priorDeletionCompleted: boolean; reservationRoots: string[];
 }
 export interface ModelDeletionReceipt {
@@ -47,19 +46,17 @@ export function assertModelDeletionPreview(p: ModelDeletionPreview): void {
   if (p?.scopeMode === "directory" && (typeof p.targetDirectory !== "string" || !/^(?:\/|[A-Za-z]:[\\/]|\\\\)/u.test(p.targetDirectory) || p.targetDirectory.includes("\0"))) fail();
   if (!p || ![p.confirmationId, p.operationId, p.packageId].every(id) || !/^[0-9a-f]{64}$/u.test(p.reviewHash)
     || !text(p.modelName) || !text(p.modelVersion) || !nativeAbsolutePath(p.modelsRoot)
-    || !["review", "not_started", "files", "reconfirmation", "awaiting_ack", "retained", "completed"].includes(p.phase)
-    || ![p.pending, p.executeAllowed, p.keepAllowed, p.reconfirmationAllowed, p.priorDeletionCompleted].every(v => typeof v === "boolean")
+    || !["review", "not_started", "files", "awaiting_ack", "retained", "completed"].includes(p.phase)
+    || ![p.pending, p.executeAllowed, p.keepAllowed, p.priorDeletionCompleted].every(v => typeof v === "boolean")
     || (p.resumeReason !== null && !text(p.resumeReason)) || (p.executeAllowed && p.resumeReason !== null)
     || ![p.pathCount, p.processedPaths, p.fileCount, p.missingCount, p.changedCount, p.unregisteredCount, p.bytes, p.profileReferences, p.jobReferences, p.activeJobs].every(count)
     || p.pathCount > 256 || p.processedPaths > p.pathCount || p.fileCount > p.pathCount || p.missingCount > p.pathCount || p.changedCount > p.fileCount || p.unregisteredCount > p.pathCount
-    || p.pending !== ["not_started", "files", "reconfirmation", "awaiting_ack"].includes(p.phase)
+    || p.pending !== ["not_started", "files", "awaiting_ack"].includes(p.phase)
     || p.keepAllowed !== ["not_started", "retained"].includes(p.phase)
-    || (["review", "not_started", "retained", "reconfirmation"].includes(p.phase) && p.processedPaths !== 0)
+    || (["review", "not_started", "retained"].includes(p.phase) && p.processedPaths !== 0)
     || (["awaiting_ack", "completed"].includes(p.phase) && p.processedPaths !== p.pathCount)
     || (["retained", "completed"].includes(p.phase) && p.executeAllowed)
-    || (p.reconfirmationAllowed && (p.phase !== "files" && p.phase !== "awaiting_ack" || p.executeAllowed))
-    || (p.phase === "reconfirmation" ? !count(p.previousProcessedPaths) || !count(p.previousPathCount) || p.previousPathCount > 256 || p.previousProcessedPaths > p.previousPathCount : p.previousProcessedPaths !== null || p.previousPathCount !== null)
-    || (["review", "reconfirmation", "retained"].includes(p.phase) ? p.includeUnregisteredRecorded !== null : typeof p.includeUnregisteredRecorded !== "boolean")
+    || (["review", "retained"].includes(p.phase) ? p.includeUnregisteredRecorded !== null : typeof p.includeUnregisteredRecorded !== "boolean")
     // Native review scopes include the original package root as well as reservations.
     || !Array.isArray(p.reservationRoots) || p.reservationRoots.length > 256 || p.reservationRoots.some((r, i) => typeof r !== "string" || (r !== p.packageId && !reservation(r, p.operationId)) || i > 0 && p.reservationRoots[i - 1] >= r)) fail();
 }

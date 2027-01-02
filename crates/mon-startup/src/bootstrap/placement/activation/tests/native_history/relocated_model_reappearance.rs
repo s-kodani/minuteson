@@ -58,7 +58,7 @@ fn model_relocated_reappearance_blocks_writes_and_keeps_new_files_and_record() {
         &crate::test_support::never_cancelled,
     )
     .unwrap();
-    assert!(!p.preview().execute_allowed && !p.preview().reconfirmation_allowed);
+    assert!(!p.preview().execute_allowed);
     assert!(file.exists() && unknown.exists());
     assert_eq!(
         std::fs::read(neighbor.join("KEEP")).unwrap(),
@@ -128,7 +128,7 @@ fn model_relocated_linked_model_never_adopts_external_body() {
         &crate::test_support::never_cancelled,
     )
     .unwrap();
-    assert!(!p.preview().execute_allowed && !p.preview().reconfirmation_allowed);
+    assert!(!p.preview().execute_allowed);
     assert_eq!(synthetic_consent_record(&storage, &op), old);
     assert_eq!(std::fs::read(&external).unwrap(), b"EXTERNAL KEEP");
 }

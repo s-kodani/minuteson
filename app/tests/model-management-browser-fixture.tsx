@@ -22,7 +22,7 @@ const idle = () => ({ revision: 0, token: null, kind: null, phase: "idle", busy:
 let state: any = idle(), pending = false;
 const empty = { items: [], writeBlocked: false, restartRequired: false, reason: null };
 function preview(entry: any, operationId = crypto.randomUUID()) {
-  return { scopeMode: "directory", targetDirectory: `/synthetic/models/${entry.packageId}`, confirmationId: crypto.randomUUID(), operationId, packageId: entry.packageId, reviewHash: entry.reviewHash, modelName: entry.modelName, modelVersion: entry.modelVersion, modelsRoot: "/synthetic/models", phase: "review", pending: false, executeAllowed: true, resumeReason: null, keepAllowed: false, reconfirmationAllowed: false, includeUnregisteredRecorded: null, pathCount: 1, processedPaths: 0, fileCount: 1, missingCount: 0, changedCount: 0, unregisteredCount: 0, bytes: entry.totalBytes, profileReferences: 1, jobReferences: 0, activeJobs: 0, previousProcessedPaths: null, previousPathCount: null, priorDeletionCompleted: false, reservationRoots: [] };
+  return { scopeMode: "directory", targetDirectory: `/synthetic/models/${entry.packageId}`, confirmationId: crypto.randomUUID(), operationId, packageId: entry.packageId, reviewHash: entry.reviewHash, modelName: entry.modelName, modelVersion: entry.modelVersion, modelsRoot: "/synthetic/models", phase: "review", pending: false, executeAllowed: true, resumeReason: null, keepAllowed: false, includeUnregisteredRecorded: null, pathCount: 1, processedPaths: 0, fileCount: 1, missingCount: 0, changedCount: 0, unregisteredCount: 0, bytes: entry.totalBytes, profileReferences: 1, jobReferences: 0, activeJobs: 0, priorDeletionCompleted: false, reservationRoots: [] };
 }
 const snap = () => structuredClone(state);
 f.managementSnapshot = snap;
@@ -62,19 +62,18 @@ mockIPC(async (command, args: any) => {
     f.calls.push({ command, args });
     const p = state.modelDeletionPreview, r = args.request;
     if (r.token !== state.token || r.confirmationId !== p.confirmationId) throw Error("stale confirmation");
-    if (r.action === "refresh" || r.action === "review_remaining") {
-      const reconfirm = r.action === "review_remaining";
-      state = { ...state, revision: state.revision + 1, phase: "ready", retryAllowed: true, attentionRequired: false, errorMessage: null, modelDeletionPreview: { ...p, confirmationId: crypto.randomUUID(), phase: reconfirm ? "reconfirmation" : p.phase, executeAllowed: true, resumeReason: null, reconfirmationAllowed: false, ...(reconfirm ? { previousProcessedPaths: 0, previousPathCount: 1, processedPaths: 0, includeUnregisteredRecorded: null } : {}) } };
+    if (r.action === "refresh") {
+      state = { ...state, revision: state.revision + 1, phase: "ready", retryAllowed: true, attentionRequired: false, errorMessage: null, modelDeletionPreview: { ...p, confirmationId: crypto.randomUUID(), executeAllowed: true, resumeReason: null } };
       return snap();
     }
     if (f.deletionMode === "changed") {
       f.deletionMode = "normal"; pending = true;
-      state = { ...state, revision: state.revision + 1, phase: "attention", attentionRequired: true, retryAllowed: false, errorMessage: "模擬の削除対象変更", modelDeletionPreview: { ...p, phase: "files", pending: true, executeAllowed: false, resumeReason: "対象が変わりました", reconfirmationAllowed: true, includeUnregisteredRecorded: false, reservationRoots: [`.mon-delete-model-${p.operationId}-0`, p.packageId].sort() } };
+      state = { ...state, revision: state.revision + 1, phase: "attention", attentionRequired: true, retryAllowed: false, errorMessage: "模擬の削除対象変更", modelDeletionPreview: { ...p, phase: "files", pending: true, executeAllowed: false, resumeReason: "対象が変わりました", includeUnregisteredRecorded: false, reservationRoots: [`.mon-delete-model-${p.operationId}-0`, p.packageId].sort() } };
       return snap();
     }
     const finish = () => {
       f.entries.find((e: any) => e.packageId === p.packageId).bodyRemoved = true; pending = false;
-      state = { ...state, revision: state.revision + 1, busy: false, phase: "completed", retryAllowed: false, attentionRequired: false, errorMessage: null, modelDeletionPreview: { ...p, phase: "completed", pending: false, executeAllowed: false, processedPaths: 1, includeUnregisteredRecorded: false, previousProcessedPaths: null, previousPathCount: null, reconfirmationAllowed: false, resumeReason: null, priorDeletionCompleted: true, reservationRoots: [`.mon-delete-model-${p.operationId}-0`, p.packageId].sort() }, modelDeletionReceipt: { operationId: p.operationId, packageId: p.packageId, bodyDeleted: true, retained: false, historyRetained: true, restartRequired: false } };
+      state = { ...state, revision: state.revision + 1, busy: false, phase: "completed", retryAllowed: false, attentionRequired: false, errorMessage: null, modelDeletionPreview: { ...p, phase: "completed", pending: false, executeAllowed: false, processedPaths: 1, includeUnregisteredRecorded: false, resumeReason: null, priorDeletionCompleted: true, reservationRoots: [`.mon-delete-model-${p.operationId}-0`, p.packageId].sort() }, modelDeletionReceipt: { operationId: p.operationId, packageId: p.packageId, bodyDeleted: true, retained: false, historyRetained: true, restartRequired: false } };
       return snap();
     };
     if (["delay", "finishOnStop"].includes(f.deletionMode)) { state = { ...state, revision: state.revision + 1, phase: "deleting_model_files", busy: true, retryAllowed: false }; f.finishDeletion = finish; return snap(); }

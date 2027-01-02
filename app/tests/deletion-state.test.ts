@@ -19,21 +19,16 @@ test("deletion requests use only owned IDs and never paths, rows or policy subst
   assert.deepEqual(dataRequest(ready(), "refresh"), { token: id(1), confirmationId: id(2), action: "refresh" });
   assert.throws(() => dataRequest(ready(), "keep")); assert.throws(() => dataRequest(ready(), "review_remaining"));
 });
-test("remaining review is read-only resolution only for the server-advertised file phase", () => {
-  const s = ready(); Object.assign(s, { phase: "attention", attentionRequired: true, retryAllowed: false });
-  Object.assign(s.deletionPreview!, { phase: "files", pending: true, executeAllowed: false, resumeReason: "対象が変更", reconfirmationAllowed: true });
-  assert.deepEqual(dataRequest(s, "review_remaining"), { token: id(1), confirmationId: id(2), action: "review_remaining" });
-  assert.throws(() => dataRequest(s, "publish"));
-  assert.throws(() => dataRequest(ready(), "review_remaining"));
-  assert.throws(() => assertDeletionPreview({ ...s.deletionPreview!, executeAllowed: true, resumeReason: null }));
-});
-test("new remaining scope requires complete original progress metadata and new unknown decision", () => {
-  const s = ready(); Object.assign(s.deletionPreview!, { phase: "reconfirmation", pending: true, reconfirmationAllowed: false, previousProcessedPaths: 10, previousPathCount: 12, unregisteredCount: 1 });
-  assert.doesNotThrow(() => assertDataSnapshot(s));
-  assert.throws(() => dataRequest(s, "publish"));
-  assert.equal(dataRequest(s, "delete_including_unregistered").action, "delete_including_unregistered");
-  assert.throws(() => dataRequest(s, "keep"));
-  for (const patch of [{ previousPathCount: null }, { previousProcessedPaths: 13 }, { processedPaths: 1 }, { rowPhaseCommitted: true }, { reconfirmationAllowed: true }]) assert.throws(() => assertDeletionPreview({ ...s.deletionPreview!, ...patch }));
+test("a stopped meeting deletion can only be reinspected, never reviewed again for its remains", () => {
+  for (const phase of ["files", "database", "awaiting_ack"] as const) {
+    const s = ready();
+    Object.assign(s, { phase: "attention", attentionRequired: true, retryAllowed: false });
+    Object.assign(s.deletionPreview!, { phase, pending: true, rowPhaseCommitted: phase !== "files", processedPaths: phase === "files" ? 1 : 3, executeAllowed: false, resumeReason: "現在の範囲が変更" });
+    assert.equal(dataRequest(s, "refresh").action, "refresh");
+    for (const action of ["review_remaining", "publish", "keep"] as const) assert.throws(() => dataRequest(s, action));
+  }
+  // 会議の削除では起こらない段階は受け付けない。
+  for (const phase of ["reconfirmation", "database_files", "database_reconfirmation"]) assert.throws(() => assertDeletionPreview({ ...preview(), phase: phase as DeletionPreview["phase"], pending: true }));
 });
 test("unregistered contents require separate decision and cannot be used for other kinds", () => {
   const s = ready(); s.deletionPreview!.unregisteredCount = 1;
@@ -43,32 +38,9 @@ test("unregistered contents require separate decision and cannot be used for oth
   const backup: DataSnapshot = { ...ready(), kind: "backup", deletionPreview: null, backupPreview: { confirmationId: id(2), destination: "/safe/file.monbackup", replacesExisting: true } };
   assert.throws(() => dataRequest(backup, "delete_including_unregistered"));
 });
-test("database remaining review preserves committed rows and demands new unknown consent", () => {
-  for (const rowPhaseCommitted of [false, true]) {
-    const s = ready();
-    Object.assign(s.deletionPreview!, { phase: "database_reconfirmation", pending: true, rowPhaseCommitted, unregisteredCount: 1, reconfirmationAllowed: false, previousProcessedPaths: 3, previousPathCount: 3 });
-    assert.doesNotThrow(() => assertDataSnapshot(s));
-    assert.throws(() => dataRequest(s, "publish"));
-    assert.equal(dataRequest(s, "delete_including_unregistered").action, "delete_including_unregistered");
-    assert.throws(() => dataRequest(s, "keep"));
-    for (const patch of [{ previousProcessedPaths: 4 }, { processedPaths: 1 }, { keepAllowed: true }, { reconfirmationAllowed: true }]) assert.throws(() => assertDeletionPreview({ ...s.deletionPreview!, ...patch }));
-  }
-});
-test("database and acknowledgement phases may inspect a changed scope only when server-advertised", () => {
-  for (const phase of ["database", "awaiting_ack", "database_files"] as const) {
-    const s = ready();
-    Object.assign(s, { phase: "attention", attentionRequired: true, retryAllowed: false });
-    Object.assign(s.deletionPreview!, { phase, pending: true, rowPhaseCommitted: true, processedPaths: phase === "database_files" ? 1 : 3, executeAllowed: false, resumeReason: "現在の範囲が変更", reconfirmationAllowed: true });
-    assert.equal(dataRequest(s, "review_remaining").action, "review_remaining");
-    assert.throws(() => dataRequest(s, "publish"));
-    assert.throws(() => dataRequest(s, "keep"));
-    s.deletionPreview!.reconfirmationAllowed = false;
-    assert.throws(() => dataRequest(s, "review_remaining"));
-  }
-});
-test("fixed database residual files retain old unknown policy rather than accepting a second choice", () => {
+test("a fixed database phase retains the old unknown policy rather than accepting a second choice", () => {
   const s = ready();
-  Object.assign(s.deletionPreview!, { phase: "database_files", pending: true, rowPhaseCommitted: true, unregisteredCount: 1, processedPaths: 1 });
+  Object.assign(s.deletionPreview!, { phase: "database", pending: true, rowPhaseCommitted: true, unregisteredCount: 1, processedPaths: 3 });
   assert.doesNotThrow(() => dataRequest(s, "publish"));
   assert.throws(() => dataRequest(s, "delete_including_unregistered"));
   assert.throws(() => dataRequest(s, "keep"));

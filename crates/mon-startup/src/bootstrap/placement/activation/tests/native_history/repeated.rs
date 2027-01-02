@@ -289,7 +289,7 @@ fn deletion_repeat_moves_full_supersession_reappearance_keeps_all_generations() 
                 &crate::test_support::never_cancelled,
             )
             .unwrap();
-        assert!(!p.preview().execute_allowed && !p.preview().reconfirmation_allowed);
+        assert!(!p.preview().execute_allowed);
         assert!(p
             .execute(
                 &storage,

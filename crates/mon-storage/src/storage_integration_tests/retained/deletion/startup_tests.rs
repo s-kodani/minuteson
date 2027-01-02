@@ -218,7 +218,7 @@ fn finish_reappeared(storage: &Storage, operation: &str, reappeared: &[&std::pat
         &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
-    assert!(!p.preview().execute_allowed && !p.preview().reconfirmation_allowed);
+    assert!(!p.preview().execute_allowed);
     for path in reappeared.iter().filter(|path| path.exists()) {
         std::fs::remove_dir_all(path).unwrap();
     }
@@ -431,7 +431,7 @@ pub(in crate::storage) fn deletion_startup_recreated_deleted_database_rows_are_r
         &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
-    assert!(!p.preview().execute_allowed && !p.preview().reconfirmation_allowed);
+    assert!(!p.preview().execute_allowed);
     assert_eq!(evidence(f.storage()), before);
 }
 
@@ -459,7 +459,7 @@ pub(in crate::storage) fn deletion_startup_exact_sibling_regular_files_links_and
             &crate::storage::test_support::never_cancelled,
         )
         .unwrap();
-        assert!(!p.preview().execute_allowed && !p.preview().reconfirmation_allowed);
+        assert!(!p.preview().execute_allowed);
         assert!(std::fs::symlink_metadata(&f.reserved).is_ok());
         f.kept();
     }
@@ -668,7 +668,7 @@ pub(in crate::storage) fn deletion_startup_reappearance_defers_mutable_recovery_
         &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
-    assert!(!p.preview().execute_allowed && !p.preview().reconfirmation_allowed);
+    assert!(!p.preview().execute_allowed);
     let before = evidence(f.storage());
     let controller = AnalysisController::default();
     for (recording, importing, cancelled) in [

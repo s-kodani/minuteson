@@ -36,9 +36,6 @@ pub struct Preview {
     pub bytes: u64,
     pub row_count: u64,
     pub row_phase_committed: bool,
-    pub reconfirmation_allowed: bool,
-    pub previous_processed_paths: Option<usize>,
-    pub previous_path_count: Option<usize>,
     pub reservation_roots: Vec<String>,
 }
 #[derive(Clone, Debug, Serialize)]
@@ -250,9 +247,6 @@ impl Prepared {
             bytes: 0,
             row_count: scope.tables.iter().map(|t| t.rows).sum(),
             row_phase_committed: false,
-            reconfirmation_allowed: false,
-            previous_processed_paths: None,
-            previous_path_count: None,
             reservation_roots: m.reservation_roots.clone(),
         };
         for e in &m.entries {
