@@ -538,3 +538,30 @@ fn every_data_operation_kind_can_be_written_to_the_history() {
     }
     assert!(history_target(None).is_none());
 }
+
+#[test]
+fn a_deletion_review_refused_before_it_begins_is_reported_as_not_started() {
+    for kind in [
+        DeletionKind::Meeting,
+        DeletionKind::Model,
+        DeletionKind::Audio,
+    ] {
+        let controller = DataController::default();
+        let (running, _, _) = controller.begin(Kind::Backup).unwrap();
+        let Err(error) = controller.begin_deletion(kind, Some("pending")) else {
+            panic!("a review began during another data operation");
+        };
+        let expected = AppError::not_started(
+            kind,
+            "バックアップ・復元・終了処理が進行中です",
+            Some("pending".into()),
+        );
+        assert_eq!(error, expected);
+        // 断った確認は、進行中の操作を変えない。
+        let current = controller.snapshot().unwrap();
+        assert_eq!(
+            (current.revision, current.token),
+            (running.revision, running.token)
+        );
+    }
+}
