@@ -52,6 +52,8 @@ impl ManagedChild {
 /// No PID from a receipt, file or later scan is adopted.
 pub struct OwnedCommand {
     pub command: Command,
+    // 組み立てた時点の引数の数。macOS の見張り役の引数で、ほかの OS では 0。
+    launcher_args: usize,
     #[cfg(target_os = "windows")]
     job: Option<windows::Job>,
     #[cfg(target_os = "macos")]
@@ -92,6 +94,7 @@ impl OwnedCommand {
             mon_native::process::configure(&mut command, purpose);
             command.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW);
             Ok(Self {
+                launcher_args: command.get_args().count(),
                 command,
                 job: Some(job),
             })
@@ -100,7 +103,10 @@ impl OwnedCommand {
         {
             let mut command = Command::new(program);
             mon_native::process::configure(&mut command, purpose);
-            Ok(Self { command })
+            Ok(Self {
+                launcher_args: command.get_args().count(),
+                command,
+            })
         }
         #[cfg(target_os = "macos")]
         {
@@ -136,11 +142,16 @@ impl OwnedCommand {
                 });
             }
             Ok(Self {
+                launcher_args: command.get_args().count(),
                 command,
                 receiver: Some(receiver),
                 owner: Some(owner),
             })
         }
+    }
+    /// 呼び出し側が足した、エンジンへの引数だけを返す。起動用の引数は含めない。
+    fn engine_args(&self) -> impl Iterator<Item = &std::ffi::OsStr> {
+        self.command.get_args().skip(self.launcher_args)
     }
     pub fn spawn(&mut self) -> Result<ManagedChild, std::io::Error> {
         #[cfg(target_os = "macos")]
@@ -213,5 +224,27 @@ impl Drop for ManagedChild {
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn engine_arguments_exclude_the_launcher_arguments() {
+        let mut launch =
+            OwnedCommand::for_resident(None, mon_native::process::Purpose::Inference).unwrap();
+        // macOS だけが、起動用の引数を先に入れる。
+        assert_eq!(
+            launch.command.get_args().count() > 0,
+            cfg!(target_os = "macos")
+        );
+        assert_eq!(launch.engine_args().count(), 0);
+        launch.command.args(["--model", "モデル.gguf"]).arg("--");
+        assert_eq!(
+            launch.engine_args().collect::<Vec<_>>(),
+            ["--model", "モデル.gguf", "--"]
+        );
     }
 }

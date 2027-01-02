@@ -448,6 +448,8 @@ impl Storage {
             .map_err(|_| "DBロックを取得できません")?;
         let kinds = sql_list(JobKind::ALL, |_| true);
         let unfinished = unfinished_jobs();
+        // 設定は大きくなるので、形式の判定に要る値だけを読む。
+        let format = crate::current_formats::job_format_sql("j.kind", "j.parameters_json");
         let mut query = connection.prepare(&format!(
             "WITH ranked AS (
                 SELECT id, ROW_NUMBER() OVER (PARTITION BY meeting_id, kind ORDER BY created_at DESC, rowid DESC) AS position
@@ -457,7 +459,7 @@ impl Storage {
                 j.completed_units, j.total_units, j.error_code, j.created_at, j.updated_at,
                 j.output_analysis_id, j.pause_reason, j.retry_of_job_id, j.attempt,
                 j.kind='transcription' AND json_extract(j.parameters_json, '$.mode') IS 'whisperWholeInput', m.title,
-                j.parameters_json
+                {format}
             FROM processing_jobs j JOIN meetings m ON m.id = j.meeting_id
             WHERE j.kind IN ({kinds}) AND (
                 j.state IN ({unfinished})
@@ -480,10 +482,10 @@ impl Storage {
             .map_err(|error| error.to_string())?;
         let mut jobs = Vec::new();
         for row in rows {
-            let (job, parameters) = row.map_err(|e| e.to_string())?;
+            let (job, format) = row.map_err(|e| e.to_string())?;
             crate::current_formats::job(
                 &job.job.kind,
-                &serde_json::from_str(&parameters).map_err(|e| e.to_string())?,
+                &serde_json::from_str(&format).map_err(|e| e.to_string())?,
             )?;
             jobs.push(job);
         }

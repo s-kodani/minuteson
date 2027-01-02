@@ -134,22 +134,11 @@ fn deletion_startup_rejects_row_only_completion_without_rewriting_or_granting_re
         .unwrap();
         db.execute("INSERT INTO maintenance_operations VALUES(?1,?2,'delete_meeting','cleanup',NULL,?3,?4,1,'{}',NULL,1,1)",
             params![operation, meeting.id, scope.encode().unwrap(), scope.hash().unwrap()]).unwrap();
-        // Test-only SQL primitives create a canonical former row-only shape.
-        // This is a rejection fixture, not a production conversion path.
-        database::erase_confirmed_rows(
-            &db,
-            &operation,
-            &scope,
-            &crate::storage::test_support::never_cancelled,
-        )
-        .unwrap();
-        database::finish_database_purge(
-            &db,
-            &operation,
-            &scope,
-            &crate::storage::test_support::never_cancelled,
-        )
-        .unwrap();
+        // 行だけを消した古い形の完了の記録を作る。製品はこの形を書かず、起動時に拒む。
+        let tx = db.unchecked_transaction().unwrap();
+        database::erase_rows(&tx, &scope, &crate::storage::test_support::never_cancelled).unwrap();
+        tx.execute("UPDATE maintenance_operations SET state='completed',progress_json='{\"databaseDeleted\":true,\"databasePurged\":true}' WHERE id=?1", params![operation]).unwrap();
+        tx.commit().unwrap();
         database::verify_rows_absent(&db, &scope, &crate::storage::test_support::never_cancelled)
             .unwrap();
         assert_eq!(
@@ -218,7 +207,7 @@ fn finish_reappeared(storage: &Storage, operation: &str, reappeared: &[&std::pat
         &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
-    assert!(!p.preview().execute_allowed && !p.preview().reconfirmation_allowed);
+    assert!(!p.preview().execute_allowed);
     for path in reappeared.iter().filter(|path| path.exists()) {
         std::fs::remove_dir_all(path).unwrap();
     }
@@ -431,7 +420,7 @@ pub(in crate::storage) fn deletion_startup_recreated_deleted_database_rows_are_r
         &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
-    assert!(!p.preview().execute_allowed && !p.preview().reconfirmation_allowed);
+    assert!(!p.preview().execute_allowed);
     assert_eq!(evidence(f.storage()), before);
 }
 
@@ -459,7 +448,7 @@ pub(in crate::storage) fn deletion_startup_exact_sibling_regular_files_links_and
             &crate::storage::test_support::never_cancelled,
         )
         .unwrap();
-        assert!(!p.preview().execute_allowed && !p.preview().reconfirmation_allowed);
+        assert!(!p.preview().execute_allowed);
         assert!(std::fs::symlink_metadata(&f.reserved).is_ok());
         f.kept();
     }
@@ -668,7 +657,7 @@ pub(in crate::storage) fn deletion_startup_reappearance_defers_mutable_recovery_
         &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
-    assert!(!p.preview().execute_allowed && !p.preview().reconfirmation_allowed);
+    assert!(!p.preview().execute_allowed);
     let before = evidence(f.storage());
     let controller = AnalysisController::default();
     for (recording, importing, cancelled) in [

@@ -2,7 +2,6 @@
 //! application observations, events and logs. The gate itself is `mon-admission`.
 use crate::storage::{JobSnapshot, Storage};
 use mon_admission::{Admission, RecordingRefusal};
-use mon_core::operation::NoticeAdmission;
 use std::cell::RefCell;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
@@ -28,18 +27,6 @@ impl std::ops::Deref for AnalysisController {
 
     fn deref(&self) -> &Admission {
         &self.admission
-    }
-}
-
-// A trait bound does not look through `Deref`; notification readers pass the
-// controller itself.
-impl NoticeAdmission for AnalysisController {
-    type Lease = data_maintenance::NoticeStorageLease;
-    fn try_begin_scoped_notice_storage(
-        &self,
-        meeting: Option<&str>,
-    ) -> Result<Option<Self::Lease>, String> {
-        self.admission.try_begin_scoped_notice_storage(meeting)
     }
 }
 

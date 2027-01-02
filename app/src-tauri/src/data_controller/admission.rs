@@ -62,22 +62,13 @@ impl Admission {
         }
         deletion::authorize_review(&app.state::<Storage>(), operation)?;
         let _waiting = NoticeWait::new(app, Some(meeting));
-        let lease = match app
+        let lease = app
             .state::<AnalysisController>()
-            .begin_meeting_deletion(&app.state::<Storage>(), meeting)
-        {
-            Ok(lease) => lease,
-            Err(error) => {
-                return Err(error);
-            }
-        };
-        let admission = Self {
+            .begin_meeting_deletion(&app.state::<Storage>(), meeting)?;
+        Ok(Self {
             app: app.clone(),
             lease: Some(lease),
-        };
-        app.state::<crate::input_status::archived::ArchivedInputs>()
-            .evict(Some(meeting))?;
-        Ok(admission)
+        })
     }
     pub(super) fn acquire(app: &AppHandle) -> Result<Self, String> {
         app.state::<Storage>().require_global_data_writable()?;
@@ -193,19 +184,10 @@ impl Admission {
             app.state::<Storage>().require_global_data_writable()?;
         }
 
-        let admission = Self {
+        Ok(Self {
             app: app.clone(),
             lease: Some(lease),
-        };
-        if !admission
-            .lease
-            .as_ref()
-            .is_some_and(|lease| lease.is_model_deletion())
-        {
-            app.state::<crate::input_status::archived::ArchivedInputs>()
-                .evict(None)?;
-        }
-        Ok(admission)
+        })
     }
     pub(super) fn cancelled(&self) -> bool {
         self.lease.as_ref().is_none_or(|lease| lease.cancelled())

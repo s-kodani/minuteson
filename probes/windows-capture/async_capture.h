@@ -4,7 +4,7 @@
 // A microphone continuously produces packets even for silence. A successful
 // Start alone is not proof that a Bluetooth capture engine is delivering data.
 struct MicrophoneFlow {
-  static inline const std::uint64_t timeout_ms=mon_capture_limit(18)/1000000;
+  static inline const std::uint64_t timeout_ms=mon_capture_limit(MonLimitPcmTimeoutNanoseconds)/1000000;
   std::uint64_t last_packet_at=0;
   bool received=false;
   explicit MicrophoneFlow(std::uint64_t now):last_packet_at(now){}

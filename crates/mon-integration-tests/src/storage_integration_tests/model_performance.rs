@@ -163,68 +163,6 @@ fn model_removal_releases_database_and_write_bypass_at_every_boundary() {
     }
 }
 
-#[test]
-#[ignore = "explicit synthetic benchmark; writes and removes only private temporary packages"]
-fn benchmark_model_review_and_removal() {
-    use std::io::Write;
-    let bytes: usize = std::env::var("MON_OPERATION_BENCH_BYTES")
-        .unwrap_or("268435456".into())
-        .parse()
-        .unwrap();
-    assert!(matches!(bytes, 268435456 | 2147483648));
-    for run in 0..3 {
-        let f = Fixture::new();
-        let mut file = std::fs::File::create(f.path("weights/model.bin")).unwrap();
-        let block = vec![b'm'; 1024 * 1024];
-        for _ in 0..bytes / block.len() {
-            file.write_all(&block).unwrap();
-        }
-        file.sync_all().unwrap();
-        drop(file);
-        let owner = Admission::default()
-            .begin_model_deletion(false, false, &|| false)
-            .unwrap();
-        let _cache = (std::env::var("MON_OPERATION_BENCH_UNCACHED").as_deref() != Ok("1"))
-            .then(mon_storage::storage::deletion::verification::Scope::enter);
-        let _measure = mon_core::observation::Scope::enter("benchmark", |_| {});
-        let started = std::time::Instant::now();
-        let mut p = operations::Prepared::fresh(
-            &f.storage,
-            &f.root,
-            &f.package,
-            &f.review,
-            &owner,
-            &|| false,
-        )
-        .unwrap();
-        let review_ms = started.elapsed().as_millis();
-        let review_reads = mon_core::observation::measurements();
-        // Preview and execution are distinct native workers. Never reuse pins
-        // across the human confirmation boundary in the measured path.
-        drop(_cache);
-        let _cache = (std::env::var("MON_OPERATION_BENCH_UNCACHED").as_deref() != Ok("1"))
-            .then(mon_storage::storage::deletion::verification::Scope::enter);
-        let started = std::time::Instant::now();
-        let result = p
-            .execute(
-                &f.storage,
-                &owner,
-                &p.preview().confirmation_id,
-                false,
-                &|| false,
-                &|_| {},
-            )
-            .unwrap();
-        assert!(result.body_deleted && !f.path("").exists());
-        println!(
-            "{}",
-            serde_json::json!({"bytes":bytes,"run":run,"reviewMs":review_ms,"removalMs":started.elapsed().as_millis(),
-            "reviewReadBytes":review_reads.0,"reviewChecks":review_reads.1,"totalReadBytes":mon_core::observation::measurements().0,
-            "totalChecks":mon_core::observation::measurements().1})
-        );
-    }
-}
-
 #[cfg(windows)]
 #[test]
 fn windows_native_appdata_spelling_reviews_and_deletes_only_the_confirmed_model() {

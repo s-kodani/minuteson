@@ -382,40 +382,6 @@ fn enqueue_all(f: &Fixture) -> Vec<JobSnapshot> {
     vec![w, d, m]
 }
 
-// unix 専用の保持された試験の補助。現時点では呼び出し元がないため、削除せず警告だけ抑える。
-#[allow(dead_code)]
-pub(super) fn publication_fixture() -> (
-    tempfile::TempDir,
-    tempfile::TempDir,
-    Storage,
-    String,
-    Vec<String>,
-) {
-    let mut f = Fixture::new();
-    ready(&mut f);
-    let jobs = enqueue_all(&f);
-    f.storage.acquire_local_inference_job().unwrap().unwrap();
-    crate::transcription::process(
-        &f.storage,
-        &jobs[0].id,
-        &crate::storage::test_support::never_cancelled,
-        &|_| {},
-    )
-    .unwrap()
-    .unwrap();
-    f.storage.ensure_analysis_flow(&f.meeting).unwrap();
-    crate::analysis_flow::advance(
-        &f.storage,
-        &crate::storage::test_support::never_cancelled,
-        &|_| {},
-    )
-    .unwrap();
-    let flow = f.storage.analysis_flow(&f.meeting).unwrap().unwrap();
-    let mut ids = jobs.into_iter().map(|j| j.id).collect::<Vec<_>>();
-    ids.push(flow.transcription_job.unwrap().id);
-    (f.root, f.app_data, f.storage, f.meeting, ids)
-}
-
 pub fn managed_jobs_all_three_engines_bind_partial_or_complete_profile_without_running_a_trial() {
     let mut f = Fixture::new();
     ready(&mut f);

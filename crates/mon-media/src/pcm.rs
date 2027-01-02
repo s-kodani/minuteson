@@ -211,7 +211,7 @@ pub fn inspect_recorded_pcm(
     let mut position = 0_u64;
     loop {
         if cancelled() {
-            return Err("録音音声の照合を中断しました".into());
+            return Err(mon_core::cancellation::RECORDED_AUDIO_CHECK.into());
         }
         let count = file.read(&mut buffer).map_err(|error| error.to_string())?;
         if count == 0 {

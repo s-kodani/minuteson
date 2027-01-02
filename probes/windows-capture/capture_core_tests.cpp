@@ -14,7 +14,7 @@ int main(){
     }
     for(auto now:{1ULL,1000000001ULL,2000000001ULL,3000000001ULL})mon_capture_input_valid(&retry,now);
     require(retry.failures==0&&retry.retry_at==0,"healthy native PCM did not reset backoff");
-    const auto metadata=mon_capture_limit(3)-mon_capture_limit(4);
+    const auto metadata=mon_capture_limit(MonLimitMaxMetadataBytes)-mon_capture_limit(MonLimitTipReserveBytes);
     require(mon_capture_permits_commit(32767,metadata-1,65535,1,1),"last compatible prefix rejected");
     require(!mon_capture_permits_commit(32768,0,0,1,1),"unreadable segment prefix permitted");
     require(!mon_capture_permits_commit(0,metadata,0,1,1),"unreadable metadata prefix permitted");

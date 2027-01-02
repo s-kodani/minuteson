@@ -12,6 +12,8 @@ use std::sync::{atomic::AtomicBool, Arc};
 
 mod files;
 pub(in crate::storage::backup) mod journal;
+#[cfg(test)]
+pub(super) use files::fault;
 use files::Installed;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -226,6 +228,7 @@ fn append_tags(
 }
 
 impl Storage {
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::storage::backup) fn publish_restore(
         &self,
         sealed: &SealedWorkspace,
@@ -480,4 +483,6 @@ fn metadata_bytes(ids: &RestoreIds<'_>) -> Result<u64, String> {
 }
 
 #[cfg(any(test, all(feature = "test-support", target_os = "macos")))]
+// test-support だけの構成では、テストの関数が外れて補助が余る。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) mod tests;

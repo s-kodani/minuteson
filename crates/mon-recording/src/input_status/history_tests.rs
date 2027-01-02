@@ -1,3 +1,4 @@
+use super::tests::read;
 use super::*;
 use serde_json::{json, Value};
 use std::fs;
@@ -66,32 +67,31 @@ fn clock_change_keeps_both_inputs_disconnected_until_new_confirmed_epochs() {
     let temp = mon_native::test_support::private_tempdir();
     let mut reader = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();
     write(temp.path(), &publication(0));
-    reader.read(OWNER, None).unwrap();
+    read(&mut reader).unwrap();
     write(temp.path(), &paused);
-    let snapshot = reader.read(OWNER, Some("main")).unwrap();
+    let snapshot = read(&mut reader).unwrap();
     assert!(!snapshot.connected());
-    assert_eq!(snapshot.notices.len(), 2);
 }
 
 #[test]
-fn clock_change_history_delivers_original_reason_even_when_resume_precedes_heartbeat() {
+fn clock_change_history_keeps_original_reason_even_when_resume_precedes_heartbeat() {
     let temp = mon_native::test_support::private_tempdir();
     let mut reader = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();
     write(temp.path(), &publication(0));
-    reader.read(OWNER, None).unwrap();
+    read(&mut reader).unwrap();
     let mut resumed = publication(2);
     for history in ["microphoneHistory", "systemHistory"] {
         resumed[history]["events"][0]["status"]["reason"] = json!("clock_changed");
     }
     write(temp.path(), &resumed);
-    let snapshot = reader.read(OWNER, Some("main")).unwrap();
+    let snapshot = read(&mut reader).unwrap();
     assert!(snapshot.connected());
-    let json = serde_json::to_value(snapshot).unwrap();
-    assert_eq!(json["notices"].as_array().unwrap().len(), 2);
-    for notice in json["notices"].as_array().unwrap() {
-        assert_eq!(notice["kind"], "interrupted");
-        assert_eq!(notice["delivery"]["status"]["reason"], "clock_changed");
-        assert_eq!(notice["delivery"]["status"]["sourceEpoch"], 1);
+    let p = &reader.previous.as_ref().unwrap().0;
+    for history in [&p.microphone_history, &p.system_history] {
+        let interrupted = &history.as_ref().unwrap().events[0];
+        assert_eq!(interrupted.kind, "interrupted");
+        assert_eq!(interrupted.status.reason.as_deref(), Some("clock_changed"));
+        assert_eq!(interrupted.status.source_epoch, 1);
     }
 }
 
@@ -100,17 +100,15 @@ fn event_history_keeps_unobserved_interruption_and_recovery_with_no_legacy_forma
     let temp = mon_native::test_support::private_tempdir();
     let mut reader = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();
     write(temp.path(), &publication(0));
-    assert!(reader.read(OWNER, None).unwrap().notices.is_empty());
+    read(&mut reader).unwrap();
     write(temp.path(), &publication(4)); // two whole cycles between reads
-    let snapshot = reader.read(OWNER, Some("main")).unwrap();
+    let snapshot = read(&mut reader).unwrap();
     assert!(snapshot.connected());
     let p = &reader.previous.as_ref().unwrap().0;
     let mic = serde_json::to_value(p.microphone_history.as_ref().unwrap()).unwrap();
     assert_eq!(mic["events"].as_array().unwrap().len(), 4);
     assert_eq!(mic["events"][0]["kind"], "interrupted");
     assert_eq!(mic["events"][1]["kind"], "recovered");
-    // This stage stores producer proof, not a claim that the existing latest-
-    // status notice API has rendered all four events.
     assert_eq!(serde_json::to_value(snapshot).unwrap()["schemaVersion"], 4);
     assert!(p
         .microphone_history
@@ -227,13 +225,13 @@ fn newer_heartbeat_cannot_rewrite_recorded_events_reset_history_or_change_protoc
     let temp = mon_native::test_support::private_tempdir();
     let mut reader = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();
     write(temp.path(), &publication(2));
-    reader.read(OWNER, None).unwrap();
+    read(&mut reader).unwrap();
     let mut changed = publication(2);
     changed["revision"] = json!(20);
     changed["microphoneHistory"]["events"][0]["status"]["reason"] = json!("engine_changed");
     assert!(decode(&changed).is_ok());
     write(temp.path(), &changed);
-    assert!(reader.read(OWNER, None).is_err());
+    assert!(read(&mut reader).is_err());
     assert_eq!(reader.previous.as_ref().unwrap().0.revision, 3);
     let mut legacy = publication(2);
     legacy["schemaVersion"] = json!(2);
@@ -242,13 +240,13 @@ fn newer_heartbeat_cannot_rewrite_recorded_events_reset_history_or_change_protoc
     legacy.as_object_mut().unwrap().remove("systemHistory");
     assert!(decode(&legacy).is_err());
     write(temp.path(), &legacy);
-    assert!(reader.read(OWNER, None).is_err());
+    assert!(read(&mut reader).is_err());
     write(temp.path(), &publication(200)); // explicit prefix eviction accepted
-    reader.read(OWNER, None).unwrap();
+    read(&mut reader).unwrap();
     changed = publication(198);
     changed["revision"] = json!(1000);
     write(temp.path(), &changed);
-    assert!(reader.read(OWNER, None).is_err());
+    assert!(read(&mut reader).is_err());
 }
 
 #[test]
@@ -256,19 +254,18 @@ fn overlapping_suffix_remains_immutable_and_stale_history_cannot_freshen_current
     let temp = mon_native::test_support::private_tempdir();
     let mut reader = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();
     write(temp.path(), &publication(64));
-    reader.read(OWNER, None).unwrap();
+    read(&mut reader).unwrap();
     let mut v = publication(66);
     v["microphoneHistory"]["events"][0]["status"]["reason"] = json!("engine_changed");
     assert!(decode(&v).is_ok());
     write(temp.path(), &v);
-    assert!(reader.read(OWNER, None).is_err());
+    assert!(read(&mut reader).is_err());
     write(temp.path(), &publication(66));
-    reader.read(OWNER, None).unwrap();
+    read(&mut reader).unwrap();
     reader.previous.as_mut().unwrap().1 = super::FRESH_MS + 1000;
     write(temp.path(), &publication(66));
-    let stale = reader.read(OWNER, Some("main")).unwrap();
+    let stale = read(&mut reader).unwrap();
     assert!(!stale.connected());
-    assert!(stale.notices.is_empty());
     assert!(reader
         .previous
         .as_ref()
@@ -282,18 +279,9 @@ fn overlapping_suffix_remains_immutable_and_stale_history_cannot_freshen_current
 #[ignore = "Swift-owned history fixture; run make check-input-history without audio capture"]
 fn swift_generated_input_history_retains_both_transitions_without_pcm_or_render_claims() {
     let path = std::path::PathBuf::from(std::env::var("MON_INPUT_HISTORY_FIXTURE_DIR").unwrap());
-    // This dedicated Swift fixture predates delivery persistence. Prove these
-    // companions are new test-owned outputs before removing them on completion;
-    // retain the original producer JSON for the Makefile's existing cleanup.
-    for name in ["input-notices.json", "input-notices.lock"] {
-        assert_eq!(
-            fs::symlink_metadata(path.join(name)).unwrap_err().kind(),
-            std::io::ErrorKind::NotFound
-        );
-    }
     let before = fs::read(path.join("input-status.json")).unwrap();
     let mut reader = StatusReader::pin(&path.canonicalize().unwrap()).unwrap();
-    let snapshot = reader.read(OWNER, Some("main")).unwrap();
+    let snapshot = read(&mut reader).unwrap();
     assert_eq!(snapshot.revision, 7);
     let p = &reader.previous.as_ref().unwrap().0;
     assert_eq!(p.schema_version, 3);
@@ -313,8 +301,4 @@ fn swift_generated_input_history_retains_both_transitions_without_pcm_or_render_
         assert_eq!(v["events"][1]["status"]["sourceEpoch"], 2);
     }
     assert_eq!(before, fs::read(path.join("input-status.json")).unwrap());
-    drop(reader);
-    for name in ["input-notices.json", "input-notices.lock"] {
-        fs::remove_file(path.join(name)).unwrap();
-    }
 }

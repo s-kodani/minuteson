@@ -3,8 +3,6 @@ import { mockIPC, mockWindows } from "./startup-ready-mocks.ts";
 import { emit } from "@tauri-apps/api/event";
 window.emitResidencyFixture = (event,payload) => emit(event,payload);
 import { registerPendingEdits } from "../src/draft-save.ts";
-import { queuedAction } from "./input-notice-queue-browser-fixture.js";
-import {archivedFixture,archivedPage,archivedRows,archivedAction,newArchivedRow,reopenArchived} from "./archived-input-browser-fixture.js";
 import { toasts } from "../src/toast";
 window.skipDataFixtureMain = true;
 const { dataSaveIPC } = await import("./data-save-browser-fixture.js");
@@ -14,8 +12,6 @@ const clone = value => structuredClone(value);
 const recording = { revision: 0, phase: "idle", elapsedMs: 0, microphoneConnected: false, systemAudioConnected: false, meetingId: null, sessionId: null, errorMessage: null };
 const importing = { revision: 0, phase: "idle", busy: false, recordingBlocked: false, token: null, fileName: null, info: null, sourceBytes: null, requiredBytes: null, availableBytes: null, completed: 0, saved: null, errorMessage: null };
 const recoverySeed=sessionStorage.getItem("MON_CAPTURE_TEST_RECOVERY_FIXTURE");sessionStorage.removeItem("MON_CAPTURE_TEST_RECOVERY_FIXTURE");
-const queueSeed=sessionStorage.getItem("MON_INPUT_QUEUE_FIXTURE");sessionStorage.removeItem("MON_INPUT_QUEUE_FIXTURE");
-const archivedSeed=sessionStorage.getItem("MON_ARCHIVED_INPUT_FIXTURE");sessionStorage.removeItem("MON_ARCHIVED_INPUT_FIXTURE");
 const f = window.closeFixture = {
   notificationHistory:()=>toasts.getHistorySnapshot(),
   recording, importing, activity: { analysisBusy: false, modelPreparationBusy: false }, calls: [],
@@ -30,13 +26,8 @@ const f = window.closeFixture = {
   writes:null,holdWrites:false,pendingWrites:[],failWrites:false,refreshWrites:false,
   inputStatus:null,holdInputStatus:false,pendingInputStatus:[],failInputStatus:false,refreshInputStatus:false,
   journalStatus:null,journalRevision:0,holdJournal:false,pendingJournal:[],failJournal:false,refreshJournal:true,
-  queueState:null,queueHold:{receive:false,render:false,close:false},queueLost:{receive:false,render:false,close:false},queueReplies:[],
-  queuedAction:(command,args)=>queuedAction(f,command,args),
-  archived:archivedFixture(),newArchivedRow:options=>newArchivedRow(data,options),archivedAction:args=>archivedAction(f,args),
-  persistArchivedFixture:()=>sessionStorage.setItem("MON_ARCHIVED_INPUT_FIXTURE",JSON.stringify({rows:f.archived.rows,meetings:data.meetings})),
   showQueueBlockers:()=>{for(const key of ["block1","block2","block3"])toasts.show({key,level:"error",message:`合成優先通知 ${key}`});},
   failRecordingSnapshot:false,
-  persistInputQueueFixture:()=>sessionStorage.setItem("MON_INPUT_QUEUE_FIXTURE",JSON.stringify({recording:f.recording,inputStatus:f.inputStatus,queueState:f.queueState,refreshInputStatus:f.refreshInputStatus,meetings:data.meetings})),
   captureTest:null,testLost:false,testReadFailure:false,testAbsentStart:false,testReconcileFailure:false,testRetired:[],testCancelLost:false,testDiscardFailure:false,testDiscardLost:false,
   captureRecovery:recoverySeed?JSON.parse(recoverySeed):{schemaVersion:1,revision:2,phase:"clear",runId:null,errorMessage:null},recoveryReadFailure:false,recoveryRetryLost:false,recoveryRetryKeepsAttention:false,recoveryRetryHoldAck:false,recoveryPendingReplies:[],
   testLevels:null,testPlayback:{reservations:{},tokens:{},hold:false,pending:[],failClose:false,losePrepare:false,loseReceipt:false},
@@ -54,8 +45,6 @@ const f = window.closeFixture = {
   finishImport: saved => f.importChanged({ busy: false, phase: saved ? "saved" : "cancelled", saved: saved ? { id: crypto.randomUUID(), meetingId: data.meetings[0].id, state: "saved" } : null }),
   finishData: published => data.changed({ busy: false, phase: published ? "completed" : "cancelled", retryAllowed: false, backupPreview: null, backupReceipt: published ? { archiveId: crypto.randomUUID(), meetingCount: 1, assetCount: 0, deletedAudioMeetingCount: 0, deletedAudioAssetCount: 0, size: 1024, sha256: "a".repeat(64) } : null }),
 };
-if(queueSeed){const {meetings,...queueState}=JSON.parse(queueSeed);Object.assign(f,queueState);data.meetings=meetings;}
-if(archivedSeed){const seed=JSON.parse(archivedSeed);data.meetings=seed.meetings;f.archived.rows=reopenArchived(seed.rows);}
 registerPendingEdits(async () => {
   f.flushes++;
   if (f.flushDelay) await new Promise(resolve => setTimeout(resolve, f.flushDelay));
@@ -72,10 +61,6 @@ registerPendingEdits(async () => {
 });
 mockIPC(async (command, args) => {
   f.calls.push({ command, args: clone(args) });
-  if(command==="get_archived_recording_input_notices")return {paused:false,value:await archivedPage(f,args)};
-  if(command==="get_archived_recording_input_notice_rows")return {paused:false,value:await archivedRows(f,args)};
-  if(command==="acknowledge_archived_recording_input_notice")return {paused:false,value:await archivedAction(f,args.request)};
-  if(command==="get_meeting_analysis_audio"&&f.archived.rows.some(row=>row.meetingId===args.meetingId))return {tracks:[]};
   if(command==="get_ui_preferences")return clone(f.uiPreferences);
   if(command==="save_ui_preferences"){
     if(args.expectedLockVersion!==f.uiPreferences.lockVersion||data.snapshot.busy||data.snapshot.restartRequired)throw Error("模擬表示設定競合／書込停止");
@@ -174,7 +159,6 @@ mockIPC(async (command, args) => {
     if(f.holdInputStatus)await new Promise(resolve=>f.pendingInputStatus.push(resolve));
     if(f.failInputStatus||f.inputStatus?.schemaVersion!==4)throw Error("模擬マイク状態未確認");return {...clone(f.inputStatus),notices:[],noticeLoss:{microphone:0,system:0}};
   }
-  if(["receive_recording_input_notice","render_recording_input_notice","close_recording_input_notice"].includes(command))return queuedAction(f,command,args);
   if (command === "get_capture_inputs") {
     const snapshot=clone(f.captureInputs);
     if(f.holdCaptureInputs)await new Promise(resolve=>f.pendingInputs.push(resolve));

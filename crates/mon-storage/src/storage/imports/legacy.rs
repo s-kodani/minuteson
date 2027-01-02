@@ -107,7 +107,7 @@ fn upgrade(
         let mut buffer = [0; 65536];
         while left > 0 {
             if cancelled() {
-                return Err("取り込み形式の移行を停止しました".into());
+                return Err(mon_core::cancellation::IMPORT_FORMAT_MIGRATION.into());
             }
             let count = (left as usize).min(buffer.len());
             source
@@ -128,7 +128,7 @@ fn upgrade(
         let mut first = 0;
         while first < manifest.info.frames {
             if cancelled() {
-                return Err("取り込み形式の移行を停止しました".into());
+                return Err(mon_core::cancellation::IMPORT_FORMAT_MIGRATION.into());
             }
             let count = (manifest.info.frames - first).min(4096);
             let pcm = audio.read_frames(first, count)?;

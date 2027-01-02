@@ -12,6 +12,8 @@ mod replay;
 #[allow(clippy::large_enum_variant)]
 pub(crate) enum BatchPreparation<'a> {
     Pending(RestoreIds<'a>),
+    // 中の番号を読むのはテストだけ。製品は、確定済みかどうかだけを見る。
+    #[cfg_attr(not(test), allow(dead_code))]
     AlreadyPublished {
         batch_id: String,
         archive_id: String,
@@ -23,7 +25,6 @@ pub(crate) struct RestoreIds<'a> {
     database: Connection,
     source: &'a VerifiedArchive,
     tables: Vec<Table>,
-    bindings: BTreeMap<String, BTreeMap<String, Rule>>,
     pub batch_id: String,
     pub archive_id: String,
     saved: Option<super::ledger::SavedBatch>,
@@ -147,6 +148,7 @@ fn scope<'a>(domain: &str, meeting: &'a str) -> &'a str {
 }
 
 impl<'a> RestoreIds<'a> {
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn prepare(
         archive: &'a VerifiedArchive,
         parent: &Path,
@@ -209,10 +211,6 @@ impl<'a> RestoreIds<'a> {
             return Err("保存済み復元ID件数が元論理データの上限を超えています".into());
         }
         let tables = portable::tables(&archive.database)?;
-        let bindings = tables
-            .iter()
-            .map(|table| Ok((table.name.clone(), rules(&archive.database, table)?)))
-            .collect::<Result<BTreeMap<_, _>, String>>()?;
         let stage = archive::private_stage(parent)?;
         let path = stage.path().join("identities.sqlite3");
         private_file(&path)?;
@@ -238,7 +236,6 @@ impl<'a> RestoreIds<'a> {
             database,
             source: archive,
             tables: tables.clone(),
-            bindings,
             batch_id: batch.into(),
             archive_id: archive.manifest.archive_id.clone(),
             saved,
@@ -539,10 +536,6 @@ impl<'a> RestoreIds<'a> {
         check_cancelled(cancelled)
     }
 
-    pub(super) fn unused_identity(&self, id: &str) -> Result<bool, String> {
-        self.database.query_row("SELECT NOT EXISTS(SELECT 1 FROM reserved_ids WHERE id=?1) AND NOT EXISTS(SELECT 1 FROM issued_ids WHERE id=?1)",params![id],|r|r.get(0)).map_err(|e|e.to_string())
-    }
-
     fn visit_provenance(&self, cancelled: &impl Fn() -> bool, declare: bool) -> Result<(), String> {
         if !self.tables.iter().any(|t| t.name == "restore_provenance") {
             return Ok(());
@@ -671,6 +664,7 @@ impl<'a> RestoreIds<'a> {
 
     /// Only relational columns are mapped here. Do not insert these values into
     /// a live DB before rebuilding fixed JSON, file provenance and hashes.
+    #[cfg(test)]
     pub(super) fn relational_row(&self, table: &str, rowid: i64) -> Result<Vec<Value>, String> {
         let table = self
             .tables
@@ -692,9 +686,7 @@ impl<'a> RestoreIds<'a> {
         self.mapped_row(
             &self.source.database,
             table,
-            self.bindings
-                .get(&table.name)
-                .ok_or("復元ID列の対応がありません")?,
+            &rules(&self.source.database, table)?,
             rowid,
             owner.as_deref().unwrap_or(""),
         )

@@ -61,7 +61,7 @@ impl Receipt {
     pub(super) fn file_progress(&self) -> &removal::Progress {
         self.progress.files.progress()
     }
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(super) fn progress_json(&self) -> Result<String, String> {
         self.progress.encode()
     }
@@ -406,6 +406,8 @@ pub(super) fn run_observed(
 
 #[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 #[path = "completion_tests.rs"]
+// test-support だけの構成では、テストの関数が外れて補助が余る。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(in crate::storage) mod tests;
 
 #[cfg(test)]

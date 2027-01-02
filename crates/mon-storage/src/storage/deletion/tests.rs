@@ -53,12 +53,6 @@ impl Fixture {
         )
         .unwrap()
     }
-    fn consent(&self, scope: &Scope) -> String {
-        let operation = uuid::Uuid::new_v4().to_string();
-        self.storage.connection.lock().unwrap().execute("INSERT INTO maintenance_operations VALUES(?1,?2,'delete_meeting','cleanup',NULL,?3,?4,1,'{}',NULL,1,1)", params![operation,self.meeting,scope.encode().unwrap(),scope.hash().unwrap()]).unwrap();
-        operation
-    }
-
     #[cfg(any(unix, windows))]
     fn compound_consent(&self) -> (String, super::completion::Receipt) {
         use super::{completion, files::Census, intent, removal};
@@ -112,6 +106,7 @@ fn deletion_scope_counts_current_markdown_transcript_without_copying_text() {
 }
 
 #[test]
+#[cfg(any(unix, windows))]
 fn deletion_row_phase_clears_heads_then_dependencies_and_keeps_other_meetings_models_and_external_files(
 ) {
     let f = Fixture::new();
@@ -123,26 +118,29 @@ fn deletion_row_phase_clears_heads_then_dependencies_and_keeps_other_meetings_mo
             params![id,f.meeting,"a".repeat(64)],
         ).unwrap();
     }
-    let scope = f.scope();
-    let operation = f.consent(&scope);
+    let (operation, mut receipt) = f.compound_consent();
+    let saved_manifest = |db: &Connection| -> String {
+        db.query_row(
+            "SELECT target_manifest_json FROM maintenance_operations WHERE id=?1",
+            params![operation],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    let manifest = saved_manifest(&f.storage.connection.lock().unwrap());
     let external = f._root.path().join("external-export.md");
     std::fs::write(
         &external,
         b"external export is not a managed deletion target",
     )
     .unwrap();
+    super::completion::run(
+        &f.storage,
+        &mut receipt,
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
     let db = f.storage.connection.lock().unwrap();
-    let total: u64 = scope.tables.iter().map(|t| t.rows).sum();
-    assert_eq!(
-        erase_confirmed_rows(
-            &db,
-            &operation,
-            &scope,
-            &crate::storage::test_support::never_cancelled
-        )
-        .unwrap(),
-        total
-    );
     assert_eq!(count(&db, "meetings"), 1);
     for name in [
         "analysis_revisions",
@@ -178,7 +176,7 @@ fn deletion_row_phase_clears_heads_then_dependencies_and_keeps_other_meetings_mo
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .unwrap();
-    assert_eq!(terminal, (None, "cleanup".into(), scope.encode().unwrap()));
+    assert_eq!(terminal, (None, "completed".into(), manifest));
     assert!(db
         .query_row(
             "SELECT meeting_id FROM maintenance_operations WHERE id='older'",
@@ -199,138 +197,40 @@ fn deletion_row_phase_clears_heads_then_dependencies_and_keeps_other_meetings_mo
     assert!(f.storage.get_meeting(&f.other).unwrap().is_some());
 }
 
-#[test]
-fn deletion_changed_title_draft_rows_and_provenance_refuse_confirmed_manifest_before_row_removal() {
-    for change in ["title", "draft", "provenance"] {
-        let f = Fixture::new();
-        let scope = f.scope();
-        let operation = f.consent(&scope);
-        let db = f.storage.connection.lock().unwrap();
-        match change {
-            "title" => {
-                db.execute(
-                    "UPDATE meetings SET title='確認後の編集' WHERE id=?1",
-                    params![f.meeting],
-                )
-                .unwrap();
+/// 製品の消去が `working_drafts` の行を実際に消した時点で真になる。消去の間は接続のロックが
+/// 取られたままなので、確認の関数からは DB を読めない。
+#[cfg(any(unix, windows))]
+fn observe_draft_removal(storage: &Storage) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    use rusqlite::hooks::Action;
+    let removed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = removed.clone();
+    storage
+        .connection
+        .lock()
+        .unwrap()
+        .update_hook(Some(move |action: Action, _: &str, table: &str, _: i64| {
+            if action == Action::SQLITE_DELETE && table == "working_drafts" {
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
             }
-            "draft" => {
-                db.execute("UPDATE working_drafts SET payload_json='{\"changed\":true}' WHERE meeting_id=?1", params![f.meeting]).unwrap();
-            }
-            "provenance" => {
-                db.execute("INSERT INTO restore_provenance VALUES('new',?1,'meeting',?1,'archive','','new-source','new-batch',2)",params![f.meeting]).unwrap();
-            }
-            _ => unreachable!(),
-        }
-        let actual = Scope::capture(
-            &db,
-            &f.meeting,
-            &operation,
-            &crate::storage::test_support::never_cancelled,
-        )
+        }))
         .unwrap();
-        assert!(
-            erase_confirmed_rows(
-                &db,
-                &operation,
-                &scope,
-                &crate::storage::test_support::never_cancelled
-            )
-            .is_err(),
-            "{change}"
-        );
-        assert_eq!(
-            actual,
-            Scope::capture(
-                &db,
-                &f.meeting,
-                &operation,
-                &crate::storage::test_support::never_cancelled
-            )
-            .unwrap()
-        );
-        assert!(db
-            .db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER)
-            .unwrap());
-    }
+    removed
 }
 
-#[test]
-fn deletion_missing_consent_wrong_operation_and_changed_durable_hash_remove_no_rows() {
-    let f = Fixture::new();
-    let scope = f.scope();
-    let operation = f.consent(&scope);
-    let db = f.storage.connection.lock().unwrap();
-    assert!(erase_confirmed_rows(
-        &db,
-        &uuid::Uuid::new_v4().to_string(),
-        &scope,
-        &crate::storage::test_support::never_cancelled
-    )
-    .is_err());
-    db.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, false)
-        .unwrap();
-    db.execute(
-        "UPDATE maintenance_operations SET consent_at=NULL WHERE id=?1",
-        params![operation],
-    )
-    .unwrap();
-    db.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, true)
-        .unwrap();
-    assert!(erase_confirmed_rows(
-        &db,
-        &operation,
-        &scope,
-        &crate::storage::test_support::never_cancelled
-    )
-    .is_err());
-    db.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, false)
-        .unwrap();
-    db.execute(
-        "UPDATE maintenance_operations SET consent_at=1,target_hash=?2 WHERE id=?1",
-        params![operation, "f".repeat(64)],
-    )
-    .unwrap();
-    db.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, true)
-        .unwrap();
-    assert!(erase_confirmed_rows(
-        &db,
-        &operation,
-        &scope,
-        &crate::storage::test_support::never_cancelled
-    )
-    .is_err());
-    assert_eq!(count(&db, "minutes_markdown"), 1);
-    assert_eq!(count(&db, "meetings"), 2);
-}
-
-#[test]
-fn deletion_cancel_after_partial_sql_work_rolls_back_rows_heads_and_receipt_and_restores_guards() {
-    let f = Fixture::new();
-    let scope = f.scope();
-    let operation = f.consent(&scope);
-    let db = f.storage.connection.lock().unwrap();
-    let cancelled = Cell::new(false);
-    let cancel = || {
-        let gone = count(&db, "working_drafts") == 0;
-        cancelled.set(cancelled.get() || gone);
-        gone
-    };
-    assert!(erase_confirmed_rows(&db, &operation, &scope, &cancel).is_err());
-    assert!(cancelled.get());
-    assert_eq!(
-        Scope::capture(
-            &db,
-            &f.meeting,
-            &operation,
-            &crate::storage::test_support::never_cancelled
-        )
-        .unwrap(),
-        scope
-    );
+/// 途中まで消した行がすべて戻り、参照保護も有効なままであることを確かめる。
+#[cfg(any(unix, windows))]
+fn assert_rolled_back(db: &Connection, operation: &str, meeting: &str, scope: &Scope) {
     assert!(db
         .db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER)
         .unwrap());
+    let current = Scope::capture(
+        db,
+        meeting,
+        operation,
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
+    assert_eq!(&current, scope);
     assert!(db
         .execute(
             "DELETE FROM analysis_revisions WHERE publication_state='committed'",
@@ -346,49 +246,64 @@ fn deletion_cancel_after_partial_sql_work_rolls_back_rows_heads_and_receipt_and_
         .unwrap(),
         "cleanup"
     );
-    erase_confirmed_rows(
-        &db,
-        &operation,
-        &scope,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
 }
 
 #[test]
-fn deletion_unwinding_after_partial_sql_work_cannot_leave_trigger_protection_disabled() {
+#[cfg(any(unix, windows))]
+fn deletion_cancel_after_partial_sql_work_rolls_back_rows_heads_and_receipt_and_restores_guards() {
+    use super::completion;
+    use std::sync::atomic::Ordering;
     let f = Fixture::new();
-    let scope = f.scope();
-    let operation = f.consent(&scope);
-    let db = f.storage.connection.lock().unwrap();
+    let (operation, mut receipt) = f.compound_consent();
+    let scope = receipt.confirmed().scope().clone();
+    let removed = observe_draft_removal(&f.storage);
+    let erased = Cell::new(false);
+    assert!(completion::run_observed(
+        &f.storage,
+        &mut receipt,
+        &|| removed.load(Ordering::SeqCst),
+        &|event| erased.set(erased.get() || event == "rowsErased"),
+    )
+    .is_err());
+    assert!(removed.load(Ordering::SeqCst));
+    // 全部の行を消し終える前に止まっている。
+    assert!(!erased.get());
+    assert_eq!(receipt.database_phase(), completion::Phase::RowsPending);
+    assert_rolled_back(
+        &f.storage.connection.lock().unwrap(),
+        &operation,
+        &f.meeting,
+        &scope,
+    );
+    completion::run(
+        &f.storage,
+        &mut receipt,
+        &crate::storage::test_support::never_cancelled,
+    )
+    .unwrap();
+    assert!(receipt.completed());
+}
+
+#[test]
+#[cfg(any(unix, windows))]
+fn deletion_unwinding_after_partial_sql_work_cannot_leave_trigger_protection_disabled() {
+    use std::sync::atomic::Ordering;
+    let f = Fixture::new();
+    let (operation, mut receipt) = f.compound_consent();
+    let scope = receipt.confirmed().scope().clone();
+    let removed = observe_draft_removal(&f.storage);
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        erase_confirmed_rows(&db, &operation, &scope, &|| {
-            if count(&db, "working_drafts") == 0 {
+        super::completion::run(&f.storage, &mut receipt, &|| {
+            if removed.load(Ordering::SeqCst) {
                 panic!("synthetic deletion failure");
             }
             false
         })
     }));
     assert!(result.is_err());
-    assert!(db
-        .db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER)
-        .unwrap());
-    assert_eq!(
-        Scope::capture(
-            &db,
-            &f.meeting,
-            &operation,
-            &crate::storage::test_support::never_cancelled
-        )
-        .unwrap(),
-        scope
-    );
-    assert!(db
-        .execute(
-            "DELETE FROM analysis_revisions WHERE publication_state='committed'",
-            []
-        )
-        .is_err());
+    // 異常終了でロックは汚染されるが、接続の設定と行は元に戻っている。
+    let db = f.storage.connection.lock().unwrap_err().into_inner();
+    assert_rolled_back(&db, &operation, &f.meeting, &scope);
 }
 
 #[test]
@@ -444,109 +359,6 @@ fn deletion_scope_refuses_foreign_schema_missing_guards_and_active_work() {
     .contains("保護制約"));
 }
 
-fn operation_state(db: &Connection, operation: &str) -> String {
-    db.query_row(
-        "SELECT state FROM maintenance_operations WHERE id=?1",
-        params![operation],
-        |r| r.get(0),
-    )
-    .unwrap()
-}
-
-#[test]
-#[cfg(any(unix, windows))]
-fn deletion_database_purge_removes_unique_text_from_database_and_wal_without_removing_other_rows() {
-    #[cfg(unix)]
-    use std::os::unix::fs::MetadataExt;
-    let f = Fixture::new();
-    let path = f._root.path().join("meetings.sqlite3");
-    let wal = f._root.path().join("meetings.sqlite3-wal");
-    let marker = format!("DELETE-PRIVATE-{}-BODY", uuid::Uuid::new_v4());
-    let db = f.storage.connection.lock().unwrap();
-    db.execute(
-        "UPDATE meetings SET title=?2 WHERE id=?1",
-        params![f.meeting, marker],
-    )
-    .unwrap();
-    // Include overflow pages and old WAL frames, not just a short title.
-    db.execute("UPDATE working_drafts SET payload_json=json_set(payload_json,'$.deletionProbe',?2) WHERE meeting_id=?1", params![f.meeting,marker.repeat(500)]).unwrap();
-    assert!(std::fs::read(&wal)
-        .unwrap()
-        .windows(marker.len())
-        .any(|w| w == marker.as_bytes()));
-    let other = Scope::capture(
-        &db,
-        &f.other,
-        "",
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    drop(db);
-    let scope = f.scope();
-    let operation = f.consent(&scope);
-    let original = crate::native_fs::metadata(&path).unwrap();
-    let db = f.storage.connection.lock().unwrap();
-    erase_confirmed_rows(
-        &db,
-        &operation,
-        &scope,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    assert_eq!(operation_state(&db, &operation), "cleanup");
-    assert_eq!(
-        db.query_row("PRAGMA secure_delete", [], |r| r.get::<_, i64>(0))
-            .unwrap(),
-        1
-    );
-    finish_database_purge(
-        &db,
-        &operation,
-        &scope,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    assert_eq!(operation_state(&db, &operation), "completed");
-    assert_eq!(
-        Scope::capture(
-            &db,
-            &f.other,
-            "",
-            &crate::storage::test_support::never_cancelled
-        )
-        .unwrap(),
-        other
-    );
-    assert_eq!(count(&db, "model_packages"), 1);
-    let after = crate::native_fs::metadata(&path).unwrap();
-    assert_eq!((original.dev(), original.ino()), (after.dev(), after.ino()));
-    assert_eq!(
-        db.query_row("PRAGMA freelist_count", [], |r| r.get::<_, i64>(0))
-            .unwrap(),
-        0
-    );
-    for file in [&path, &wal] {
-        if file.exists() {
-            let bytes = std::fs::read(file).unwrap();
-            assert!(
-                !bytes.windows(marker.len()).any(|w| w == marker.as_bytes()),
-                "{}",
-                file.display()
-            );
-        }
-    }
-    // Lost completion acknowledgement does not repeat row removal or invent
-    // another operation, and its checkpoint is safe to retry.
-    finish_database_purge(
-        &db,
-        &operation,
-        &scope,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    assert_eq!(count(&db, "meetings"), 1);
-}
-
 #[test]
 #[cfg(any(unix, windows))]
 fn deletion_database_purge_resumes_after_cold_reopen_of_committed_row_phase() {
@@ -581,107 +393,6 @@ fn deletion_database_purge_resumes_after_cold_reopen_of_committed_row_phase() {
     completion::run(&storage, &mut resumed, &check).unwrap();
     assert!(resumed.completed());
     assert!(storage.get_meeting(&other).unwrap().is_some());
-}
-
-#[test]
-fn deletion_database_purge_cancel_after_vacuum_keeps_cleanup_until_successful_retry() {
-    let f = Fixture::new();
-    let scope = f.scope();
-    let operation = f.consent(&scope);
-    let db = f.storage.connection.lock().unwrap();
-    erase_confirmed_rows(
-        &db,
-        &operation,
-        &scope,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    let checks = Cell::new(0);
-    assert!(finish_database_purge(&db, &operation, &scope, &|| {
-        checks.set(checks.get() + 1);
-        checks.get() == 4
-    })
-    .is_err());
-    assert_eq!(checks.get(), 4);
-    assert_eq!(operation_state(&db, &operation), "cleanup");
-    assert_eq!(count(&db, "meetings"), 1);
-    assert!(db
-        .db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER)
-        .unwrap());
-    finish_database_purge(
-        &db,
-        &operation,
-        &scope,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    assert_eq!(operation_state(&db, &operation), "completed");
-}
-
-#[test]
-fn deletion_database_purge_requires_exact_consent_row_phase_and_no_recreated_meeting() {
-    let f = Fixture::new();
-    let scope = f.scope();
-    let operation = f.consent(&scope);
-    let db = f.storage.connection.lock().unwrap();
-    assert!(finish_database_purge(
-        &db,
-        &operation,
-        &scope,
-        &crate::storage::test_support::never_cancelled
-    )
-    .is_err());
-    erase_confirmed_rows(
-        &db,
-        &operation,
-        &scope,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    let mut wrong = scope.clone();
-    wrong.maintenance_hash = "f".repeat(64);
-    assert!(finish_database_purge(
-        &db,
-        &operation,
-        &wrong,
-        &crate::storage::test_support::never_cancelled
-    )
-    .is_err());
-    assert!(finish_database_purge(
-        &db,
-        &uuid::Uuid::new_v4().to_string(),
-        &scope,
-        &crate::storage::test_support::never_cancelled
-    )
-    .is_err());
-    db.execute(
-        "UPDATE maintenance_operations SET progress_json='{}' WHERE id=?1",
-        params![operation],
-    )
-    .unwrap();
-    assert!(finish_database_purge(
-        &db,
-        &operation,
-        &scope,
-        &crate::storage::test_support::never_cancelled
-    )
-    .is_err());
-    db.execute(
-        "UPDATE maintenance_operations SET progress_json='{\"databaseDeleted\":true}' WHERE id=?1",
-        params![operation],
-    )
-    .unwrap();
-    db.execute("INSERT INTO meetings(id,title,lifecycle,source_type,created_at,updated_at) VALUES(?1,'別の会議に再利用','draft','recording',1,1)",params![f.meeting]).unwrap();
-    assert!(finish_database_purge(
-        &db,
-        &operation,
-        &scope,
-        &crate::storage::test_support::never_cancelled
-    )
-    .unwrap_err()
-    .contains("完了記録"));
-    assert_eq!(operation_state(&db, &operation), "cleanup");
-    assert_eq!(count(&db, "meetings"), 2);
 }
 
 #[test]
@@ -737,6 +448,7 @@ fn deletion_scope_checks_migration_history_and_disabled_guards_before_mutation()
 }
 
 #[test]
+#[cfg(any(unix, windows))]
 fn deletion_dependency_order_removes_retry_leaves_before_parents() {
     let f = Fixture::new();
     {
@@ -745,7 +457,8 @@ fn deletion_dependency_order_removes_retry_leaves_before_parents() {
         db.execute("INSERT INTO processing_jobs(id,meeting_id,kind,state,operation_id,retry_of_job_id,attempt,input_hash,profile_snapshot_json,parameters_json,spec_hash,created_at,updated_at) SELECT 'retry-one',meeting_id,kind,'cancelled','retry-op-one',id,attempt+1,input_hash,profile_snapshot_json,parameters_json,spec_hash,0,0 FROM processing_jobs WHERE id='retry-root'",[]).unwrap();
         db.execute("INSERT INTO processing_jobs(id,meeting_id,kind,state,operation_id,retry_of_job_id,attempt,input_hash,profile_snapshot_json,parameters_json,spec_hash,created_at,updated_at) SELECT 'retry-two',meeting_id,kind,'cancelled','retry-op-two',id,attempt+1,input_hash,profile_snapshot_json,parameters_json,spec_hash,0,0 FROM processing_jobs WHERE id='retry-one'",[]).unwrap();
     }
-    let scope = f.scope();
+    let (_, mut receipt) = f.compound_consent();
+    let scope = receipt.confirmed().scope();
     assert_eq!(
         scope
             .tables
@@ -755,99 +468,62 @@ fn deletion_dependency_order_removes_retry_leaves_before_parents() {
             .rows,
         3
     );
-    let operation = f.consent(&scope);
-    let db = f.storage.connection.lock().unwrap();
-    erase_confirmed_rows(
-        &db,
-        &operation,
-        &scope,
+    super::completion::run(
+        &f.storage,
+        &mut receipt,
         &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
-    assert_eq!(count(&db, "processing_jobs"), 0);
-    finish_database_purge(
-        &db,
-        &operation,
-        &scope,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
+    assert!(receipt.completed());
+    assert_eq!(
+        count(&f.storage.connection.lock().unwrap(), "processing_jobs"),
+        0
+    );
 }
 
 #[test]
-fn deletion_database_purge_checkpoint_failure_does_not_complete_cleanup() {
-    let f = Fixture::new();
-    let scope = f.scope();
-    let operation = f.consent(&scope);
-    let db = f.storage.connection.lock().unwrap();
-    erase_confirmed_rows(
-        &db,
-        &operation,
-        &scope,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    let mut statement = db.prepare("SELECT * FROM meetings").unwrap();
-    let mut rows = statement.query([]).unwrap();
-    assert!(rows.next().unwrap().is_some());
-    // A live read prevents truncating this connection's WAL. Production
-    // admission flushes users before the purge; this verifies fail-closed.
-    assert!(finish_database_purge(
-        &db,
-        &operation,
-        &scope,
-        &crate::storage::test_support::never_cancelled
-    )
-    .is_err());
-    assert_eq!(operation_state(&db, &operation), "cleanup");
-    drop(rows);
-    drop(statement);
-    finish_database_purge(
-        &db,
-        &operation,
-        &scope,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    assert_eq!(operation_state(&db, &operation), "completed");
-}
-
-#[test]
+#[cfg(any(unix, windows))]
 fn deletion_database_purge_refuses_active_other_meeting_work_before_completion() {
+    use super::completion;
+    use crate::storage::test_support::never_cancelled as check;
     let f = Fixture::new();
-    let scope = f.scope();
-    let operation = f.consent(&scope);
-    let db = f.storage.connection.lock().unwrap();
-    erase_confirmed_rows(
-        &db,
-        &operation,
-        &scope,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    db.execute("INSERT INTO processing_jobs(id,meeting_id,kind,state,operation_id,input_hash,profile_snapshot_json,parameters_json,spec_hash,created_at,updated_at) VALUES('other-active',?1,'transcription','running','other-active',?2,'{}','{\"schemaVersion\":4}',?2,1,1)", params![f.other,"a".repeat(64)]).unwrap();
-    assert!(finish_database_purge(
-        &db,
-        &operation,
-        &scope,
-        &crate::storage::test_support::never_cancelled
-    )
-    .unwrap_err()
-    .contains("停止完了"));
-    assert_eq!(operation_state(&db, &operation), "cleanup");
-    db.execute(
-        "UPDATE processing_jobs SET state='cancelled' WHERE id='other-active'",
-        [],
-    )
-    .unwrap();
-    finish_database_purge(
-        &db,
-        &operation,
-        &scope,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    assert_eq!(count(&db, "processing_jobs"), 1);
+    let (_, mut receipt) = f.compound_consent();
+    let cancelled = Cell::new(false);
+    assert!(
+        completion::run_observed(&f.storage, &mut receipt, &|| cancelled.get(), &|event| {
+            if event == "rowsCommitted" {
+                cancelled.set(true);
+            }
+        })
+        .is_err()
+    );
+    assert_eq!(receipt.database_phase(), completion::Phase::RowsDeleted);
+    {
+        let mut db = f.storage.connection.lock().unwrap();
+        let writer = super::fence::write_completion(&f.storage, &mut db, &receipt, &check).unwrap();
+        writer.connection().execute("INSERT INTO processing_jobs(id,meeting_id,kind,state,operation_id,input_hash,profile_snapshot_json,parameters_json,spec_hash,created_at,updated_at) VALUES('other-active',?1,'transcription','running','other-active',?2,'{}','{\"schemaVersion\":4}',?2,1,1)", params![f.other,"a".repeat(64)]).unwrap();
+    }
+    assert!(completion::run(&f.storage, &mut receipt, &check)
+        .unwrap_err()
+        .contains("停止完了"));
+    assert_eq!(receipt.database_phase(), completion::Phase::RowsDeleted);
+    {
+        let mut db = f.storage.connection.lock().unwrap();
+        let writer = super::fence::write_completion(&f.storage, &mut db, &receipt, &check).unwrap();
+        writer
+            .connection()
+            .execute(
+                "UPDATE processing_jobs SET state='cancelled' WHERE id='other-active'",
+                [],
+            )
+            .unwrap();
+    }
+    completion::run(&f.storage, &mut receipt, &check).unwrap();
+    assert!(receipt.completed());
+    assert_eq!(
+        count(&f.storage.connection.lock().unwrap(), "processing_jobs"),
+        1
+    );
 }
 
 #[test]
@@ -950,6 +626,7 @@ fn deletion_sigkill_during_rows_after_commit_after_vacuum_and_after_completion_r
 }
 
 #[test]
+#[cfg(any(unix, windows))]
 fn deleting_a_meeting_removes_its_tag_links_and_only_the_tags_nobody_else_uses() {
     let f = Fixture::new();
     f.storage.add_meeting_tag(&f.meeting, "共有").unwrap();
@@ -957,18 +634,17 @@ fn deleting_a_meeting_removes_its_tag_links_and_only_the_tags_nobody_else_uses()
         .add_meeting_tag(&f.meeting, "この会議だけ")
         .unwrap();
     f.storage.add_meeting_tag(&f.other, "共有").unwrap();
-    let scope = f.scope();
+    let (_, mut receipt) = f.compound_consent();
+    let scope = receipt.confirmed().scope();
     // タグの関連は、削除範囲の表の一覧（確認済みの同意の内容）を変えない。
     assert!(scope.tables.iter().all(|table| !table.name.contains("tag")));
-    let operation = f.consent(&scope);
-    let db = f.storage.connection.lock().unwrap();
-    erase_confirmed_rows(
-        &db,
-        &operation,
-        &scope,
+    super::completion::run(
+        &f.storage,
+        &mut receipt,
         &crate::storage::test_support::never_cancelled,
     )
     .unwrap();
+    let db = f.storage.connection.lock().unwrap();
     assert_eq!(count(&db, "meeting_tags"), 1);
     let kept: (String, String) = db
         .query_row(

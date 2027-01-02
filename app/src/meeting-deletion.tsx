@@ -17,14 +17,17 @@ import { meetingBulkSpec } from "./bulk-deletion-specs";
 
 const checkingDeletion = "削除できる状態か確認しています。";
 
-export function useMeetingDeletion({ operation, locked, withSavedEdits, onDeleted, detailId, menuId, recordingContext }: {
+export function useMeetingDeletion({ operation, locked, withSavedEdits, onDeleted, reload, detailId, menuId, recordingContext }: {
   detailId: string | null; menuId: string | null; recordingContext: string;
   operation: DataOperation; locked: boolean;
   withSavedEdits: (action: () => void | Promise<void>) => Promise<void | "cancelled">;
-  onDeleted: (receipt: DeletionReceipt) => Promise<void>;
+  /** 1件の削除が完了した。手元の画面と一覧だけを直す。 */
+  onDeleted: (receipt: DeletionReceipt) => void;
+  /** 会議の一覧を読み直す。1件ずつの削除の完了と、まとめての削除の最後に呼ぶ。 */
+  reload: () => Promise<void>;
 }) {
   const noticeWaiting=useDeletionNoticeWait();
-  const latest = useRef({ operation, locked, withSavedEdits, onDeleted }); latest.current = { operation, locked, withSavedEdits, onDeleted };
+  const latest = useRef({ operation, locked, withSavedEdits, onDeleted, reload }); latest.current = { operation, locked, withSavedEdits, onDeleted, reload };
   const { exchange, rpcBusy, running, unknown, setUnknown, error, setError, pending, choice, run } = useDeletionExchange("meeting_deletion_not_started");
   const [open, setOpen] = useState(false);
   const [toast, setToast] = useState("");
@@ -91,6 +94,10 @@ export function useMeetingDeletion({ operation, locked, withSavedEdits, onDelete
       await send(dataRequest(now, action), now.revision);
     });
   };
+  const reloadAll = (listChanged = true) => {
+    if (listChanged) void latest.current.reload().catch(cause => setError(`削除は完了しています。会議一覧を再読込してください: ${String(cause)}`));
+    void latest.current.operation.refresh().catch(cause => setError(String(cause)));
+  };
   /** 選んだ会議を、1件ずつの削除と同じ確認・受付・記録で順に削除する。確認の画面は出さない。 */
   const runBulkDeletion = async (targets: readonly BulkTarget[], progress: (done: number) => void, signal: AbortSignal): Promise<BulkRunResult> => {
     const unstarted = (reason: string): BulkRunResult => ({ succeeded: [], failures: [], notStarted: [...targets], stoppedReason: reason });
@@ -101,17 +108,16 @@ export function useMeetingDeletion({ operation, locked, withSavedEdits, onDelete
       await protect(async () => {
         result = await runBulk({
           operation: latest.current.operation, exchange, spec: meetingBulkSpec,
-          // 1件ずつの削除の完了処理と同じ内容を、完了の受領が置き換わる前に実行する。
+          // 完了の受領が置き換わる前に、手元の一覧から除く。次の会議の確認は受け取った状態だけで進むので、読み直しは最後の1回で足りる。
           afterCompleted: async snapshot => {
             const done = snapshot.deletionReceipt;
             if (!done || completed.current === snapshot.token) return;
             completed.current = snapshot.token;
-            if (done.deleted) void latest.current.onDeleted(done).catch(cause => setError(`削除は完了しています。会議一覧を再読込してください: ${String(cause)}`));
-            void latest.current.operation.refresh().catch(cause => setError(String(cause)));
+            if (done.deleted) latest.current.onDeleted(done);
           },
         }, targets, progress, signal);
       });
-    } finally { bulkActive.current = false; }
+    } finally { bulkActive.current = false; if (result) reloadAll(); }
     return result ?? unstarted("ほかの操作を処理中のため、削除を始められませんでした。");
   };
   const retryUnknown = async () => {
@@ -143,8 +149,8 @@ export function useMeetingDeletion({ operation, locked, withSavedEdits, onDelete
     if (receipt && completed.current !== s.token) {
       completed.current = s.token; setToastEvent(s.token ?? ""); setError("");
       if (!bulkActive.current) setToast(receipt.deleted ? "会議の管理データを削除しました。この操作は取り消せません。" : "ファイル削除を開始せず保持して中止しました。部分削除の復元ではありません。");
-      if (receipt.deleted) void latest.current.onDeleted(receipt).catch(cause => setError(`削除は完了しています。会議一覧を再読込してください: ${String(cause)}`));
-      void latest.current.operation.refresh().catch(cause => setError(String(cause)));
+      if (receipt.deleted) latest.current.onDeleted(receipt);
+      if (!bulkActive.current) reloadAll(receipt.deleted);
     }
   }, [s, rpcBusy, locked, unknown]);
   return { reviewMeeting: (id: string) => review(id, false), reviewPending: (id: string) => review(id, true), canReviewMeeting, canReviewPending, canResolve,

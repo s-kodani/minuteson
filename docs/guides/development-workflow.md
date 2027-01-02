@@ -93,16 +93,16 @@ Rust・TypeScript・Python・Swiftに、各言語の標準の静的解析を入�
 | Rust | clippy | [`rust-toolchain.toml`](../../rust-toolchain.toml)の`components`（Rustの版と同じ） | [`Cargo.toml`](../../Cargo.toml)の`[workspace.lints.clippy]` | `make lint-rust` | `native`ジョブの`Rust lint (clippy)`と`Rust lint (clippy, product build)`（WindowsとmacOSの両方） |
 | TypeScript | ESLint（`@eslint/js`と`typescript-eslint`の推奨設定） | [`app/package.json`](../../app/package.json)の`devDependencies`（範囲指定なし）と`package-lock.json` | [`app/eslint.config.mjs`](../../app/eslint.config.mjs) | `make lint-app`（`npm --prefix app run lint`） | `browser`ジョブの`Frontend lint, tests and build` |
 | Python | ruff | [`tools/requirements-lint.txt`](../../tools/requirements-lint.txt)（版とハッシュ） | [`ruff.toml`](../../ruff.toml) | `make lint-python` | `python`ジョブの`Python lint (ruff)` |
-| Swift（macOSの録音ヘルパー） | `swift format lint --strict`（Xcode同梱の`swift-format`） | CIの`macos-15`が選ぶXcodeの版（Swift 6.2以上の最初のもの）。手元はインストール済みのXcode | 既定の規則（設定ファイルなし） | `make lint`の最後の行（`cd probes/macos-capture && swift format lint --strict -r Sources Tests Package.swift`） | `native`ジョブのmacOSの`macOS Swift compiler and capture regression tests`ステップ（ビルドの前） |
+| Swift（macOSの録音ヘルパー） | `swift format lint --strict`（Xcode同梱の`swift-format`） | CIの`macos-15`が選ぶXcodeの版（Swift 6.2以上の最初のもの）。手元はインストール済みのXcode | 既定の規則（設定ファイルなし） | `make lint`の最後の行（`cd probes/macos-capture && swift format lint --strict -r Sources Tests Package.swift`） | `native`ジョブのmacOSの`macOS Swift formatting and plist lint`ステップ（ビルドの前） |
 
 `make lint`は、上の4つに加えて、次の2つを実行します。
 
 | 検査 | 手元での実行 | CIでの実行 |
 | --- | --- | --- |
-| `plutil -lint`（`probes/macos-capture`の`Info.plist`と`PrivacyInfo.xcprivacy`） | `make lint`の`plutil -lint`の2行 | `native`ジョブのmacOSの`macOS Swift compiler and capture regression tests`ステップ（`swift format`の前に実行） |
+| `plutil -lint`（`probes/macos-capture`の`Info.plist`と`PrivacyInfo.xcprivacy`） | `make lint`の`plutil -lint`の2行 | `native`ジョブのmacOSの`macOS Swift formatting and plist lint`ステップ（`swift format`の前に実行） |
 | `python3 tools/mon_eval.py validate`（評価の設定） | `make lint`の`mon_eval.py validate`の行 | `python`ジョブの`Evaluation configuration validation`（ruffの後）。警告（機器・データセットが未用意など）は失敗にせず、エラーだけが失敗です |
 
-Swiftの整形とplistの検査は、`native`ジョブの実行条件に従います。Swiftやplistを含む`probes/`・`crates/`・`app/src-tauri/`の変更は`native`が動く対象で、`CI gate`が`native`の成功を必須にしているため、指摘があるとPRのCIが失敗します。`updater`だけの実行（更新の検証ツールのみの変更）では、Swiftのステップごと動きません。`plutil`はmacOSにしかないため、Linuxのジョブには入れていません。ビルドの前に動かすので、指摘があればビルドとテストを待たずに失敗します。
+Swiftの整形とplistの検査は、`native`ジョブの実行条件に従います。Swiftやplistを含む`probes/`・`crates/`・`app/src-tauri/`の変更は`native`が動く対象で、`CI gate`が`native`の成功を必須にしているため、指摘があるとPRのCIが失敗します。Swiftのビルドとテストを[省くPR](#変更に応じて実行するmacosのswiftのテスト)でも、この検査は実行します。`updater`だけの実行（更新の検証ツールのみの変更）では、Swiftのステップごと動きません。`plutil`はmacOSにしかないため、Linuxのジョブには入れていません。ビルドの前に動かすので、指摘があればビルドとテストを待たずに失敗します。
 
 Rustの[`clippy.toml`](../../clippy.toml)は、ファイルのChangeTime（`ctime`）を読む関数を`disallowed-methods`で禁止します。ChangeTimeは内容を変えない操作でも進むため、変更の判定に使いません（[判定の方針](../spec/storage.md)）。ChangeTimeだけを進めたファイルを作るテスト用の道具（`mon-native`の`change_time`）のように、どうしても必要な箇所だけ、理由を添えた局所の`allow`にします。
 
@@ -217,16 +217,27 @@ JavaScriptとPythonのテストはRustのソースを読むため、PRではネ�
 
 通常Rustは、ワークスペースの全ライブラリを1回のCargoコマンドでビルドし、cargo-nextestで実行ファイルをまたいで最大8件を同時に実行します。PRでも全ライブラリのquickを実行します。0件のバイナリテスト・doctestのための追加コンパイルを省き、実行ファイルのリンクは正式パッケージ生成で確認します。全件検証の同時実行数はCPU数です。実行方法は[テストガイド](testing.md#通常重い検証全件の使い分け)を参照してください。
 
-通常ネイティブ検証でも、macOSのSwift検査とWindowsの録音ヘルパーのCMake・CTestを実行します。Windowsの録音ヘルパーのCMake・CTestは、PRでは[録音に関わる変更](#録音処理の変更で実行するwindowsの結合テスト)があるときだけ実行し、mainのpush・夜間・手動の実行では毎回実行します。録音に関わる変更では、WindowsのBluetooth再接続・停止待ち・単一WAVの回帰検査をPR段階で必須とし、推論資材やインストーラーを準備する全件検証まで先送りしません。録音に関わらないPRではCTestを実行しないため、ランナーやツールの更新でCTestが壊れた場合に分かるのは、mainのpushか夜間です。
+通常ネイティブ検証でも、macOSの録音ヘルパーのSwiftのビルド・テストとWindowsの録音ヘルパーのCMake・CTestを実行します。Windowsの録音ヘルパーのCMake・CTestは、PRでは[録音に関わる変更](#録音処理の変更で実行するwindowsの結合テスト)があるときだけ実行し、mainのpush・夜間・手動の実行では毎回実行します。録音に関わる変更では、WindowsのBluetooth再接続・停止待ち・単一WAVの回帰検査をPR段階で必須とし、推論資材やインストーラーを準備する全件検証まで先送りしません。録音に関わらないPRではCTestを実行しないため、ランナーやツールの更新でCTestが壊れた場合に分かるのは、mainのpushか夜間です。
+
+### 変更に応じて実行するmacOSのSwiftのテスト
+
+macOSの録音ヘルパー（Swift）のビルドとテストは、PRでは関係するファイルが変わった場合だけ実行し、mainのpush・夜間・Release candidate・手動の実行では毎回実行します。Swiftの整形とplistの検査は省きません。
+
+- 対象のファイル：`probes/macos-capture/`、ヘルパーがリンクするRust（`crates/mon-capture-ffi/`と、その依存の`crates/mon-core/`・`crates/mon-contracts/`）、ルートの`Cargo.toml`・`Cargo.lock`・`rust-toolchain.toml`、`.cargo/`、`tests/fixtures/audio-import/`、`tools/select-xcode.sh`、この仕組み自体（`tools/mon_ci_scope.py`とこのワークフロー）。正確な一覧は`tools/mon_ci_scope.py`の`SWIFT_TEST_INPUTS`です。Markdownは対象外です。
+- `changes`ジョブの出力`swift_tests`が`false`のときだけ省きます。差分が取得できない場合は実行します。
+- 対象外のPRでは実行しないため、ランナーやXcodeの更新でSwiftのビルドやテストが壊れた場合に分かるのは、mainのpushか夜間です。
 
 ### 録音処理の変更で実行するWindowsの結合テスト
 
-`windows_integration_tests`と`capture_test`のうち、ビルド済みの録音ヘルパーだけで動く19件（`helperOnly`）は、これまで夜間の全件でしか実行されず、録音ヘルパーの変更による退行がマージ後まで見つかりませんでした（#427、#432で修正）。PRでは、録音に関わるファイルを変更した場合だけ、Windowsのnativeジョブで録音ヘルパーのCMakeビルドとCTestを実行し、desktopのジョブではその後に`python tools/mon_ci_native_tests.py --suite helper`も実行します。`changes`ジョブの出力`capture_integration`で判定し、CTestは`false`のときだけ省き、helperは`true`のときだけ実行します。
+`windows_integration_tests`と`capture_test`のうち、ビルド済みの録音ヘルパーだけで動くテスト（スイート定義の`helperOnly`）は、これまで夜間の全件でしか実行されず、録音ヘルパーの変更による退行がマージ後まで見つかりませんでした（#427、#432で修正）。PRでは、録音に関わるファイルを変更した場合だけ、Windowsのnativeジョブで録音ヘルパーのCMakeビルドとCTestを実行し、desktopのジョブではその後に`python tools/mon_ci_native_tests.py --suite helper`も実行します。`changes`ジョブの出力`capture_integration`で判定し、CTestは`false`のときだけ省き、helperは`true`のときだけ実行します。
 
 - 対象のファイル：`probes/windows-capture/`、`crates/mon-core/src/capture/`、`crates/mon-core/src/media/`、`crates/mon-capture-ffi/`、ヘルパーのビルドとCTestが使うほかの入力（`crates/mon-core`の`hash.rs`・`lib.rs`・`Cargo.toml`、ルートの`Cargo.toml`・`Cargo.lock`・`rust-toolchain.toml`、`.cargo/`、`tools/mon_windows_capture_dependencies.py`・`mon_windows_parity_assets.py`、`tests/fixtures/audio-import/`）、録音の保存・回復を行うRust（`crates/mon-recording/`、`crates/mon-media/src/`、`crates/mon-storage`の録音・音声の確定と回復、`app/src-tauri/src`の録音・入力状態・音声取り込み・Windowsのファイル操作）、`windows_integration_tests.rs`、この仕組み自体（スイート定義、`tools/mon_ci_scope.py`・`mon_rust_suites.py`・`mon_ci_native_tests.py`、このワークフロー）。正確な一覧は`tools/mon_ci_scope.py`の`CAPTURE_INTEGRATION_INPUTS`です。Markdownは対象外です。差分が取得できない場合は実行します。
 - 対象外のPRでは、ヘルパーのCMakeビルド・CTest・helperを実行しません。helperはquickと同じ`TAURI_CONFIG`で実行し、quickのテストの実行ファイルを使い回します。推論ランタイム・モデル一覧の資源の準備（`app/prepare-windows.ps1`）はPRでは実行しません。
-- 夜間・Release candidate・手動のfullは、これまでどおり全件（19件も資源が要るテストも）を1回ずつ実行します。mainのpushと手動のquickは、対象のファイルがあれば同じ段階を実行します。
-- 資源が要るテストと、ignoredの実モデル・QA・外部フィクスチャのテストは、これまでどおり夜間・Release candidateでだけ実行します。分類の根拠と手順は[テストガイド](testing.md#録音ヘルパーだけで動く結合テスト)です。
+- 夜間・Release candidate・手動のfullは、これまでどおり、ignoredを除く全件（録音ヘルパーだけで動くテストも、資源が要るテストも）を1回ずつ実行します。mainのpushと手動のquickは、対象のファイルがあれば同じ段階を実行します。
+- 資源が要るテストは、夜間・Release candidate・手動のfullでだけ実行します。
+- ignoredのテスト（実モデル・QA・外部フィクスチャなど）は、夜間・Release candidateの全件でも実行しません。例外は、macOSの全件で実行する、Swiftのテストが作る資材を使う2件だけです（`tools/mon_ci_native_tests.py`の`SWIFT_FIXTURES`）。ほかは、変更した人が手元で個別に実行します。分類の根拠と手順は[テストガイド](testing.md#録音ヘルパーだけで動く結合テスト)です。
+
+推論ワーカーのCTestと話者分離ヘルパーの検査も同じ仕組みで、PRでは関係するファイル（`WORKER_TEST_INPUTS`）が変わった場合だけ、macOSのnativeジョブで実行します。`changes`ジョブの出力`worker_tests`が`false`のときだけ省きます。内容と手元での実行方法は[テストガイド](testing.md#推論ワーカーと話者分離ヘルパーのテスト)を参照してください。
 
 mainのコード変更では、[Main build](../../.github/workflows/main-validation.yml)が両OSのネイティブquick全体、Swift／Windows録音ヘルパー、全ブラウザー、Node・Pythonを検査します。[Main security validation](../../.github/workflows/main-security.yml)は同じSHAで全言語のCodeQLと全依存検査を並行して実行し、別の実行結果を記録します。文書だけの変更では文書・方針・秘密情報などを軽量に検査します。
 

@@ -6,13 +6,16 @@
   window.skipAudioDeletionFixtureMain = true;
   await import("/tests/audio-deletion-browser-fixture.js");
   const d = window.audioDeletionFixture;
-  const scenario = new URLSearchParams(location.search).get("scenario");
+  const params = new URLSearchParams(location.search), scenario = params.get("scenario");
   if (scenario === "deleted") d.deleted = 1;
   if (scenario === "unknown") d.audioStateUnknown = true;
   if (scenario === "unregistered") d.unknownCount = 1;
   if (scenario === "page-failure") d.pageFail = true;
-  if (scenario === "recovery") {
-    d.pending("not_started");
+  Object.assign(d, { ...(params.has("unknown") && { unknownCount: 1 }), ...(params.has("long") && { longPath: true }) });
+  const recovered = { recovery: ["not_started"], restored: ["restored_unavailable"], remaining: ["files", true] }[scenario];
+  if (recovered) {
+    d.pending(...recovered);
+    if (params.has("restart")) d.restart = true;
     Object.assign(window.dataFixture.snapshot, { token: crypto.randomUUID(), kind: "audio_deletion", phase: "ready", busy: false, retryAllowed: true, audioDeletionPreview: d.pendingPreview });
   }
   await import("/src/bootstrap.tsx");

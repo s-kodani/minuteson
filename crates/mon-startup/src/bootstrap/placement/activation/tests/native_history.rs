@@ -1,8 +1,8 @@
 //! Real owned snapshots, journals, bootstrap and Storage; synthetic audio only.
 //! Selection uses the production cutover coordinator, including actual copy
 //! proofs, source retirement and durable config publication.
+use crate::bootstrap::fixture::CONFIG_NAME as NAME;
 use crate::bootstrap::native_fixture::NativeFixture;
-use crate::bootstrap::{activation_fixture::ChildGuard, fixture::CONFIG_NAME as NAME};
 use crate::storage::deletion::{audio, operations};
 use crate::{bootstrap::Bootstrap, storage::Storage};
 use mon_admission::Admission;

@@ -1,6 +1,7 @@
 //! Public Shell/desktop APIs only; never inspect Explorer's private memory.
 use super::policy::Observation;
 use super::Probe;
+use std::sync::atomic::{AtomicBool, Ordering};
 use windows_sys::Win32::{
     Foundation::*,
     System::StationsAndDesktops::*,
@@ -24,6 +25,58 @@ pub(super) fn set_tray_tooltip(
         ));
     }
     Ok(())
+}
+
+/// tray-icon が、アイコンを作った時の文言でトレイに登録し直したか。
+static REGISTERED_AGAIN: AtomicBool = AtomicBool::new(false);
+const REGISTRATION_SUBCLASS: usize = 1;
+
+/// Explorer の再起動と主画面の拡大率の変更では、`TaskbarCreated` を受けた tray-icon が、このアプリの
+/// 更新を通らずに登録し直す。同じメッセージを見て、文言を書き直せるようにする。アイコンを作った
+/// スレッドで呼ぶ。
+pub(super) fn watch_tray_registration(icon: &tray_icon::TrayIcon) {
+    let name: Vec<u16> = "TaskbarCreated\0".encode_utf16().collect();
+    // SAFETY: 終端のある文字列を渡す。登録は下の手続きが WM_NCDESTROY で外す。
+    let watched = unsafe {
+        let message = RegisterWindowMessageW(name.as_ptr());
+        message != 0
+            && SetWindowSubclass(
+                icon.window_handle(),
+                Some(registration_procedure),
+                REGISTRATION_SUBCLASS,
+                message as usize,
+            ) != 0
+    };
+    if !watched {
+        crate::internal_logs::report_error(
+            "residency",
+            "トレイの登録し直しを監視できません。文言が次の変化まで古いことがあります",
+        );
+    }
+}
+pub(super) fn take_tray_registered_again() -> bool {
+    REGISTERED_AGAIN.swap(false, Ordering::SeqCst)
+}
+unsafe extern "system" fn registration_procedure(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    registered: usize,
+) -> LRESULT {
+    if message == WM_NCDESTROY {
+        // SAFETY: この手続きの登録だけを外す。
+        unsafe {
+            RemoveWindowSubclass(window, Some(registration_procedure), REGISTRATION_SUBCLASS)
+        };
+    }
+    // SAFETY: 受け取った引数をそのまま次の処理へ渡す。
+    let result = unsafe { DefSubclassProc(window, message, wparam, lparam) };
+    if message as usize == registered {
+        REGISTERED_AGAIN.store(true, Ordering::SeqCst);
+    }
+    result
 }
 
 fn tooltip_notification(hwnd: HWND, guid: uuid::Uuid, tooltip: &str) -> NOTIFYICONDATAW {

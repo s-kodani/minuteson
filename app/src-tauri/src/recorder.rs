@@ -1,4 +1,5 @@
 pub(crate) mod commands;
+pub(crate) mod helper;
 
 use crate::session::{RecordingPhase, RecordingSnapshot, SessionStore};
 use crate::storage::{RecordingConfig, Storage};
@@ -11,7 +12,7 @@ use mon_recording::{
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -269,60 +270,6 @@ impl RecorderController {
         }
         Ok(())
     }
-    pub(crate) fn input_notice_action(
-        app: &AppHandle,
-        session_id: &str,
-        notice_id: &str,
-        recipient_id: &str,
-        target: &str,
-        generation: Option<u64>,
-        action: crate::input_status::queue::Action,
-        receive_id: Option<&str>,
-    ) -> Result<crate::input_status::Receipt, String> {
-        if !matches!(target, "main" | "recorder")
-            || notice_id.len() > 128
-            || !crate::input_levels::valid_owner(session_id)
-            || !crate::input_levels::valid_owner(recipient_id)
-        {
-            return Err("通知の受付引数が不正です".into());
-        }
-        app.state::<Storage>().require_data_writable()?;
-        // The recording intent can end while this dedicated reader is syncing.
-        // Keep companion-write admission until the actual I/O returns, without
-        // holding the capture/child/session mutexes or delaying recording stop.
-        let lease = app
-            .state::<crate::analysis_worker::AnalysisController>()
-            .begin_notice_storage()?;
-        let (reader, child) = Self::input_owner(app, session_id)?;
-        let mut input = reader
-            .lock()
-            .map_err(|_| "入力通知のロックを取得できません")?;
-        Self::verify_input_owner(app, session_id, &reader, &child)?;
-        lease.validate_active()?;
-        // Do not assign a new destination while confirming a previously offered
-        // notice. Read the real current publication again before any mutation.
-        let report = input.read(session_id, None)?;
-        let visible = app.get_webview_window(target).is_some_and(|w| {
-            crate::input_status::notice_window_visible(w.is_visible().ok(), w.is_minimized().ok())
-        });
-        Self::verify_input_owner(app, session_id, &reader, &child)?;
-        lease.validate_active()?;
-        let result = input.queued_action(
-            &report,
-            notice_id,
-            recipient_id,
-            target,
-            visible,
-            generation.ok_or("通知の受付世代がありません")?,
-            action,
-            receive_id,
-        )?;
-        lease.validate_active()?;
-        app.state::<Storage>().require_data_writable()?;
-        Self::verify_input_owner(app, session_id, &reader, &child)?;
-        app.state::<SessionStore>()
-            .with_active_owner(session_id, || Ok(result))
-    }
     pub(crate) fn input_status(
         app: &AppHandle,
         session_id: &str,
@@ -518,35 +465,28 @@ impl RecorderController {
             .map_err(|_| "録音ロックを取得できません".into())
     }
     pub fn available(app: &AppHandle) -> bool {
-        probe_path(app).is_ok()
+        helper::locate(app).is_ok()
     }
 
     pub(crate) fn inputs(app: &AppHandle) -> Result<crate::capture_inputs::InputDevices, String> {
-        let binary = probe_path(app)?;
-        let mut inputs = crate::capture_inputs::read(&binary)?;
-        if probe_path(app)? != binary {
-            return Err("録音ヘルパーが変更されました。再確認してください".into());
-        }
+        let mut inputs = helper::locate(app)?.read_inputs()?;
         inputs.selected_microphone_uid = app.state::<Storage>().selected_microphone_uid()?;
         Ok(inputs)
     }
 
-    pub fn start(
+    /// `helper` はこの操作で検証し、マイクの一覧を読んだもの。ここでは検証し直さず、起動の直前まで
+    /// 同じファイルのままかを比べる。
+    pub(crate) fn start(
         app: &AppHandle,
         meeting_id: &str,
         microphone_uid: Option<&str>,
+        helper: &helper::VerifiedHelper,
     ) -> Result<RecordingSnapshot, String> {
         app.state::<Storage>().require_data_writable()?;
         let meeting_owner =
             app.state::<Storage>()
                 .begin_meeting_work(meeting_id, "recording", None)?;
-        let inputs = Self::inputs(app)?;
-        if let Some(uid) = microphone_uid {
-            inputs.require_microphone(uid)?;
-        } else {
-            inputs.require_automatic_microphone()?;
-        }
-        let binary = probe_path(app)?;
+        helper.require_unchanged()?;
         let controller = app.state::<RecorderController>();
         let mut active = controller
             .0
@@ -578,8 +518,9 @@ impl RecorderController {
         let output = storage.managed_path(&relative)?;
         let launch = (|| {
             let generation = prepare_initial_generation(&storage, &relative, &session.id)?;
+            helper.require_unchanged()?;
             spawn_capture(
-                &binary,
+                helper.path(),
                 &generation,
                 microphone_uid,
                 &session.id,
@@ -616,6 +557,7 @@ impl RecorderController {
             |_| notify_session(app),
         );
         let worker_app = app.clone();
+        let binary = helper.path().to_owned();
         let worker_session = session.id.clone();
         let meeting_id = meeting_id.to_owned();
         // Supervision starts independently of the focus-driven panel. A
@@ -820,64 +762,6 @@ impl RecorderController {
         );
         Ok(snapshot)
     }
-}
-
-// app は macOS の分岐でだけ使う。Windows では先頭の分岐で return するため、以降は他の OS 用のコードになる。
-#[cfg_attr(windows, allow(unused_variables, unreachable_code))]
-pub(crate) fn probe_path(app: &AppHandle) -> Result<PathBuf, String> {
-    #[cfg(windows)]
-    {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let installed = exe
-            .parent()
-            .ok_or("アプリの場所がありません")?
-            .join("mon-windows-capture.exe");
-        let candidate = if installed.is_file() {
-            installed
-        } else {
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("binaries/mon-windows-capture-x86_64-pc-windows-msvc.exe")
-        };
-        let path = candidate.canonicalize().map_err(|_| {
-            "Windows録音ヘルパーがありません。アプリを再ビルドしてください".to_string()
-        })?;
-        crate::windows_files::read_bundled(&path)?;
-        return Ok(path);
-    }
-    if !cfg!(target_os = "macos") {
-        return Err("この録音プローブはmacOS専用です".into());
-    }
-    let relative = Path::new("MONCaptureProbe.app/Contents/MacOS/mon-macos-capture");
-    let mut candidates = Vec::new();
-    if let Ok(resources) = app.path().resource_dir() {
-        candidates.push(resources.join(relative));
-    }
-    candidates.push(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../probes/macos-capture/.build")
-            .join(relative),
-    );
-    for candidate in candidates {
-        if let Ok(path) = candidate.canonicalize() {
-            if path.is_file() {
-                let bundle = path.parent().and_then(Path::parent).and_then(Path::parent);
-                if bundle.is_some_and(|bundle| {
-                    Command::new("codesign")
-                        .arg("--verify")
-                        .arg("--deep")
-                        .arg("--strict")
-                        .arg(bundle)
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .status()
-                        .is_ok_and(|status| status.success())
-                }) {
-                    return Ok(path);
-                }
-            }
-        }
-    }
-    Err("署名済みmacOS録音プローブが見つからないか署名検証に失敗しました。probes/macos-capture/build-bundle.shを実行してください".into())
 }
 
 fn publish(app: &AppHandle, change: impl FnOnce(&mut RecordingSnapshot)) -> RecordingSnapshot {
@@ -1320,7 +1204,7 @@ mod tests {
         // A reaped no-op process, not a recording helper or product app.
         let workers = tempfile::tempdir().unwrap();
         let noop = mon_test_worker::install(workers.path(), "noop", &[]);
-        let mut child = Command::new(&noop).spawn().unwrap();
+        let mut child = std::process::Command::new(&noop).spawn().unwrap();
         child.wait().unwrap();
         let child = Arc::new(Mutex::new(child));
         let reader = Arc::new(Mutex::new(
@@ -1477,12 +1361,28 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "Swift-generated fixture; run with MON_MIC_SELECTION_FIXTURE_DIR"]
+    #[ignore = "starts a Swift test; run make check-microphone-selection without audio capture"]
     fn swift_generated_microphone_selection_status_matches_native_reader() {
-        let directory = std::path::PathBuf::from(
-            std::env::var("MON_MIC_SELECTION_FIXTURE_DIR").expect("Swift fixture directory"),
+        let directory = tempfile::tempdir().unwrap();
+        let package =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../probes/macos-capture");
+        let generated = std::process::Command::new("swift")
+            .args(["test", "--disable-sandbox", "--package-path"])
+            .arg(&package)
+            .args(["--filter", "MicrophoneSelectionStatusTests/testFallbackPublicationIsOwnedAndSeparateFromPCMStatus"])
+            .env("MON_MIC_SELECTION_FIXTURE_DIR", directory.path())
+            .env("SWIFTPM_MODULECACHE_OVERRIDE", "/tmp/mon-swift-module-cache")
+            .env("CLANG_MODULE_CACHE_PATH", "/tmp/mon-clang-module-cache")
+            .output()
+            .unwrap();
+        assert!(
+            generated.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&generated.stdout),
+            String::from_utf8_lossy(&generated.stderr)
         );
-        let bytes = std::fs::read(directory.join("microphone-selection.status.json")).unwrap();
+        let bytes =
+            std::fs::read(directory.path().join("microphone-selection.status.json")).unwrap();
         let result = parse_microphone_selection_status(&bytes, SESSION).unwrap();
         assert_eq!(result.revision, 1);
         assert_eq!(result.mode, "automatic");

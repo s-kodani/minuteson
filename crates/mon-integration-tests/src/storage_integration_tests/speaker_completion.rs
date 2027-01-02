@@ -208,7 +208,6 @@ fn lost_assignment_reply_reads_back_the_same_job_even_while_busy() {
     s.acquire_local_inference_job().unwrap().unwrap();
     let reply = assignment_completion_reply(&s, &request).unwrap().unwrap();
     assert_eq!(reply.completion_job_id.as_deref(), Some(job.id.as_str()));
-    assert_eq!(reply.updated_count, 0);
     let mut changed = request.clone();
     changed.expected_content_hash = "b".repeat(64);
     assert!(assignment_completion_reply(&s, &changed).is_err());

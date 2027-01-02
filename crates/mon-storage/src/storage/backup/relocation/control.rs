@@ -444,6 +444,3 @@ impl RegistryImage {
         crate::native_fs::sync_handle(output).map_err(|e| e.to_string())
     }
 }
-
-#[cfg(all(test, any(unix, windows)))]
-mod tests;

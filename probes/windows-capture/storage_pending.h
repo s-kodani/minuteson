@@ -24,7 +24,7 @@ class StoragePending {
   std::optional<std::uint64_t> try_acquire(unsigned lane,std::uint64_t frames){
     std::lock_guard lock(mutex_);check_locked();
     const auto pending=acquired_.at(lane)-discarded_.at(lane)-committed_.at(lane);
-    const auto limit=mon_capture_limit(12)*48000/1000000000;
+    const auto limit=mon_capture_limit(MonLimitMaxStoragePendingNanoseconds)*48000/1000000000;
     if(frames>limit||pending>limit-frames)
       return std::nullopt;
     acquired_[lane]+=frames;return acquired_[lane];

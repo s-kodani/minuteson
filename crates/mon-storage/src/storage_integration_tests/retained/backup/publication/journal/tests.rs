@@ -42,88 +42,6 @@ fn restore_journal_admits_saved_device_only_and_checks_live_parents_before_remov
     }
 }
 
-#[cfg(target_os = "macos")]
-#[test]
-fn control_handoff_keeps_restore_consent_and_historical_root_proofs_without_rewriting_native_db() {
-    let f = fixture();
-    let batch = Uuid::new_v4().to_string();
-    let ids = ids(&f, &batch);
-    let sealed = sealed(&f, &ids);
-    let first = paths(&sealed, &f.target.root)[0].clone();
-    {
-        let db = f.target.connection.lock().unwrap();
-        let install = recorded(&f, &db, &sealed, &ids);
-        std::fs::write(first.join("unknown"), b"kept restoration").unwrap();
-        drop(install);
-    }
-    let item = f
-        .target
-        .recovery_listing()
-        .unwrap()
-        .items
-        .into_iter()
-        .find(|i| i.source == recovery::Source::RestoreAddition)
-        .unwrap();
-    let mut review = f
-        .target
-        .prepare_recovery(
-            recovery::Source::RestoreAddition,
-            &item.operation_id,
-            &crate::storage::test_support::never_cancelled,
-        )
-        .unwrap();
-    assert_eq!(
-        review
-            .resolve(&f.target, &review.preview().confirmation_id, true, &|| {
-                false
-            })
-            .unwrap()
-            .outcome,
-        recovery::Outcome::Retained
-    );
-    drop(review);
-    drop(sealed);
-    drop(ids);
-    let before = all_rows(&f.target.connection.lock().unwrap());
-    let saved = f
-        .target
-        .prepare_relocation_snapshot(&crate::storage::test_support::never_cancelled)
-        .unwrap();
-    let handoff = saved
-        .prepare_control_handoff(&crate::storage::test_support::never_cancelled)
-        .unwrap();
-    handoff
-        .verify(&crate::storage::test_support::never_cancelled)
-        .unwrap();
-    // Inspect the sealed bytes for this test only; production cannot construct
-    // a ControlHandoff from deserialized history or consent supplied by a UI.
-    let path = saved
-        .image()
-        .parent()
-        .unwrap()
-        .join("relocation-control.json");
-    let data: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    let history = &data["history"];
-    assert!(history["decisions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|d| d["source"] == "restore_addition" && d["operation_id"] == item.operation_id));
-    assert!(history["restores"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|r| r["operation_id"] == item.operation_id
-            && r["record_valid"] == true
-            && r["state"] == "attention"
-            && r["published"] == false));
-    assert_eq!(all_rows(&f.target.connection.lock().unwrap()), before);
-    assert_eq!(
-        std::fs::read(first.join("unknown")).unwrap(),
-        b"kept restoration"
-    );
-}
-
 #[test]
 fn restore_attention_keep_preserves_files_on_restart_and_disables_old_batch_publication_without_live_edits(
 ) {
@@ -803,5 +721,143 @@ fn restore_journal_rehashed_wrong_meeting_targets_are_rejected_before_cleanup() 
         db.query_row("SELECT count(*) FROM meetings", [], |r| r.get::<_, i64>(0))
             .unwrap(),
         1
+    );
+}
+
+/// 電源断の後に残りうる、記録と実体の組み合わせ。フォルダーの同期を公開の前にまとめるので、
+/// 記録があって実体が無い組み合わせは、置く途中のどのファイル・フォルダーでも起こる。
+#[test]
+fn restore_journal_recovers_every_mix_of_recorded_and_lost_entries_after_a_power_loss() {
+    for lost in [
+        "nothing placed",
+        "no file",
+        "one file",
+        "one meeting",
+        "all",
+    ] {
+        let f = fixture();
+        let batch = Uuid::new_v4().to_string();
+        let ids = ids(&f, &batch);
+        let sealed = sealed(&f, &ids);
+        let root = f.target.root.clone();
+        let existing = f.target.list_meetings().unwrap();
+        let new = paths(&sealed, &root);
+        {
+            let db = f.target.connection.lock().unwrap();
+            if lost == "nothing placed" {
+                let _reserved = Journal::begin(&db, &root, &sealed, &ids).unwrap();
+            } else {
+                std::mem::forget(recorded(&f, &db, &sealed, &ids));
+            }
+        }
+        let placed: Vec<_> = targets(&sealed)
+            .unwrap()
+            .into_iter()
+            .filter(|target| target.kind == "file")
+            .map(|target| root.join(target.path))
+            .collect();
+        assert!(placed.len() >= 2 && new.len() == 2);
+        match lost {
+            "one file" => std::fs::remove_file(&placed[0]).unwrap(),
+            "one meeting" => std::fs::remove_dir_all(&new[0]).unwrap(),
+            "all" => new
+                .iter()
+                .for_each(|path| std::fs::remove_dir_all(path).unwrap()),
+            _ => {}
+        }
+        drop(f.target);
+        let target = Storage::open(root.clone()).unwrap();
+        assert!(new.iter().all(|path| !path.exists()), "{lost}");
+        assert_eq!(target.list_meetings().unwrap().len(), existing.len());
+        let db = target.connection.lock().unwrap();
+        assert_eq!(state(&db, &batch), "recovered", "{lost}");
+    }
+}
+
+/// 置いたのに記録が無いファイルは作らないが、あったときは自分のものと確かめられないので残す。
+#[test]
+fn restore_journal_keeps_a_file_placed_without_a_record() {
+    let f = fixture();
+    let batch = Uuid::new_v4().to_string();
+    let ids = ids(&f, &batch);
+    let sealed = sealed(&f, &ids);
+    let root = f.target.root.clone();
+    let file = targets(&sealed)
+        .unwrap()
+        .into_iter()
+        .find(|target| target.kind == "file")
+        .map(|target| root.join(target.path))
+        .unwrap();
+    {
+        let db = f.target.connection.lock().unwrap();
+        let journal = Journal::begin(&db, &root, &sealed, &ids).unwrap();
+        for folder in [
+            file.parent().unwrap().parent().unwrap(),
+            file.parent().unwrap(),
+        ] {
+            std::fs::create_dir(folder).unwrap();
+            journal
+                .record(folder, &crate::native_fs::symlink_metadata(folder).unwrap())
+                .unwrap();
+        }
+        std::fs::write(&file, b"not recorded").unwrap();
+    }
+    drop(f.target);
+    let target = Storage::open(root).unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), b"not recorded");
+    assert_eq!(
+        state(&target.connection.lock().unwrap(), &batch),
+        "attention"
+    );
+}
+
+/// 1.3.17 は、1つずつ記録してから移し、置いた数をその都度数え直していた。
+#[test]
+fn restore_journal_left_by_the_one_by_one_order_still_recovers() {
+    let f = fixture();
+    let batch = Uuid::new_v4().to_string();
+    let ids = ids(&f, &batch);
+    let sealed = sealed(&f, &ids);
+    let root = f.target.root.clone();
+    let new = paths(&sealed, &root);
+    let files: Vec<_> = targets(&sealed)
+        .unwrap()
+        .into_iter()
+        .filter(|target| target.kind == "file")
+        .map(|target| target.path)
+        .collect();
+    {
+        let db = f.target.connection.lock().unwrap();
+        let journal = Journal::begin(&db, &root, &sealed, &ids).unwrap();
+        let record = |path: &Path| {
+            journal
+                .record(path, &crate::native_fs::symlink_metadata(path).unwrap())
+                .unwrap()
+        };
+        for meeting in &new {
+            for folder in [meeting.clone(), meeting.join("restored")] {
+                std::fs::create_dir(&folder).unwrap();
+                record(&folder);
+            }
+        }
+        // 1つ目だけを置き、2つ目は予約のまま。
+        let path = root.join(&files[0]);
+        std::fs::write(&path, b"moved by 1.3.17").unwrap();
+        record(&path);
+        let progress: String = db
+            .query_row(
+                "SELECT progress_json FROM maintenance_operations WHERE restore_batch_id=?1",
+                params![batch],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(progress, format!("{{\"owned\":{}}}", new.len() * 2 + 1));
+    }
+    drop(f.target);
+    let target = Storage::open(root).unwrap();
+    assert!(new.iter().all(|path| !path.exists()));
+    assert_eq!(
+        state(&target.connection.lock().unwrap(), &batch),
+        "recovered"
     );
 }

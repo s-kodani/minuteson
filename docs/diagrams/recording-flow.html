@@ -82,8 +82,8 @@
   {
    "label": "確定ブロックの大きさ(約4秒=64,000フレーム)・Windowsが読む値",
    "file": "probes/windows-capture/live_wav.h",
-   "pattern": "checkpoint_frames=static_cast<std::size_t>\\(mon_capture_limit\\(([0-9]+)\\)\\);",
-   "expect": "19"
+   "pattern": "checkpoint_frames=static_cast<std::size_t>\\(mon_capture_limit\\((\\w+)\\)\\);",
+   "expect": "MonLimitCheckpointFrames"
   },
   {
    "label": "確定ブロックの大きさ(約4秒=64,000フレーム)・macOSが読む値",
@@ -92,10 +92,10 @@
    "expect": "checkpointFrames"
   },
   {
-   "label": "確定ブロックの大きさ(約4秒=64,000フレーム)・macOSの読み出し番号",
+   "label": "確定ブロックの大きさ(約4秒=64,000フレーム)・macOSの読み出し名",
    "file": "probes/macos-capture/Sources/MONMacOSCapture/CaptureCore.swift",
-   "pattern": "static let checkpointFrames = \\w+\\(mon_capture_limit\\(([0-9]+)\\)\\)",
-   "expect": "19"
+   "pattern": "static let checkpointFrames = \\w+\\(mon_capture_limit\\((\\w+)\\)\\)",
+   "expect": "MonLimitCheckpointFrames"
   },
   {
    "label": "未保存の枠が満杯なら欠落として記録して続ける",
@@ -130,8 +130,8 @@
   {
    "label": "マイクの受信途絶の判定(3秒)・Windowsが読む値",
    "file": "probes/windows-capture/async_capture.h",
-   "pattern": "timeout_ms=mon_capture_limit\\(([0-9]+)\\)/1000000;",
-   "expect": "18"
+   "pattern": "timeout_ms=mon_capture_limit\\((\\w+)\\)/1000000;",
+   "expect": "MonLimitPcmTimeoutNanoseconds"
   },
   {
    "label": "マイクの受信途絶の判定(3秒)・macOSが読む値",
@@ -140,10 +140,10 @@
    "expect": "pcmTimeoutNanoseconds"
   },
   {
-   "label": "マイクの受信途絶の判定(3秒)・macOSの読み出し番号",
+   "label": "マイクの受信途絶の判定(3秒)・macOSの読み出し名",
    "file": "probes/macos-capture/Sources/MONMacOSCapture/CaptureCore.swift",
-   "pattern": "static let pcmTimeoutNanoseconds = \\w+\\(mon_capture_limit\\(([0-9]+)\\)\\)",
-   "expect": "18"
+   "pattern": "static let pcmTimeoutNanoseconds = \\w+\\(mon_capture_limit\\((\\w+)\\)\\)",
+   "expect": "MonLimitPcmTimeoutNanoseconds"
   },
   {
    "label": "開く出力機器(既定または再生中)",
@@ -220,8 +220,8 @@
   {
    "label": "変換器へ無音を流して続ける上限(16秒。48kHzで768,000フレーム)・Windowsが読む値",
    "file": "probes/windows-capture/live_wav.h",
-   "pattern": "max_silence_fill_frames=static_cast<std::size_t>\\(mon_capture_limit\\(([0-9]+)\\)\\*48000/1000000000\\);",
-   "expect": "14"
+   "pattern": "max_silence_fill_frames=static_cast<std::size_t>\\(mon_capture_limit\\((\\w+)\\)\\*48000/1000000000\\);",
+   "expect": "MonLimitMaxSilenceNanoseconds"
   },
   {
    "label": "変換器へ無音を流して続ける上限(16秒。48kHzで768,000フレーム)・macOSが読む値",
@@ -230,10 +230,10 @@
    "expect": "maximumSilenceNanoseconds"
   },
   {
-   "label": "変換器へ無音を流して続ける上限(16秒。48kHzで768,000フレーム)・macOSの読み出し番号",
+   "label": "変換器へ無音を流して続ける上限(16秒。48kHzで768,000フレーム)・macOSの読み出し名",
    "file": "probes/macos-capture/Sources/MONMacOSCapture/CaptureCore.swift",
-   "pattern": "static let maximumSilenceNanoseconds = \\w+\\(mon_capture_limit\\(([0-9]+)\\)\\)",
-   "expect": "14"
+   "pattern": "static let maximumSilenceNanoseconds = \\w+\\(mon_capture_limit\\((\\w+)\\)\\)",
+   "expect": "MonLimitMaxSilenceNanoseconds"
   },
   {
    "label": "変換器の無音の上限(Rust側も同じ16秒を入力の周波数で数える)",
@@ -250,8 +250,8 @@
   {
    "label": "メーターが音を示す間の配達途絶を無音とみなすまで(5秒)・Windowsが読む値",
    "file": "probes/windows-capture/silence_evidence.h",
-   "pattern": "override_ticks=mon_capture_limit\\(([0-9]+)\\)/100;",
-   "expect": "17"
+   "pattern": "override_ticks=mon_capture_limit\\((\\w+)\\)/100;",
+   "expect": "MonLimitPlayingOverrideNanoseconds"
   },
   {
    "label": "メーターが音を示す間の配達途絶を無音とみなすまで(5秒)・macOSが読む値",
@@ -260,10 +260,10 @@
    "expect": "playingOverrideNanoseconds"
   },
   {
-   "label": "メーターが音を示す間の配達途絶を無音とみなすまで(5秒)・macOSの読み出し番号",
+   "label": "メーターが音を示す間の配達途絶を無音とみなすまで(5秒)・macOSの読み出し名",
    "file": "probes/macos-capture/Sources/MONMacOSCapture/CaptureCore.swift",
-   "pattern": "static let playingOverrideNanoseconds = \\w+\\(mon_capture_limit\\(([0-9]+)\\)\\)",
-   "expect": "17"
+   "pattern": "static let playingOverrideNanoseconds = \\w+\\(\\s*mon_capture_limit\\((\\w+)\\)\\)",
+   "expect": "MonLimitPlayingOverrideNanoseconds"
   },
   {
    "label": "入力レベルの1行の上限(16KiB)",
@@ -274,8 +274,8 @@
   {
    "label": "入力レベルの1行の上限(16KiB)・Windowsが読む値",
    "file": "probes/windows-capture/telemetry_writer.h",
-   "pattern": "max_line_bytes=static_cast<std::size_t>\\(mon_capture_limit\\(([0-9]+)\\)\\);",
-   "expect": "20"
+   "pattern": "max_line_bytes=static_cast<std::size_t>\\(mon_capture_limit\\((\\w+)\\)\\);",
+   "expect": "MonLimitMaxLevelLineBytes"
   },
   {
    "label": "入力レベルの1行の上限(16KiB)・macOSが読む値",
@@ -284,10 +284,10 @@
    "expect": "maximumLevelLineBytes"
   },
   {
-   "label": "入力レベルの1行の上限(16KiB)・macOSの読み出し番号",
+   "label": "入力レベルの1行の上限(16KiB)・macOSの読み出し名",
    "file": "probes/macos-capture/Sources/MONMacOSCapture/CaptureCore.swift",
-   "pattern": "static let maximumLevelLineBytes = \\w+\\(mon_capture_limit\\(([0-9]+)\\)\\)",
-   "expect": "20"
+   "pattern": "static let maximumLevelLineBytes = \\w+\\(mon_capture_limit\\((\\w+)\\)\\)",
+   "expect": "MonLimitMaxLevelLineBytes"
   },
   {
    "label": "同じ接続の遅れたパケットは重なる分だけ捨てて数える(late_overlap)",
@@ -316,8 +316,8 @@
   {
    "label": "無音の位置を進めるときに残す幅・EndpointMixerの確定待ち(250ms)・Windowsが読む値",
    "file": "probes/windows-capture/endpoint_mixer.h",
-   "pattern": "latency_frames=mon_capture_limit\\(([0-9]+)\\)\\*48000/1000000000;",
-   "expect": "16"
+   "pattern": "latency_frames=mon_capture_limit\\((\\w+)\\)\\*48000/1000000000;",
+   "expect": "MonLimitMixLatencyNanoseconds"
   },
   {
    "label": "無音の位置を進めるときに残す幅・EndpointMixerの確定待ち(250ms)・macOSが読む値",
@@ -326,10 +326,10 @@
    "expect": "mixLatencyNanoseconds"
   },
   {
-   "label": "無音の位置を進めるときに残す幅・EndpointMixerの確定待ち(250ms)・macOSの読み出し番号",
+   "label": "無音の位置を進めるときに残す幅・EndpointMixerの確定待ち(250ms)・macOSの読み出し名",
    "file": "probes/macos-capture/Sources/MONMacOSCapture/CaptureCore.swift",
-   "pattern": "static let mixLatencyNanoseconds = \\w+\\(mon_capture_limit\\(([0-9]+)\\)\\)",
-   "expect": "16"
+   "pattern": "static let mixLatencyNanoseconds = \\w+\\(mon_capture_limit\\((\\w+)\\)\\)",
+   "expect": "MonLimitMixLatencyNanoseconds"
   },
   {
    "label": "受付のない入力の位置を進め始めるまで(750ms)",
@@ -340,8 +340,8 @@
   {
    "label": "受付のない入力の位置を進め始めるまで(750ms)・Windowsが読む値",
    "file": "probes/windows-capture/capture_session.h",
-   "pattern": "waiting_from/100>static_cast<std::int64_t>\\(mon_capture_limit\\(([0-9]+)\\)/100\\)",
-   "expect": "15"
+   "pattern": "waiting_from/100>static_cast<std::int64_t>\\(mon_capture_limit\\((\\w+)\\)/100\\)",
+   "expect": "MonLimitInputStallNanoseconds"
   },
   {
    "label": "受付のない入力の位置を進め始めるまで(750ms)・macOSが読む値",
@@ -350,10 +350,10 @@
    "expect": "inputStallNanoseconds"
   },
   {
-   "label": "受付のない入力の位置を進め始めるまで(750ms)・macOSの読み出し番号",
+   "label": "受付のない入力の位置を進め始めるまで(750ms)・macOSの読み出し名",
    "file": "probes/macos-capture/Sources/MONMacOSCapture/CaptureCore.swift",
-   "pattern": "static let inputStallNanoseconds = \\w+\\(mon_capture_limit\\(([0-9]+)\\)\\)",
-   "expect": "15"
+   "pattern": "static let inputStallNanoseconds = \\w+\\(mon_capture_limit\\((\\w+)\\)\\)",
+   "expect": "MonLimitInputStallNanoseconds"
   },
   {
    "label": "再開したPC音声の開始まで無音を延ばす判定はRustの1か所・Windows",

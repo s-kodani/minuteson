@@ -139,16 +139,6 @@ pub fn recording_session_id(storage: &Storage, meeting: &str) -> String {
     })
 }
 
-pub fn mark_recording_active(storage: &Storage, owner: &str) {
-    with_test_database(storage, |db| {
-        db.execute(
-            "UPDATE recording_sessions SET state='recording' WHERE id=?1",
-            [owner],
-        )
-        .unwrap();
-    });
-}
-
 pub fn analysis_config(storage: &Storage, candidate: &str) -> rusqlite::Result<String> {
     with_test_database(storage, |db| {
         db.query_row(

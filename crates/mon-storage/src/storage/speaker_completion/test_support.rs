@@ -255,11 +255,46 @@ pub fn reject_completion_update(storage: &Storage) {
     storage.connection.lock().unwrap().execute_batch("CREATE TEMP TRIGGER fail_completion BEFORE UPDATE OF current_analysis_id ON meetings BEGIN SELECT RAISE(ABORT,'fixture rejection'); END;").unwrap();
 }
 
+/// 話者の割り当てから始めた話者補完の、保存済みの仕事と現在の文字起こし。
+pub struct Reply {
+    pub analysis: AnalysisView,
+    pub completion_job_id: Option<String>,
+}
+
 pub fn assignment_completion_reply(
     storage: &Storage,
     request: &transcript_consolidation::Request,
-) -> Result<Option<super::super::speaker_assignment_update::Reply>, String> {
-    storage.assignment_completion_reply(request)
+) -> Result<Option<Reply>, String> {
+    let mut db = storage
+        .connection
+        .lock()
+        .map_err(|_| "DBロックを取得できません")?;
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    let id: Option<String> = tx
+        .query_row(
+            "SELECT id FROM processing_jobs WHERE operation_id=?1",
+            [&request.operation_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some(id) = id else {
+        return Ok(None);
+    };
+    let (spec, _) = jobs::read_fixed_input(&tx, &id)?;
+    if spec.kind != JobKind::SpeakerCompletion
+        || spec.meeting_id != request.meeting_id
+        || spec.input_analysis_id.as_ref() != Some(&request.analysis_id)
+        || spec.parameters["assignmentRequest"]
+            != serde_json::to_value(request).map_err(|e| e.to_string())?
+    {
+        return Err("同じ操作IDの話者補完の条件が異なります".into());
+    }
+    let (analysis, ..) = minutes_input::stored_working(&tx, &request.meeting_id)?;
+    Ok(Some(Reply {
+        analysis,
+        completion_job_id: Some(id),
+    }))
 }
 
 pub fn execution_progress_is_empty(storage: &Storage) -> bool {

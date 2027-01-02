@@ -80,7 +80,7 @@ impl Scope {
             return Ok(());
         }
         if cancelled() {
-            return Err("ファイル照合を中断しました".into());
+            return Err(mon_core::cancellation::FILE_CHECK.into());
         }
         let final_started = std::time::Instant::now();
         let result = CACHE.with(|c| {
@@ -141,7 +141,7 @@ pub fn hash(
     retain: bool,
 ) -> Result<String, String> {
     if cancelled() {
-        return Err("ファイル照合を中断しました".into());
+        return Err(mon_core::cancellation::FILE_CHECK.into());
     }
     let before = crate::fs::metadata(&file).map_err(|e| e.to_string())?;
     let identity = super::stamp(&before);
@@ -215,7 +215,7 @@ fn read_hash(file: &mut File, cancelled: &impl Fn() -> bool) -> Result<String, S
     let mut size = 0;
     loop {
         if cancelled() {
-            return Err("ファイル照合を中断しました".into());
+            return Err(mon_core::cancellation::FILE_CHECK.into());
         }
         let n = file.read(&mut buffer).map_err(|e| e.to_string())?;
         if n == 0 {

@@ -1,5 +1,3 @@
-#[cfg(test)]
-use crate::storage::now_ms;
 use crate::storage::work_states::work_in_progress;
 use rusqlite::{config::DbConfig, params, types::ValueRef, Connection};
 use serde::{Deserialize, Serialize};
@@ -701,46 +699,6 @@ impl Drop for TriggerGuard<'_> {
     }
 }
 
-// Internal row phase only. Its caller must hold Storage's connection mutex and
-// maintenance admission, and must have durably completed the fixed file phase.
-// No production entry point calls it yet; the consent/file orchestrator follows.
-#[cfg(test)]
-pub(super) fn erase_confirmed_rows(
-    db: &Connection,
-    operation: &str,
-    expected: &Scope,
-    check: &impl Fn() -> bool,
-) -> Result<u64, String> {
-    cancel(check)?;
-    if !db.is_autocommit() || !uuid(operation) {
-        return Err("削除確定の操作・トランザクションが不正です".into());
-    }
-    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
-        .map_err(|e| e.to_string())?;
-    let (meeting, manifest, hash, consent): (Option<String>,String,String,Option<i64>) = tx.query_row("SELECT meeting_id,target_manifest_json,target_hash,consent_at FROM maintenance_operations WHERE id=?1 AND kind='delete_meeting' AND state='cleanup'", params![operation], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(|e| e.to_string())?;
-    if meeting.as_deref() != Some(expected.meeting_id.as_str())
-        || consent.is_none_or(|n| n < 0)
-        || manifest.len() > MAX_MANIFEST
-        || digest(manifest.as_bytes()) != hash
-        || serde_json::from_str::<Scope>(&manifest).map_err(|e| e.to_string())? != *expected
-        || !expected.matches_current(&Scope::capture(
-            &tx,
-            &expected.meeting_id,
-            operation,
-            check,
-        )?)
-    {
-        return Err(
-            "確認後に削除対象・依存関係・保守記録が変更されています。再確認してください".into(),
-        );
-    }
-    let erased = erase_rows(&tx, expected, check)?;
-    tx.execute("UPDATE maintenance_operations SET progress_json='{\"databaseDeleted\":true}',error_code=NULL,updated_at=?2 WHERE id=?1", params![operation,now_ms()?]).map_err(|e| e.to_string())?;
-    cancel(check)?;
-    tx.commit().map_err(|e| e.to_string())?;
-    Ok(erased)
-}
-
 // The compound receipt owner validates its exact saved scope and file proof
 // while holding the connection mutex, then commits rows and progress together.
 pub(super) fn erase_rows(
@@ -861,15 +819,6 @@ pub(super) fn verify_rows_absent(
     Ok(())
 }
 
-#[cfg(test)]
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct Progress {
-    database_deleted: bool,
-    #[serde(default)]
-    database_purged: bool,
-}
-
 pub(super) fn checkpoint(db: &Connection) -> Result<(), String> {
     let result: (i64, i64, i64) = db
         .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
@@ -891,69 +840,6 @@ pub(super) fn compact_receipt_pages(db: &Connection) -> Result<(), String> {
     if pages > 0 {
         db.execute_batch("VACUUM").map_err(|e| e.to_string())?;
     }
-    Ok(())
-}
-
-// Same mutex/admission/file-phase requirements as erase_confirmed_rows.
-// This may run after reopening a DB whose row phase committed before a crash.
-// It purges application DB/WAL contents, not physical media or user backups.
-#[cfg(test)]
-pub(super) fn finish_database_purge(
-    db: &Connection,
-    operation: &str,
-    expected: &Scope,
-    check: &impl Fn() -> bool,
-) -> Result<(), String> {
-    cancel(check)?;
-    if !db.is_autocommit() || !uuid(operation) || !uuid(&expected.meeting_id) {
-        return Err("削除後処理の操作・トランザクションが不正です".into());
-    }
-    expected.validate_format(db)?;
-    stopped_for_meeting(db, &expected.meeting_id)?;
-    let (meeting, manifest, hash, consent, state, progress): (Option<String>, String, String, Option<i64>, String, String) = db.query_row("SELECT meeting_id,target_manifest_json,target_hash,consent_at,state,progress_json FROM maintenance_operations WHERE id=?1 AND kind='delete_meeting' AND state IN ('cleanup','completed')", params![operation], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).map_err(|e| e.to_string())?;
-    let progress: Progress = serde_json::from_str(&progress).map_err(|e| e.to_string())?;
-    let exists: bool = db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM meetings WHERE id=?1)",
-            params![expected.meeting_id],
-            |r| r.get(0),
-        )
-        .map_err(|e| e.to_string())?;
-    if meeting.is_some()
-        || exists
-        || consent.is_none_or(|n| n < 0)
-        || manifest.len() > MAX_MANIFEST
-        || digest(manifest.as_bytes()) != hash
-        || serde_json::from_str::<Scope>(&manifest).map_err(|e| e.to_string())? != *expected
-        || !progress.database_deleted
-        || (state == "completed" && !progress.database_purged)
-    {
-        return Err("DB削除の完了記録を検証できません。後処理を実行しません".into());
-    }
-    let mode: String = db
-        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
-        .map_err(|e| e.to_string())?;
-    if mode != "wal" {
-        return Err("DBのWAL設定が想定と異なります。後処理を実行しません".into());
-    }
-    secure_delete(db)?;
-    cancel(check)?;
-    checkpoint(db)?;
-    cancel(check)?;
-    // VACUUM rebuilds the current DB in place without changing the selected
-    // root or retaining a second application copy. Never VACUUM INTO a file.
-    db.execute_batch("VACUUM").map_err(|e| e.to_string())?;
-    cancel(check)?;
-    checkpoint(db)?;
-    cancel(check)?;
-    if state == "cleanup" {
-        db.execute("UPDATE maintenance_operations SET state='completed',progress_json='{\"databaseDeleted\":true,\"databasePurged\":true}',error_code=NULL,updated_at=?2 WHERE id=?1 AND state='cleanup'", params![operation,now_ms()?]).map_err(|e| e.to_string())?;
-    }
-    cancel(check)?;
-    compact_receipt_pages(db)?;
-    // A completed receipt contains no deleted text. Still finish its WAL
-    // checkpoint before acknowledging; an acknowledgement retry is safe.
-    checkpoint(db)?;
     Ok(())
 }
 

@@ -25,21 +25,6 @@ enum State {
     Invalid,
 }
 
-// Read the producer manifest directly so duplicated diagnostic keys are rejected.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Final {
-    schema_version: u32,
-    input_diagnostics_state: String,
-    #[serde(default)]
-    recording_owner_id: Option<String>,
-    #[serde(default)]
-    input_event_journal_error: Option<String>,
-    #[serde(default)]
-    input_event_journal_persistence: Option<Persistence>,
-    state: String,
-}
-
 impl Snapshot {
     pub(super) fn owner_id(&self) -> &str {
         &self.owner_id
@@ -196,89 +181,6 @@ impl Reader {
             persistence: report.persistence,
         })
     }
-}
-
-/// The final manifest carries a structured copy, not a new commit receipt.
-/// A bounded finish timeout remains unconfirmed even if the writer completes
-/// immediately afterwards. Current diagnostics explicitly distinguish unknown and confirmed states. Do not display arbitrary error strings or paths.
-pub(super) fn archived_issue(directory: &File, owner: &str) -> Option<&'static str> {
-    let result = final_issue(directory, owner);
-    let error = match &result {
-        Ok(Some("failed")) => Some("録音終了時に入力履歴の保存に失敗しました"),
-        Ok(Some("invalid")) => Some("録音終了時の入力履歴の保存結果に不整合があります"),
-        Err(error) => Some(error.as_str()),
-        _ => None,
-    };
-    crate::input_diagnostics::read_result(
-        "archived-final/manifest.json+input-events.json",
-        Some(owner),
-        None,
-        error,
-    );
-    result.unwrap_or(Some("unavailable"))
-}
-fn final_issue(directory: &File, owner: &str) -> Result<Option<&'static str>, String> {
-    let Some((data, _)) = bytes(
-        directory,
-        "manifest.json",
-        mon_media::capture_manifest::MAX_BYTES,
-    )?
-    else {
-        return retained_issue(directory, owner);
-    };
-    mon_media::capture_manifest::validate_size(&data)?;
-    let final_report: Final = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
-    if ![
-        mon_storage::current_formats::CAPTURE,
-        mon_storage::current_formats::LEGACY_CAPTURE,
-    ]
-    .contains(&final_report.schema_version)
-    {
-        return Err("非対応の録音診断形式です".into());
-    }
-    if final_report.recording_owner_id.as_deref() != Some(owner)
-        || !mon_media::input_levels::valid_owner(owner)
-        || !matches!(final_report.state.as_str(), "saved" | "failed")
-    {
-        return Err("停止時の履歴診断の所有または状態が不正です".into());
-    }
-    match final_report.input_diagnostics_state.as_str() {
-        "unavailable" => return Ok(Some("unavailable")),
-        "unconfirmed" => return Ok(Some("unconfirmed")),
-        "reported" => {}
-        _ => return Err("録音診断の確定状態が不正です".into()),
-    }
-    if let Some(p) = final_report.input_event_journal_persistence {
-        if !p.valid() || !p.closed {
-            return Err("停止時の履歴診断が不正です".into());
-        }
-        match p.state {
-            State::Invalid => return Ok(Some("invalid")),
-            State::Failed => return Ok(Some("failed")),
-            State::Pending => return Ok(Some("unconfirmed")),
-            State::Confirmed => {
-                if final_report.input_event_journal_error.is_none() {
-                    let retained = super::journal::Reader::pin_at(directory)?.read_record(owner)?;
-                    if !retained.sealed || retained.report.revision != p.committed_revision {
-                        return Err("停止時の履歴保存診断と保存済み履歴が一致しません".into());
-                    }
-                }
-            }
-        }
-    }
-    Ok(final_report
-        .input_event_journal_error
-        .map(|_| "unconfirmed"))
-}
-
-fn retained_issue(directory: &File, owner: &str) -> Result<Option<&'static str>, String> {
-    if mon_media::input_levels::open_capture_file_at_optional(directory, "input-events.json")?
-        .is_none()
-    {
-        return Ok(Some("unavailable"));
-    }
-    let record = super::journal::Reader::pin_at(directory)?.read_record(owner)?;
-    Ok((!record.sealed).then_some("unconfirmed"))
 }
 
 #[cfg(all(test, any(unix, windows)))]

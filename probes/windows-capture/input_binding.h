@@ -19,7 +19,7 @@ struct Binding {
     const auto first=mon_capture_lifecycle(&lifecycle,unavailable?4:3);if(first<0)return;
     state=unavailable?"unavailable":"disconnected";reason=why;
     if(first)event("interrupted");
-    next_attempt=GetTickCount64()+mon_capture_limit(10)/1000000;
+    next_attempt=GetTickCount64()+mon_capture_limit(MonLimitRetryNanoseconds)/1000000;
   }
   void began(){if(mon_capture_lifecycle(&lifecycle,1)<0)throw std::runtime_error("capture binding capacity exceeded");state="reconnecting";}
   void connected(){if(lifecycle.epoch==0||lifecycle.phase!=0)began();if(mon_capture_lifecycle(&lifecycle,2)<0)throw std::runtime_error("capture binding is stopped");state="connected";reason=nullptr;if(sequence%2)event("recovered");}

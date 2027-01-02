@@ -18,8 +18,8 @@ async (page,capturePath=path=>path)=>{
     await page.evaluate(()=>window.closeFixture.failJournal=true);
     await dialog.getByRole("button",{name:"録音を開始する",exact:true}).click();await dialog.waitFor({state:"hidden"});
     await waitLog("live-journal","模擬履歴診断読込失敗");await quiet();
-    await page.evaluate(()=>{const f=window.closeFixture;f.refreshInputStatus=true;f.queueState={lanes:{microphone:[],system:[]},closed:{},loss:{microphone:0,system:0}};f.inputStatus={schemaVersion:4,ownerId:f.recording.sessionId,revision:1,reportAgeMs:0,
-      microphone:{state:"connected",sourceEpoch:1,interruptions:0,reason:null},system:{state:"connected",sourceEpoch:1,interruptions:0,reason:null},notices:[],noticeLoss:f.queueState.loss};return f.recordChanged({phase:"recording"});});
+    await page.evaluate(()=>{const f=window.closeFixture;f.refreshInputStatus=true;f.inputStatus={schemaVersion:4,ownerId:f.recording.sessionId,revision:1,reportAgeMs:0,
+      microphone:{state:"connected",sourceEpoch:1,interruptions:0,reason:null},system:{state:"connected",sourceEpoch:1,interruptions:0,reason:null},notices:[],noticeLoss:{microphone:0,system:0}};return f.recordChanged({phase:"recording"});});
     await page.evaluate(()=>window.closeFixture.failJournal=false);
     await waitLog("live-journal",null);await quiet();
     results.push("only owned recordings read journal status; read failure and recovery stay internal");

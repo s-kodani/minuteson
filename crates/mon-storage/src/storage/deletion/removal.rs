@@ -1076,6 +1076,8 @@ pub(super) fn run_observed(
 }
 #[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
 #[path = "removal_tests.rs"]
+// test-support だけの構成では、テストの関数が外れて補助が余る。
+#[cfg_attr(not(test), allow(dead_code))]
 pub(in crate::storage) mod tests;
 
 #[cfg(test)]

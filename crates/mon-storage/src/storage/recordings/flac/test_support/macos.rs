@@ -1,7 +1,6 @@
 use super::super::{relocation, tests, RecordingSession, Storage};
 pub use super::super::{Checkpoint, Plan};
 pub use super::PARTIAL_PLAN;
-use crate::storage::backup::relocation::NativeSnapshot;
 pub use crate::storage::deletion::audio::test_support::{preview, Disposition};
 pub use crate::storage::publication_files::{Directory, Identity};
 pub use crate::storage::recordings::partial::{Review, Summary};
@@ -92,14 +91,6 @@ pub fn effective_plan(
     plan: &mut Plan,
 ) -> Result<(), String> {
     relocation::effective_plan(storage, directory, name, bytes, plan)
-}
-
-pub fn capture_source(
-    storage: &Storage,
-    snapshot: &NativeSnapshot<'_>,
-    check: &impl Fn() -> bool,
-) -> Result<Option<()>, String> {
-    relocation::Source::capture(storage, snapshot, check).map(|source| source.map(|_| ()))
 }
 
 pub fn audio_track_count(storage: &Storage) -> i64 {

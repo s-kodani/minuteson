@@ -3,7 +3,7 @@ use crate::internal_logs::{self, Context};
 use tauri::WebviewWindow;
 
 pub(crate) fn install_input_logs() {
-    mon_recording::input_diagnostics::install(read_result, log_input_event);
+    mon_recording::input_diagnostics::install(log_input_event);
 }
 
 fn log_input_event(owner: &str, kind: &str, message: &str) {
@@ -50,16 +50,7 @@ pub(crate) fn read_result(
 fn validate(stage: &str, owner: Option<&str>, message: Option<&str>) -> Result<(), String> {
     if !matches!(
         stage,
-        "live-status"
-            | "live-journal"
-            | "live-journal-notice"
-            | "live-levels"
-            | "test-levels"
-            | "archived-page"
-            | "archived-rows"
-            | "archived-validation"
-            | "archived-window"
-            | "archived-subscribe"
+        "live-status" | "live-journal" | "live-journal-notice" | "live-levels" | "test-levels"
     ) || owner.is_some_and(|id| !crate::input_levels::valid_owner(id))
         || message.is_some_and(|text| text.len() > 16 * 1024)
     {
@@ -118,7 +109,7 @@ mod tests {
         for (stage, id) in [("arbitrary", None), ("live-journal", Some("bad"))] {
             assert!(validate(stage, id, None).is_err());
         }
-        assert!(validate("archived-page", None, Some(&"x".repeat(16 * 1024 + 1))).is_err());
+        assert!(validate("live-journal", None, Some(&"x".repeat(16 * 1024 + 1))).is_err());
     }
 
     #[test]

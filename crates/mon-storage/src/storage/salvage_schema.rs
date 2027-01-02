@@ -129,24 +129,67 @@ pub(super) fn insert_meeting(
     Ok(())
 }
 
+fn present(db: &Connection) -> Result<bool, String> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='salvage_meetings')",
+        [],
+        |r| r.get(0),
+    )
+    .map_err(|e| e.to_string())
+}
+
+fn parse(json: &str) -> Result<MeetingRecord, String> {
+    let mut record: MeetingRecord = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    // A previous rescue report can mention an excluded draft. An
+    // already recovered confirmed transcript has no draft to repair.
+    record.notes.remove("draft");
+    // 旧版の記録から廃止済みの項目を表示や新しい保存形式へ引き継がない。
+    record.notes.remove("vocabulary");
+    record.validate()?;
+    Ok(record)
+}
+
 pub(super) fn meeting(db: &Connection, id: &str) -> Result<Option<MeetingRecord>, String> {
-    let present: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='salvage_meetings')", [], |r| r.get(0)).map_err(|e| e.to_string())?;
-    if !present {
+    if !present(db)? {
         return Ok(None);
     }
     db.query_row("SELECT CASE WHEN length(CAST(record_json AS BLOB))<=16384 THEN record_json END FROM salvage_meetings WHERE meeting_id=?1",
         [id], |r| r.get::<_, String>(0)).optional().map_err(|e| e.to_string())?
         .map(|json| {
-            let mut record: MeetingRecord = serde_json::from_str(&json).map_err(|e|e.to_string())?;
-            // A previous rescue report can mention an excluded draft. An
-            // already recovered confirmed transcript has no draft to repair.
-            record.notes.remove("draft");
-            // 旧版の記録から廃止済みの項目を表示や新しい保存形式へ引き継がない。
-            record.notes.remove("vocabulary");
-            record.validate()?;
+            let record = parse(&json)?;
             validate_deleted_audio(db, id, &record)?;
             Ok(record)
         }).transpose()
+}
+
+/// 救出の記録により音声を使えない会議。会議ごとに `meeting` を読む代わりに、一覧で1回だけ読む。
+/// 記録を読めない・不正な会議も、`meeting` がエラーになるので含める。音声を削除済みとする記録は、
+/// 現在の音声と一致しても（`audio_absent`）しなくても（エラー）使えないので、音声の状態は調べない。
+pub(super) fn without_audio(db: &Connection) -> Result<std::collections::HashSet<Vec<u8>>, String> {
+    let mut meetings = std::collections::HashSet::new();
+    if !present(db)? {
+        return Ok(meetings);
+    }
+    let mut query = db
+        .prepare("SELECT meeting_id,CASE WHEN length(CAST(record_json AS BLOB))<=16384 THEN record_json END FROM salvage_meetings")
+        .map_err(|e| e.to_string())?;
+    let mut rows = query.query([]).map_err(|e| e.to_string())?;
+    while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+        let usable = row
+            .get_ref(1)
+            .map_err(|e| e.to_string())?
+            .as_str()
+            .is_ok_and(|json| parse(json).is_ok_and(|record| !record.audio_absent()));
+        if !usable {
+            // 識別子は SQLite の比較と同じくバイト列のまま扱う。
+            if let rusqlite::types::ValueRef::Text(id) =
+                row.get_ref(0).map_err(|e| e.to_string())?
+            {
+                meetings.insert(id.to_vec());
+            }
+        }
+    }
+    Ok(meetings)
 }
 
 fn validate_deleted_audio(

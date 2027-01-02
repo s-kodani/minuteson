@@ -94,7 +94,7 @@ pub(super) fn open(
     cancelled: &impl Fn() -> bool,
 ) -> Result<Option<VerifiedAudio>, String> {
     if cancelled() {
-        return Err("音声ファイルの照合を中断しました".into());
+        return Err(mon_core::cancellation::AUDIO_FILE_CHECK.into());
     }
     let metadata = crate::native_fs::metadata(&file).map_err(|e| e.to_string())?;
     if !metadata.is_file() || metadata.len() != size {

@@ -870,8 +870,18 @@ pub(in crate::storage) fn partial_startup_backup_restores_saved_prefix_without_r
     assert_eq!(state, "saved");
     assert_eq!(ended, None);
     assert!(target.review_partial_recording(&id).is_err());
-    let history = target.partial_recovery_listing(None).unwrap();
-    assert!(history.items.is_empty());
+    // 復元した会議を、この端末で救出した録音として扱わない。
+    let rescued: i64 = target
+        .connection
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM audio_tracks WHERE json_type(processing_config_json,'$.partial_recovery') IS NOT NULL",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(rescued, 0);
     assert!(target.get_meeting(&existing).unwrap().is_some());
     let path: String = target
         .connection
@@ -888,7 +898,6 @@ pub(in crate::storage) fn partial_startup_backup_restores_saved_prefix_without_r
     assert!(manifest.get("partialRecovery").is_none());
     assert_eq!(remove_reviewed_audio(&target, meeting), 1);
     assert!(target.recorded_analysis_input(meeting).is_err());
-    assert_eq!(target.partial_recovery_listing(None).unwrap(), history);
     assert!(target.review_partial_recording(&id).is_err());
     assert!(fixture
         .storage
@@ -897,146 +906,32 @@ pub(in crate::storage) fn partial_startup_backup_restores_saved_prefix_without_r
 }
 
 #[test]
-fn partial_startup_cold_read_lists_only_commits_without_adopting_raw_or_reopening_capture() {
+fn partial_startup_keeps_raw_audio_and_does_not_reopen_a_recovered_recording() {
     let fixture = partial_fixture();
-    assert!(fixture
-        .storage
-        .partial_recovery_listing(None)
-        .unwrap()
-        .items
-        .is_empty());
     let review = fixture
         .storage
         .review_partial_recording(&fixture.session.id)
         .unwrap();
-    assert!(fixture
-        .storage
-        .partial_recovery_listing(None)
-        .unwrap()
-        .items
-        .is_empty());
     fixture
         .storage
         .recover_partial_recording(&review, true)
         .unwrap();
     let raw = std::fs::read(fixture.base.join("raw-system-00000003.caf")).unwrap();
-    let history = fixture.storage.partial_recovery_listing(None).unwrap();
-    assert_eq!(history.items.len(), 1);
-    assert_eq!(history.items[0].summary, review.summary);
     drop(fixture.storage);
     let reopened = Storage::open(fixture.temp.path().to_owned()).unwrap();
-    assert_eq!(reopened.partial_recovery_listing(None).unwrap(), history);
+    assert_eq!(
+        reopened
+            .partial_recovery_result(&fixture.session.id, &review.summary.review_hash)
+            .unwrap(),
+        Some(review.summary)
+    );
     assert_eq!(
         std::fs::read(fixture.base.join("raw-system-00000003.caf")).unwrap(),
         raw
     );
     assert!(reopened
-        .partial_recording_listing(None)
-        .unwrap()
-        .items
-        .is_empty());
-    assert!(reopened
         .review_partial_recording(&fixture.session.id)
         .is_err());
-    assert!(reopened.partial_recovery_listing(Some("invalid")).is_err());
-}
-
-#[test]
-fn partial_startup_contradictory_saved_metadata_fails_closed_instead_of_disappearing() {
-    let fixture = partial_fixture();
-    let review = fixture
-        .storage
-        .review_partial_recording(&fixture.session.id)
-        .unwrap();
-    fixture
-        .storage
-        .recover_partial_recording(&review, true)
-        .unwrap();
-    let original:String=fixture.storage.connection.lock().unwrap().query_row(
-        "SELECT processing_config_json FROM audio_tracks WHERE session_id=?1 AND kind='processed'",
-        [&fixture.session.id],|row|row.get(0)).unwrap();
-    for change in [
-        "json_set(processing_config_json,'$.partial_recovery.lanes[0].frames',1)",
-        "json_set(processing_config_json,'$.partial_recovery',NULL)",
-        "json_set(processing_config_json,'$.partial_recovery.reviewHash','invalid')",
-        "json_set(processing_config_json,'$.padding',printf('%.*c',4194305,'x'))",
-    ] {
-        fixture.storage.connection.lock().unwrap().execute(&format!("UPDATE audio_tracks SET processing_config_json={change} WHERE session_id=?1 AND kind='processed'"),[&fixture.session.id]).unwrap();
-        assert!(
-            fixture.storage.partial_recovery_listing(None).is_err(),
-            "{change}"
-        );
-        fixture.storage.connection.lock().unwrap().execute("UPDATE audio_tracks SET processing_config_json=?1 WHERE session_id=?2 AND kind='processed'",params![original,fixture.session.id]).unwrap();
-    }
-    fixture
-        .storage
-        .connection
-        .lock()
-        .unwrap()
-        .execute(
-            "UPDATE audio_tracks SET channels=2 WHERE session_id=?1 AND kind='processed'",
-            [&fixture.session.id],
-        )
-        .unwrap();
-    assert!(fixture.storage.partial_recovery_listing(None).is_err());
-    assert!(fixture
-        .storage
-        .partial_recovery_result(&fixture.session.id, &review.summary.review_hash)
-        .is_err());
-    fixture.storage.connection.lock().unwrap().execute("UPDATE audio_tracks SET channels=1,kind='mic' WHERE session_id=?1 AND kind='processed'",[&fixture.session.id]).unwrap();
-    assert!(fixture.storage.partial_recovery_listing(None).is_err());
-}
-
-#[test]
-fn partial_startup_history_paginates_201_registered_metadata_rows_without_claiming_bodies() {
-    let fixture = partial_fixture();
-    let review = fixture
-        .storage
-        .review_partial_recording(&fixture.session.id)
-        .unwrap();
-    fixture
-        .storage
-        .recover_partial_recording(&review, true)
-        .unwrap();
-    // Clone only the admitted metadata graph; these rows claim no new bodies.
-    let mut db = fixture.storage.connection.lock().unwrap();
-    let tx = db.transaction().unwrap();
-    let (old_track,old_manifest,old_audio):(String,String,String)=tx.query_row(
-        "SELECT a.track_id,a.manifest_asset_id,c.file_asset_id FROM meeting_audio_commits a JOIN audio_chunks c ON c.track_id=a.track_id WHERE a.meeting_id=?1",
-        [&fixture.session.meeting_id],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?))).unwrap();
-    for _ in 0..200 {
-        let meeting = Uuid::new_v4().to_string();
-        let session = Uuid::new_v4().to_string();
-        let track = Uuid::new_v4().to_string();
-        let manifest = Uuid::new_v4().to_string();
-        let audio = Uuid::new_v4().to_string();
-        tx.execute("INSERT INTO meetings(id,title,duration_us,lifecycle,source_type,created_at,updated_at) SELECT ?1,title,duration_us,lifecycle,source_type,created_at,updated_at FROM meetings WHERE id=?2",params![meeting,fixture.session.meeting_id]).unwrap();
-        tx.execute("INSERT INTO recording_sessions(id,meeting_id,state,capture_mode,capture_config_json,start_operation_id,duration_us,audio_manifest_hash,last_committed_us,created_at,updated_at) SELECT ?1,?2,state,capture_mode,capture_config_json,?3,duration_us,audio_manifest_hash,last_committed_us,created_at,updated_at FROM recording_sessions WHERE id=?4",params![session,meeting,Uuid::new_v4().to_string(),fixture.session.id]).unwrap();
-        for (new_id, old_id, name) in [
-            (&manifest, &old_manifest, "history.json"),
-            (&audio, &old_audio, "history.wav"),
-        ] {
-            tx.execute("INSERT INTO file_assets(id,meeting_id,storage_scope,relative_path,media_type,size_bytes,hash_algorithm,content_hash,state,created_at,updated_at) SELECT ?1,?2,storage_scope,?3,media_type,size_bytes,hash_algorithm,content_hash,state,created_at,updated_at FROM file_assets WHERE id=?4",params![new_id,meeting,format!("meetings/{meeting}/{name}"),old_id]).unwrap();
-        }
-        tx.execute("INSERT INTO audio_tracks(id,meeting_id,session_id,kind,format,sample_rate,channels,state,processing_config_json,created_at,updated_at) SELECT ?1,?2,?3,kind,format,sample_rate,channels,state,processing_config_json,created_at,updated_at FROM audio_tracks WHERE id=?4",params![track,meeting,session,old_track]).unwrap();
-        tx.execute("INSERT INTO audio_chunks(id,meeting_id,track_id,file_asset_id,sequence,start_us,end_us,frame_count,sample_rate,channels,state,created_at) SELECT ?1,?2,?3,?4,sequence,start_us,end_us,frame_count,sample_rate,channels,state,created_at FROM audio_chunks WHERE track_id=?5",params![Uuid::new_v4().to_string(),meeting,track,audio,old_track]).unwrap();
-        tx.execute("INSERT INTO meeting_audio_commits(meeting_id,track_id,manifest_asset_id,manifest_hash,frames,source_json,cleanup_json,phase,created_at) SELECT ?1,?2,?3,manifest_hash,frames,source_json,'[]','cleaned',created_at FROM meeting_audio_commits WHERE meeting_id=?4",params![meeting,track,manifest,fixture.session.meeting_id]).unwrap();
-    }
-    tx.commit().unwrap();
-    drop(db);
-    let first = fixture.storage.partial_recovery_listing(None).unwrap();
-    assert_eq!(first.items.len(), 200);
-    assert_eq!(
-        first.next.as_deref(),
-        Some(first.items.last().unwrap().summary.session_id.as_str())
-    );
-    let last = fixture
-        .storage
-        .partial_recovery_listing(first.next.as_deref())
-        .unwrap();
-    assert_eq!(last.items.len(), 1);
-    assert_eq!(last.next, None);
-    assert!(last.items[0].summary.session_id > first.next.unwrap());
 }
 
 #[test]
@@ -1239,7 +1134,6 @@ fn partial_recovery_commit_marker_cannot_invent_another_review_or_known_end() {
             [changed.to_string()],
         )
         .unwrap();
-    assert!(fixture.storage.partial_recovery_listing(None).is_err());
     assert!(fixture
         .storage
         .pending_capture_input_for_test(&result.meeting_id)
@@ -1266,7 +1160,6 @@ fn partial_recovery_commit_marker_cannot_invent_another_review_or_known_end() {
             [&result.id],
         )
         .unwrap();
-    assert!(fixture.storage.partial_recovery_listing(None).is_err());
     assert!(fixture
         .storage
         .pending_capture_input_for_test(&result.meeting_id)

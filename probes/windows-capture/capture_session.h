@@ -36,7 +36,7 @@ void advance_frontier(LiveWav& recording,Lane& lane,unsigned index,std::uint64_t
   // empty position would read as idle since the epoch and flush the converter
   // after the first packet, restarting it with an extra output frame.
   const auto waiting_from=std::max(through,lane.wav->received_through());
-  if(!lane.measured||static_cast<std::int64_t>(now)-waiting_from/100>static_cast<std::int64_t>(mon_capture_limit(15)/100)){
+  if(!lane.measured||static_cast<std::int64_t>(now)-waiting_from/100>static_cast<std::int64_t>(mon_capture_limit(MonLimitInputStallNanoseconds)/100)){
     if(auto frontier=lane.idle_frontier(idle_through)){
       // Carry the converter across the idle stretch with silence instead of
       // finishing it: a restart after every pause is a step in the audio.

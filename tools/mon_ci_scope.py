@@ -62,6 +62,30 @@ CAPTURE_INTEGRATION_INPUTS = (
     "tools/rust-test-suites.json", "tools/mon_rust_suites.py", "tools/mon_ci_scope.py",
     "tools/mon_ci_native_tests.py", ".github/workflows/desktop-platform-build.yml",
 )
+# A pull request that changes one of these runs the inference worker's CTest and the diarization
+# helper's check in the macOS native job. Neither needs a model, llama.cpp or sherpa-onnx.
+WORKER_TEST_INPUTS = (
+    "probes/inference-worker/", "probes/diarization-helper/",
+    "tests/check_worker_log_paths.py", "tests/check_transducer_segments.py",
+    # The pinned headers the CTest compiles with, and the compiler of the helper.
+    "tools/mon_inference_runtime.py", "tools/mon_windows_capture_dependencies.py",
+    "tools/mon_windows_parity_assets.py", "rust-toolchain.toml",
+    # This mechanism itself.
+    "tools/mon_ci_scope.py", ".github/workflows/desktop-platform-build.yml",
+)
+# A pull request that changes one of these builds the macOS recording helper and runs its Swift tests.
+# The Swift format and plist lint does not depend on this list.
+SWIFT_TEST_INPUTS = (
+    "probes/macos-capture/",
+    # The static library the helper links (build-core.sh) and its path dependencies.
+    "crates/mon-capture-ffi/", "crates/mon-core/", "crates/mon-contracts/",
+    "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/",
+    # Read by AudioImportTests.swift.
+    "tests/fixtures/audio-import/",
+    "tools/select-xcode.sh",
+    # This mechanism itself.
+    "tools/mon_ci_scope.py", ".github/workflows/desktop-platform-build.yml",
+)
 SHARED_RUST_INPUTS = ("Cargo.toml", "Cargo.lock", "rust-toolchain", "rust-toolchain.toml")
 # Rust tests include or read these files from outside their packages.
 RUST_TEST_INPUT_ROOTS = ("app/tests/fixtures/", "tests/contracts/", "tests/fixtures/")
@@ -78,7 +102,9 @@ FRONTEND_TEST_INPUTS = {
 }
 NATIVE_TOOLS = ("mon_ci_", "mon_rust_", "mon_contracts", "mon_model_catalog",
                 "mon_inference_", "mon_llama_", "mon_native_", "mon_windows_",
-                "mon_macos_", "mon_owned_engine", "mon_minutes_models_native")
+                "mon_macos_", "mon_owned_engine", "mon_minutes_models_native",
+                # Run by the inference worker's CTest in the native job.
+                "check_worker_log_paths", "check_transducer_segments")
 # The source of the agent skills and the copies that apm deploys for each agent.
 SKILL_ROOTS = (".apm/skills/", ".agents/skills/", ".claude/skills/")
 DOCUMENTATION_FILES = {
@@ -317,12 +343,26 @@ def desktop_plan(checks, changes):
     }, reason
 
 
-def capture_integration(names):
-    """Whether this change must run the recording helper's integration tests in the PR."""
+def touches(names, inputs):
     if names is None:
         return True  # Diff unavailable: fail closed.
-    return any(name.startswith(CAPTURE_INTEGRATION_INPUTS) and not documentation(name)
+    return any(name.startswith(inputs) and not documentation(name)
                and PurePosixPath(name).suffix != ".md" for name in names)
+
+
+def capture_integration(names):
+    """Whether this change must run the recording helper's integration tests in the PR."""
+    return touches(names, CAPTURE_INTEGRATION_INPUTS)
+
+
+def worker_tests(names):
+    """Whether this change must run the inference worker and diarization helper tests in the PR."""
+    return touches(names, WORKER_TEST_INPUTS)
+
+
+def swift_tests(names):
+    """Whether this change must build the macOS recording helper and run its Swift tests in the PR."""
+    return touches(names, SWIFT_TEST_INPUTS)
 
 
 def widen_for_rust_readers(values, names):
@@ -367,6 +407,8 @@ def main():
         values.update(plan)
         # A manual run is "full" for the plan but may still choose the quick suite; run the helper tests there.
         values["capture_integration"] = full or capture_integration(names)
+        values["worker_tests"] = full or worker_tests(names)
+        values["swift_tests"] = full or swift_tests(names)
         if pr:
             widen_for_rust_readers(values, names or [])
         if names is None:
@@ -378,6 +420,8 @@ def main():
                     f"- Native: {json.dumps(plan['native_matrix']['include'])}\n"
                     f"- Browser: {', '.join(plan['browser_suites']) or ('all' if values['browser'] else 'none')}\n"
                     f"- Windows recording helper integration tests: {values['capture_integration']}\n"
+                    f"- Inference worker and diarization helper tests: {values['worker_tests']}\n"
+                    f"- macOS recording helper Swift build and tests: {values['swift_tests']}\n"
                     f"- Python: {values['python']}, separate frontend tests: {values['frontend']}\n"
                 )
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf8") as stream:

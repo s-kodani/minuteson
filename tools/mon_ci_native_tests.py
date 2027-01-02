@@ -124,6 +124,9 @@ def check_selection(listing, packages, suite):
     """Refuse to run unless nextest selects exactly the declared quick, heavy or full tests."""
     suites = suites_module()
     rules = suites.heavy_rules()
+    missing = suites.missing_names(rules)
+    if missing:
+        raise ValueError(f"heavy rules name tests that are not in the sources: {', '.join(missing[:5])}")
     targets = list(listing["rust-suites"].values())
     for package in packages:
         libraries = [item for item in targets if item["package-name"] == package and item["kind"] == "lib"]

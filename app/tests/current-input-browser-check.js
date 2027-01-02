@@ -6,8 +6,7 @@ async (page, _capturePath, detailUI) => {
   const states=(mic,system)=>page.waitForFunction(([m,s])=>document.querySelector('[data-input-kind="microphone"]')?.dataset.inputState===m&&document.querySelector('[data-input-kind="system"]')?.dataset.inputState===s,[mic,system]);
   const set=(mic,system)=>page.evaluate(([microphone,system])=>{
     const f=window.closeFixture,id=f.recording.sessionId;
-    f.queueState={lanes:{microphone:[],system:[]},closed:{},loss:{microphone:0,system:0}};
-    f.inputStatus={schemaVersion:4,ownerId:id,revision:(f.inputStatus?.revision??0)+1,reportAgeMs:0,microphone,system,notices:[],noticeLoss:f.queueState.loss};
+    f.inputStatus={schemaVersion:4,ownerId:id,revision:(f.inputStatus?.revision??0)+1,reportAgeMs:0,microphone,system,notices:[],noticeLoss:{microphone:0,system:0}};
   },[mic,system]);
   const binding=(state="connected",sourceEpoch=1,interruptions=0,reason=null)=>({state,sourceEpoch,interruptions,reason});
   try{

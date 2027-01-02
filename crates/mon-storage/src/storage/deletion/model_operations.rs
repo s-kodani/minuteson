@@ -31,7 +31,6 @@ pub struct Preview {
     pub execute_allowed: bool,
     pub resume_reason: Option<String>,
     pub keep_allowed: bool,
-    pub reconfirmation_allowed: bool,
     pub include_unregistered_recorded: Option<bool>,
     pub path_count: usize,
     pub processed_paths: usize,
@@ -43,8 +42,6 @@ pub struct Preview {
     pub profile_references: u64,
     pub job_references: u64,
     pub active_jobs: u64,
-    pub previous_processed_paths: Option<usize>,
-    pub previous_path_count: Option<usize>,
     pub prior_deletion_completed: bool,
     pub reservation_roots: Vec<String>,
 }
@@ -333,7 +330,6 @@ impl Prepared {
             execute_allowed: false,
             resume_reason: None,
             keep_allowed: matches!(target, Target::Unstarted(_) | Target::Kept(_)),
-            reconfirmation_allowed: false,
             include_unregistered_recorded: None,
             path_count: entries.len(),
             processed_paths: 0,
@@ -345,8 +341,6 @@ impl Prepared {
             profile_references: s.profile_references,
             job_references: s.job_references,
             active_jobs: s.active_jobs,
-            previous_processed_paths: None,
-            previous_path_count: None,
             prior_deletion_completed: false,
             reservation_roots: Vec::new(),
         };

@@ -48,7 +48,7 @@ impl PlaybackWavCache {
         let hit = self.0.lock().is_ok_and(|proofs| proofs.contains(&proof));
         let audio = if hit {
             if cancelled() {
-                return Err("音声ファイルの照合を中断しました".into());
+                return Err(mon_core::cancellation::AUDIO_FILE_CHECK.into());
             }
             let format = wav_format(&mut file, size)?;
             VerifiedAudio {
@@ -88,7 +88,7 @@ impl VerifiedAudio {
         cancelled: &impl Fn() -> bool,
     ) -> Result<Self, String> {
         if cancelled() {
-            return Err("音声ファイルの照合を中断しました".into());
+            return Err(mon_core::cancellation::AUDIO_FILE_CHECK.into());
         }
         let before = crate::native_fs::metadata(&file).map_err(|e| e.to_string())?;
         if !before.is_file() || before.len() != expected_size {
@@ -144,7 +144,7 @@ impl VerifiedAudio {
         let mut buffer = [0_u8; 65_536];
         loop {
             if cancelled() {
-                return Err("音声ファイルの照合を中断しました".into());
+                return Err(mon_core::cancellation::AUDIO_FILE_CHECK.into());
             }
             let count = file.read(&mut buffer).map_err(|e| e.to_string())?;
             if count == 0 {

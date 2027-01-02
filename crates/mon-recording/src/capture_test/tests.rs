@@ -399,15 +399,17 @@ fn test_watch_deadline_and_cancel_reap_only_the_owned_fake_process() {
         let directory = files::TestDirectory::new().unwrap();
         let child = Probe(Mutex::new(Command::new(&sleeper).spawn().unwrap()));
         let flag = AtomicBool::new(cancel);
-        assert!(watch(
+        let error = watch(
             &directory,
             &child,
             &r,
             &flag,
             Duration::from_millis(1),
-            || Ok(())
+            || Ok(()),
         )
-        .is_err());
+        .unwrap_err();
+        // 時間切れは、取り消しの最中でも失敗として見せる。
+        assert_eq!(terminal_error(Some(error.clone()), true), Some(error));
         assert!(child.exited().unwrap().is_some());
         if cancel {
             assert!(directory.path.join("stop.request").exists());
@@ -966,6 +968,65 @@ fn test_private_manifest_rejects_duplicate_owner_and_oversize_or_invalid_records
         );
     }
     std::fs::write(directory.path.join("manifest.json"), original_bytes).unwrap();
+}
+
+/// 文言を書き写さず、作る側を実際に止めた結果で確かめる。
+fn assert_cancelled<T>(result: Result<T, String>) {
+    let error = result.err().expect("the cancelled work must stop");
+    assert_eq!(terminal_error(Some(error.clone()), true), None, "{error}");
+    // 取り消していないときは、同じ文言でも失敗として見せる。
+    assert_eq!(terminal_error(Some(error.clone()), false), Some(error));
+}
+
+#[test]
+fn every_cancelled_producer_is_recognized_as_a_cancellation() {
+    use std::cell::Cell;
+    // 検証の中の確認箇所を1つずつ進めながら止める。
+    let (directory, request, _) = saved_fixture();
+    let mut checkpoints = 0;
+    loop {
+        let calls = Cell::new(0);
+        let result = files::verify(&directory, &request, &|| {
+            calls.set(calls.get() + 1);
+            calls.get() > checkpoints
+        });
+        if calls.get() <= checkpoints {
+            result.unwrap();
+            break;
+        }
+        assert_cancelled(result);
+        checkpoints += 1;
+    }
+    assert!(checkpoints > 3, "{checkpoints}");
+
+    let path = directory.path.join("system.caf");
+    let open = || std::fs::File::open(&path).unwrap();
+    let size = open().metadata().unwrap().len();
+    assert_cancelled(mon_media::audio::VerifiedAudio::open_cancellable(
+        open(),
+        size,
+        "",
+        &|| true,
+    ));
+    assert_cancelled(mon_media::audio::flac::ConversionPermit::acquire(&|| true));
+
+    // 止めた後にヘルパーが終わった場合。
+    #[cfg(any(unix, windows))]
+    {
+        let workers = tempfile::tempdir().unwrap();
+        let directory = files::TestDirectory::new().unwrap();
+        let worker = mon_test_worker::install(workers.path(), "finished", &[]);
+        let child = Probe(Mutex::new(Command::new(worker).spawn().unwrap()));
+        child.0.lock().unwrap().wait().unwrap();
+        assert_cancelled(watch(
+            &directory,
+            &child,
+            &request,
+            &AtomicBool::new(true),
+            Duration::from_secs(5),
+            || Ok(()),
+        ));
+    }
 }
 
 #[test]

@@ -108,7 +108,7 @@ fn worker(app: AppHandle, request: Request) {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let session = RecorderController::with_transition(&app, || {
             if cancelled() {
-                return Err("録音前テストを取り消しました".into());
+                return Err(mon_core::cancellation::CAPTURE_TEST.into());
             }
             if app.state::<SessionStore>().snapshot().is_active() {
                 return Err("別の録音が進行中です".into());
@@ -117,17 +117,24 @@ fn worker(app: AppHandle, request: Request) {
             AnalysisController::prepare_recording(&app)?;
             priority = true;
             if cancelled() {
-                return Err("録音前テストを取り消しました".into());
+                return Err(mon_core::cancellation::CAPTURE_TEST.into());
             }
-            let inputs = RecorderController::inputs(&app)?;
+            let helper = crate::recorder::helper::locate(&app)?;
+            let inputs = helper.read_inputs()?;
             inputs.require_microphone(&request.microphone_uid)?;
             let microphone_name = inputs
                 .devices
                 .iter()
                 .find(|d| d.uid == request.microphone_uid)
                 .map(|d| d.name.clone());
-            let binary = crate::recorder::probe_path(&app)?;
-            tests.launch(&request, &binary, microphone_name, &cancel, &unannounced)
+            helper.require_unchanged()?;
+            tests.launch(
+                &request,
+                helper.path(),
+                microphone_name,
+                &cancel,
+                &unannounced,
+            )
         })?;
         tests.capture(&request, &session, &cancel, &unannounced)
     }))

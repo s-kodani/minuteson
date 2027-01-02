@@ -11,7 +11,3 @@ impl Drop for ChildGuard {
         }
     }
 }
-
-pub fn set_publication_fault(phase: Option<&'static str>) {
-    super::FAULT.with(|fault| fault.set(phase));
-}

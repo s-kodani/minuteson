@@ -15,6 +15,7 @@ mod tests;
 use crate::capture_process::capture_backend;
 use crate::import_state;
 pub use files::Ready;
+use mon_core::cancellation;
 use mon_media::input_levels;
 use mon_storage::playback::{PlaybackInfo, PlaybackPreparations, PlaybackStore};
 use serde::{Deserialize, Serialize};
@@ -451,7 +452,7 @@ impl CaptureTests {
             run.snapshot.microphone_name = microphone_name;
         })?);
         if cancelled() {
-            return Err("録音前テストを取り消しました".into());
+            return Err(cancellation::CAPTURE_TEST.into());
         }
         #[cfg(any(target_os = "macos", windows))]
         let mut launch = owned_command(binary, &directory, request)?;
@@ -516,7 +517,7 @@ impl CaptureTests {
             }
         })?);
         if cancelled() {
-            return Err("録音前テストを取り消しました".into());
+            return Err(cancellation::CAPTURE_TEST.into());
         }
         files::verify(&session.directory, request, &cancelled)
     }
@@ -737,7 +738,7 @@ fn watch(
                 return Ok(());
             }
             if cancel.load(Ordering::Acquire) {
-                return Err("録音前テストを取り消しました".into());
+                return Err(cancellation::CAPTURE_TEST.into());
             }
             #[cfg(windows)]
             if let Some(reason) = child.failure_detail() {
@@ -776,40 +777,12 @@ fn watch(
 // Cancellation is an expected outcome. Keep unrelated failures (including stop
 // timeouts) visible, and append cleanup failures separately at the call site.
 fn terminal_error(error: Option<String>, cancelled: bool) -> Option<String> {
-    error.filter(|message| {
-        !cancelled
-            || !matches!(
-                message.as_str(),
-                "録音前テストを取り消しました"
-                    | "テストの音声検証を取り消しました"
-                    | "音声ファイルの照合を中断しました"
-                    | "録音音声の照合を中断しました"
-                    | "FLAC音声処理を中断しました"
-            )
-    })
+    error.filter(|message| !cancelled || !cancellation::is_capture_test(message))
 }
 
 #[cfg(test)]
 mod cancellation_tests {
     use super::terminal_error;
-
-    #[test]
-    fn normal_cancellation_has_no_error() {
-        for message in [
-            "録音前テストを取り消しました",
-            "テストの音声検証を取り消しました",
-            "音声ファイルの照合を中断しました",
-            "録音音声の照合を中断しました",
-            "FLAC音声処理を中断しました",
-        ] {
-            assert_eq!(terminal_error(Some(message.into()), true), None);
-            assert_eq!(
-                terminal_error(Some(message.into()), false),
-                Some(message.into())
-            );
-        }
-        assert_eq!(terminal_error(None, true), None);
-    }
 
     #[test]
     fn cancellation_preserves_real_failures() {

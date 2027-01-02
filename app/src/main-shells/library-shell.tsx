@@ -1,4 +1,4 @@
-import { lazy, memo, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
+import { lazy, memo, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { isTauri } from "../ipc";
 import { JobList } from "../job-list";
@@ -72,8 +72,6 @@ interface MeetingRow {
   status: string;
   restored: boolean;
   recoveryWarning: boolean;
-  retry: ReactNode;
-  menu: ReactNode;
   deletionPending: boolean;
   tags: readonly string[];
 }
@@ -90,6 +88,9 @@ interface LibraryMeetingListProps {
   searchQuery: RefObject<string>;
   list: {
     rows: readonly MeetingRow[];
+    /** 行のメニューの項目。見えている行を描くときだけ作る。 */
+    retry: (id: string) => ReactNode;
+    menu: (id: string) => ReactNode;
     hasMeetings: boolean;
     status: "loading" | "ready" | "failed";
     error: string;
@@ -135,8 +136,9 @@ function LibraryMeetingList({ hidden, locked, meetingError, restoredOnly, tagsLo
   // 検索の文字列は一覧が持つ。入力のたびにメイン画面全体を描き直さないため。
   const [query, setQuery] = useState(searchQuery.current);
   const needle = query.toLocaleLowerCase("ja-JP");
-  const rows = list.rows.filter(row => row.title.toLocaleLowerCase("ja-JP").includes(needle));
-  const bulk = useMeetingBulkSelection({ actions: bulkActions, visibleIds: rows.map(row => row.id), hidden });
+  const rows = useMemo(() => list.rows.filter(row => row.title.toLocaleLowerCase("ja-JP").includes(needle)), [list.rows, needle]);
+  const visibleIds = useMemo(() => rows.map(row => row.id), [rows]);
+  const bulk = useMeetingBulkSelection({ actions: bulkActions, visibleIds, hidden });
   const selecting = bulk.selecting;
   const section = useRef<HTMLElement>(null);
   const tagRemoval = useRowTagRemoval(section, hidden, rows);
@@ -169,9 +171,9 @@ function LibraryMeetingList({ hidden, locked, meetingError, restoredOnly, tagsLo
             <td><span className="state-pill">{row.status}</span>{row.recoveryWarning && <small role="status">保存状態を確認できません。表示は前回取得した状態です。</small>}</td>
             {!selecting && <td><RowMenu label={`${row.title}の操作`} disabled={locked} onOpenChange={open => actions.trackMenu(row.id, open)}>
               <button type="button" role="menuitem" data-screen-navigation onClick={() => actions.select(row.id)} disabled={locked}>開く</button>
-              {row.retry}
+              {list.retry(row.id)}
               <button type="button" role="menuitem" onClick={() => actions.editTags(row.id)} disabled={locked}>タグを編集</button>
-              {row.menu}{row.deletionPending && <span role="status">会議の削除が完了していません。</span>}
+              {list.menu(row.id)}{row.deletionPending && <span role="status">会議の削除が完了していません。</span>}
             </RowMenu></td>}
           </tr>;
         })}</tbody>

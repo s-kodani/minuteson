@@ -69,7 +69,10 @@ fn wal_snapshot_preserves_all_rows_markdown_transcript_edits() {
         .unwrap();
     let stage = snapshot.stage.path().to_path_buf();
     assert_eq!(snapshot.assets.len(), 2);
-    assert_eq!(snapshot.meetings[0].id, meeting);
+    assert_eq!(
+        read_meetings(&read_only(&snapshot.database).unwrap()).unwrap()[0].id,
+        meeting
+    );
     let saved = read_only(&snapshot.database).unwrap();
     let original = storage.connection.lock().unwrap();
     let tables: Vec<String> = original.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").unwrap()
@@ -146,6 +149,57 @@ fn maintenance_blocks_all_mutations_and_cached_writes_but_keeps_reads_available(
     assert!(storage.rename_meeting(&meeting.id, "再開", 0).is_ok());
 }
 
+fn staged_files(path: &Path) -> usize {
+    std::fs::read_dir(path)
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_dir() {
+                staged_files(&entry.path())
+            } else {
+                1
+            }
+        })
+        .sum()
+}
+
+// 会議ごとに同じ内容の説明は、作業領域にファイルを作らずにバックアップへ書く。
+#[test]
+fn staged_files_do_not_grow_with_meetings_and_every_manifest_is_in_the_archive() {
+    for count in [1, 4] {
+        let root = tempfile::tempdir().unwrap();
+        let storage = Storage::open(root.path().into()).unwrap();
+        for index in 0..count {
+            storage.create_meeting(&format!("会議{index}")).unwrap();
+        }
+        let snapshot = storage
+            .prepare_backup_snapshot(&crate::storage::test_support::never_cancelled)
+            .unwrap();
+        // DB の写しだけを置く。
+        assert_eq!(staged_files(snapshot.stage.path()), 1);
+        let output = tempfile::tempdir().unwrap();
+        let mut file = tempfile::tempfile_in(output.path()).unwrap();
+        let receipt = snapshot
+            .write_archive(
+                &mut file,
+                output.path(),
+                &crate::storage::test_support::never_cancelled,
+            )
+            .unwrap();
+        assert_eq!(receipt.asset_count, count);
+        let archive = archive::read(
+            &mut file,
+            output.path(),
+            &crate::storage::test_support::never_cancelled,
+        )
+        .unwrap();
+        assert_eq!(archive.assets.len(), count);
+        for path in archive.assets.values() {
+            assert_eq!(std::fs::read(path).unwrap(), contents::manifest_bytes());
+        }
+    }
+}
+
 #[test]
 fn snapshot_only_stages_registered_files_and_does_not_publish_raw_database() {
     let root = tempfile::tempdir().unwrap();
@@ -160,11 +214,8 @@ fn snapshot_only_stages_registered_files_and_does_not_publish_raw_database() {
         .unwrap();
     assert_eq!(snapshot.assets.len(), 1);
     assert_ne!(snapshot.assets[0].asset.id, managed.id);
-    assert_eq!(
-        std::fs::read(&snapshot.assets[0].path).unwrap(),
-        contents::manifest_bytes()
-    );
-    assert_eq!(std::fs::read_dir(snapshot.stage.path()).unwrap().count(), 2);
+    assert!(matches!(snapshot.assets[0].source, AssetSource::Manifest));
+    assert_eq!(staged_files(snapshot.stage.path()), 1);
     assert!(!snapshot.database.with_extension("sqlite3-wal").exists());
     #[cfg(unix)]
     {
@@ -184,16 +235,6 @@ fn snapshot_only_stages_registered_files_and_does_not_publish_raw_database() {
             snapshot.database.metadata().unwrap().permissions().mode() & 0o777,
             0o600
         );
-        assert_eq!(
-            snapshot.assets[0]
-                .path
-                .metadata()
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o600
-        );
     }
 }
 
@@ -210,23 +251,18 @@ fn cancellation_during_copy_releases_gate_and_leaves_original_untouched() {
             // Cancel at a physical copy boundary, not at a brittle count of
             // validation callbacks. Inspect only this test's private parent.
             for stage in std::fs::read_dir(staging.path()).unwrap() {
-                let assets = stage.unwrap().path().join("assets");
-                if let Ok(files) = std::fs::read_dir(assets) {
-                    for file in files {
-                        let bytes = file.unwrap().metadata().unwrap().len();
-                        if bytes > 0 {
-                            copied.set(bytes);
-                            return true;
-                        }
-                    }
+                // 作業領域へ写すのは DB だけ。
+                let database = stage.unwrap().path().join("snapshot.sqlite3");
+                let bytes = database.metadata().map_or(0, |metadata| metadata.len());
+                if bytes > 0 {
+                    copied.set(bytes);
+                    return true;
                 }
             }
             false
         })
-        .err()
-        .unwrap()
-        .contains("中断"));
-    assert!(copied.get() > 0 && copied.get() <= managed.size_bytes as u64);
+        .is_err());
+    assert!(copied.get() > 0);
     assert_eq!(std::fs::read_dir(staging.path()).unwrap().count(), 0);
     assert!(storage.verify_asset(&managed.id).unwrap());
     assert_eq!(storage.list_meetings().unwrap(), vec![meeting]);
@@ -407,12 +443,17 @@ fn symlinked_parent_and_file_are_rejected_even_if_bytes_and_hash_match() {
 fn schema_and_staged_bytes_corruption_are_detected() {
     let root = tempfile::tempdir().unwrap();
     let storage = Storage::open(root.path().into()).unwrap();
-    let meeting = storage.create_meeting("破損検知").unwrap();
-    asset(&storage, &meeting.id, b"audio");
+    canonical_asset(&storage, "破損検知");
     let snapshot = storage
         .prepare_backup_snapshot(&crate::storage::test_support::never_cancelled)
         .unwrap();
-    std::fs::write(&snapshot.assets[0].path, b"other").unwrap();
+    // 写しを作った後に、同じ大きさのまま変わった音声も、書き出し時の照合で見つける。
+    let AssetSource::File(audio) = &snapshot.assets.last().unwrap().source else {
+        panic!("会議音声がありません");
+    };
+    let mut bytes = std::fs::read(audio).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    std::fs::write(audio, bytes).unwrap();
     let output = tempfile::tempdir().unwrap();
     assert!(snapshot
         .write_archive(

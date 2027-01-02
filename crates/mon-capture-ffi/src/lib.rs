@@ -103,7 +103,7 @@ pub unsafe extern "C" fn mon_voice_push(
 /// continuous across a capture gap or a verified silent stretch. Output that
 /// only the silence determines is not passed to `write`; the caller records
 /// that time as missing or quiet. `frames` is at most 16 s of the input rate
-/// (`mon_capture_limit(14)`).
+/// (`MonLimitMaxSilenceNanoseconds`).
 #[no_mangle]
 pub unsafe extern "C" fn mon_voice_push_silence(
     value: *mut VoiceConverter,
@@ -731,34 +731,70 @@ pub unsafe extern "C" fn mon_wav_prefix_tip(
 pub extern "C" fn mon_capture_abi_version() -> u32 {
     1
 }
+/// `mon_capture_limit` で読む上限の名前。番号は変えない。
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub enum MonCaptureLimit {
+    MonLimitMaxSegments = 1,
+    MonLimitMaxEntryBytes = 2,
+    MonLimitMaxMetadataBytes = 3,
+    MonLimitTipReserveBytes = 4,
+    MonLimitMaxClockMaps = 5,
+    MonLimitMaxPendingBytes = 6,
+    MonLimitMaxPendingNanoseconds = 7,
+    MonLimitMaxPendingPackets = 8,
+    MonLimitAcquisitionTimeoutNanoseconds = 9,
+    MonLimitRetryNanoseconds = 10,
+    MonLimitMaxStoragePendingBytes = 11,
+    MonLimitMaxStoragePendingNanoseconds = 12,
+    MonLimitMaxStoragePendingJobs = 13,
+    MonLimitMaxSilenceNanoseconds = 14,
+    MonLimitInputStallNanoseconds = 15,
+    MonLimitMixLatencyNanoseconds = 16,
+    MonLimitPlayingOverrideNanoseconds = 17,
+    MonLimitPcmTimeoutNanoseconds = 18,
+    MonLimitCheckpointFrames = 19,
+    MonLimitMaxLevelLineBytes = 20,
+    MonLimitQuietRangeNanoseconds = 21,
+    MonLimitQuietMeasurementNanoseconds = 22,
+    MonLimitWaveformBinMilliseconds = 23,
+    MonLimitWaveformBins = 24,
+}
 #[no_mangle]
-pub extern "C" fn mon_capture_limit(key: u32) -> u64 {
+pub extern "C" fn mon_capture_limit(key: MonCaptureLimit) -> u64 {
     match key {
-        1 => u64::from(limits::MAX_SEGMENTS),
-        2 => limits::MAX_ENTRY_BYTES,
-        3 => limits::MAX_METADATA_BYTES,
-        4 => limits::TIP_RESERVE_BYTES,
-        5 => limits::MAX_CLOCK_MAPS,
-        6 => limits::MAX_PENDING_BYTES,
-        7 => limits::MAX_PENDING_NANOSECONDS,
-        8 => u64::from(limits::MAX_PENDING_PACKETS),
-        9 => limits::ACQUISITION_TIMEOUT_NANOSECONDS,
-        10 => limits::RETRY_NANOSECONDS,
-        11 => limits::MAX_STORAGE_PENDING_BYTES,
-        12 => limits::MAX_STORAGE_PENDING_NANOSECONDS,
-        13 => u64::from(limits::MAX_STORAGE_PENDING_JOBS),
-        14 => limits::MAX_SILENCE_NANOSECONDS,
-        15 => limits::INPUT_STALL_NANOSECONDS,
-        16 => limits::MIX_LATENCY_NANOSECONDS,
-        17 => limits::PLAYING_OVERRIDE_NANOSECONDS,
-        18 => limits::PCM_TIMEOUT_NANOSECONDS,
-        19 => limits::CHECKPOINT_FRAMES,
-        20 => limits::MAX_LEVEL_LINE_BYTES,
-        21 => limits::QUIET_RANGE_NANOSECONDS,
-        22 => limits::QUIET_MEASUREMENT_NANOSECONDS,
-        23 => WAVEFORM_BIN_MILLISECONDS,
-        24 => WAVEFORM_BINS as u64,
-        _ => 0,
+        MonCaptureLimit::MonLimitMaxSegments => u64::from(limits::MAX_SEGMENTS),
+        MonCaptureLimit::MonLimitMaxEntryBytes => limits::MAX_ENTRY_BYTES,
+        MonCaptureLimit::MonLimitMaxMetadataBytes => limits::MAX_METADATA_BYTES,
+        MonCaptureLimit::MonLimitTipReserveBytes => limits::TIP_RESERVE_BYTES,
+        MonCaptureLimit::MonLimitMaxClockMaps => limits::MAX_CLOCK_MAPS,
+        MonCaptureLimit::MonLimitMaxPendingBytes => limits::MAX_PENDING_BYTES,
+        MonCaptureLimit::MonLimitMaxPendingNanoseconds => limits::MAX_PENDING_NANOSECONDS,
+        MonCaptureLimit::MonLimitMaxPendingPackets => u64::from(limits::MAX_PENDING_PACKETS),
+        MonCaptureLimit::MonLimitAcquisitionTimeoutNanoseconds => {
+            limits::ACQUISITION_TIMEOUT_NANOSECONDS
+        }
+        MonCaptureLimit::MonLimitRetryNanoseconds => limits::RETRY_NANOSECONDS,
+        MonCaptureLimit::MonLimitMaxStoragePendingBytes => limits::MAX_STORAGE_PENDING_BYTES,
+        MonCaptureLimit::MonLimitMaxStoragePendingNanoseconds => {
+            limits::MAX_STORAGE_PENDING_NANOSECONDS
+        }
+        MonCaptureLimit::MonLimitMaxStoragePendingJobs => {
+            u64::from(limits::MAX_STORAGE_PENDING_JOBS)
+        }
+        MonCaptureLimit::MonLimitMaxSilenceNanoseconds => limits::MAX_SILENCE_NANOSECONDS,
+        MonCaptureLimit::MonLimitInputStallNanoseconds => limits::INPUT_STALL_NANOSECONDS,
+        MonCaptureLimit::MonLimitMixLatencyNanoseconds => limits::MIX_LATENCY_NANOSECONDS,
+        MonCaptureLimit::MonLimitPlayingOverrideNanoseconds => limits::PLAYING_OVERRIDE_NANOSECONDS,
+        MonCaptureLimit::MonLimitPcmTimeoutNanoseconds => limits::PCM_TIMEOUT_NANOSECONDS,
+        MonCaptureLimit::MonLimitCheckpointFrames => limits::CHECKPOINT_FRAMES,
+        MonCaptureLimit::MonLimitMaxLevelLineBytes => limits::MAX_LEVEL_LINE_BYTES,
+        MonCaptureLimit::MonLimitQuietRangeNanoseconds => limits::QUIET_RANGE_NANOSECONDS,
+        MonCaptureLimit::MonLimitQuietMeasurementNanoseconds => {
+            limits::QUIET_MEASUREMENT_NANOSECONDS
+        }
+        MonCaptureLimit::MonLimitWaveformBinMilliseconds => WAVEFORM_BIN_MILLISECONDS,
+        MonCaptureLimit::MonLimitWaveformBins => WAVEFORM_BINS as u64,
     }
 }
 #[no_mangle]
@@ -1013,6 +1049,42 @@ mod tests {
     ) -> bool {
         (*(context as *mut Vec<i16>)).extend_from_slice(std::slice::from_raw_parts(pcm, count));
         true
+    }
+
+    // 名前を付ける前の番号と値。録音ヘルパーは同じ値で動き続ける。
+    #[test]
+    fn every_named_limit_keeps_its_number_and_value() {
+        use MonCaptureLimit::*;
+        let limits = [
+            (MonLimitMaxSegments, 32_768),
+            (MonLimitMaxEntryBytes, 65 * 1024),
+            (MonLimitMaxMetadataBytes, 32 * 1024 * 1024),
+            (MonLimitTipReserveBytes, 1024),
+            (MonLimitMaxClockMaps, 65_536),
+            (MonLimitMaxPendingBytes, 16 * 1024 * 1024),
+            (MonLimitMaxPendingNanoseconds, 20_000_000_000),
+            (MonLimitMaxPendingPackets, 4096),
+            (MonLimitAcquisitionTimeoutNanoseconds, 5_000_000_000),
+            (MonLimitRetryNanoseconds, 1_000_000_000),
+            (MonLimitMaxStoragePendingBytes, 16 * 1024 * 1024),
+            (MonLimitMaxStoragePendingNanoseconds, 120_000_000_000),
+            (MonLimitMaxStoragePendingJobs, 4096),
+            (MonLimitMaxSilenceNanoseconds, 16_000_000_000),
+            (MonLimitInputStallNanoseconds, 750_000_000),
+            (MonLimitMixLatencyNanoseconds, 250_000_000),
+            (MonLimitPlayingOverrideNanoseconds, 5_000_000_000),
+            (MonLimitPcmTimeoutNanoseconds, 3_000_000_000),
+            (MonLimitCheckpointFrames, 64_000),
+            (MonLimitMaxLevelLineBytes, 16 * 1024),
+            (MonLimitQuietRangeNanoseconds, 1_000_000_000),
+            (MonLimitQuietMeasurementNanoseconds, 500_000_000),
+            (MonLimitWaveformBinMilliseconds, 250),
+            (MonLimitWaveformBins, 120),
+        ];
+        for (index, (key, value)) in limits.into_iter().enumerate() {
+            assert_eq!(key as usize, index + 1);
+            assert_eq!(mon_capture_limit(key), value, "{}", index + 1);
+        }
     }
 
     #[test]

@@ -380,69 +380,6 @@ fn windows_resampled_packets_cross_wav_checkpoint_without_reversing_or_losing_pc
     );
 }
 #[test]
-#[ignore = "requires the isolated, completed all-model QA root"]
-fn windows_real_model_body_deletion_keeps_history_and_other_packages() {
-    let root = PathBuf::from(std::env::var_os("MON_WINDOWS_INTEGRATION_ROOT").unwrap())
-        .canonicalize()
-        .unwrap();
-    assert!(root.ends_with("windows-parity/model-validation"));
-    let state: serde_json::Value =
-        serde_json::from_slice(&fs::read(root.join("model-state.json")).unwrap()).unwrap();
-    let id = state["windows-reazonspeech-k2-v2-int8-fp32"]["package"]
-        .as_str()
-        .unwrap();
-    let other = state["windows-sensevoice-small-2024-07-17-int8"]["package"]
-        .as_str()
-        .unwrap();
-    let storage = Storage::open_with_models(root.join("data"), root.join("models")).unwrap();
-    let catalog = storage.list_model_placements().unwrap();
-    let entry = catalog.iter().find(|entry| entry.package_id == id).unwrap();
-    let controller = crate::analysis_worker::AnalysisController::default();
-    let lease = controller
-        .begin_model_deletion(false, false, &|| false)
-        .unwrap();
-    let mut deletion = crate::storage::deletion::models::operations::Prepared::fresh(
-        &storage,
-        &root.join("models"),
-        id,
-        &entry.review_hash,
-        &lease,
-        &|| false,
-    )
-    .unwrap();
-    let preview = deletion.preview();
-    assert!(preview.execute_allowed, "{:?}", preview.resume_reason);
-    assert!(deletion
-        .execute(
-            &storage,
-            &lease,
-            &preview.confirmation_id,
-            false,
-            &|| true,
-            &|_| {}
-        )
-        .is_err());
-    assert!(root.join("models").join(id).is_dir());
-    let receipt = deletion
-        .execute(
-            &storage,
-            &lease,
-            &preview.confirmation_id,
-            false,
-            &|| false,
-            &|_| {},
-        )
-        .unwrap();
-    assert!(receipt.body_deleted);
-    assert!(receipt.history_retained);
-    assert!(root.join("models").join(other).is_dir());
-    assert!(storage
-        .list_model_placements()
-        .unwrap()
-        .iter()
-        .any(|entry| entry.package_id == id));
-}
-#[test]
 #[ignore = "requires SHA-verified real model assets in MON_WINDOWS_PARITY_ASSETS"]
 fn windows_real_speaker_embedding_cpu_and_resident_reuse() {
     use crate::local_engine::Fingerprint;
@@ -1082,7 +1019,7 @@ fn windows_capture_stop_restores_current_audio_without_capture_history() {
     assert!(levels.latest().is_ok());
     let mut status =
         crate::input_status::StatusReader::pin(&output.canonicalize().unwrap()).unwrap();
-    assert!(status.read(&session.id, Some("main")).unwrap().connected());
+    assert!(status.telemetry(&session.id).unwrap().connected());
     store.mark_recording_started(&session.id).unwrap();
     // Exercise the live IPC polling path too, including a Windows reader that
     // briefly prevents replacement of the exact file from the reported failure.
@@ -1099,7 +1036,7 @@ fn windows_capture_stop_restores_current_audio_without_capture_history() {
     let observing = Instant::now();
     while observing.elapsed() < Duration::from_millis(900) {
         levels.latest().unwrap();
-        assert!(status.read(&session.id, Some("main")).unwrap().connected());
+        assert!(status.telemetry(&session.id).unwrap().connected());
         std::thread::sleep(Duration::from_millis(25));
     }
     release.join().unwrap();
@@ -1185,11 +1122,14 @@ fn windows_capture_stop_restores_current_audio_without_capture_history() {
         mon_storage::test_support::database::recording_session_id(&destination, restored_meeting);
     assert_ne!(restored_session, session.id);
     // Portable restore does not synthesize local input diagnostics.
-    assert!(destination
-        .closed_input_recordings(None)
-        .unwrap()
-        .0
-        .is_empty());
+    assert!(!destination
+        .root()
+        .join("meetings")
+        .join(restored_meeting)
+        .join("audio")
+        .join(&restored_session)
+        .join("input-events.json")
+        .exists());
     assert_eq!(
         fs::read(output.join("capture-clock.json")).unwrap(),
         diagnostic_bytes,

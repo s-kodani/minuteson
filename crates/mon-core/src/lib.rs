@@ -1,4 +1,5 @@
 //! Product policy shared by desktop and native capture adapters.
+pub mod cancellation;
 pub mod capture;
 pub mod char_times;
 pub mod hash;

@@ -698,6 +698,10 @@ const POINTS: [&str; 6] = [
     "commit",
 ];
 
+/// 全てのファイルを1回で記録する確定の、直前と直後。
+#[cfg(test)]
+const BATCH_POINTS: [&str; 2] = ["listed", "recorded"];
+
 #[test]
 fn restore_moves_the_extracted_audio_instead_of_writing_it_again() {
     let f = fixture();
@@ -727,8 +731,19 @@ fn restore_moves_the_extracted_audio_instead_of_writing_it_again() {
 
 #[test]
 fn restore_stopped_around_the_move_leaves_nothing_and_can_retry() {
-    for (point, cancel) in POINTS
-        .into_iter()
+    stopped_restore_leaves_nothing_and_can_retry(&POINTS);
+}
+
+#[test]
+fn restore_stopped_around_the_ownership_batch_leaves_nothing_and_can_retry() {
+    stopped_restore_leaves_nothing_and_can_retry(&BATCH_POINTS);
+}
+
+#[cfg(test)]
+fn stopped_restore_leaves_nothing_and_can_retry(points: &[&'static str]) {
+    for (point, cancel) in points
+        .iter()
+        .copied()
         .flat_map(|point| [(point, false), (point, true)])
     {
         let f = fixture();
@@ -843,56 +858,118 @@ fn restore_move_crash_child() {
 #[test]
 fn restore_crashed_around_the_move_is_removed_at_the_next_start() {
     for point in POINTS {
-        let Fixture {
+        crashed_restore_is_removed_at_the_next_start(point);
+    }
+}
+
+#[test]
+fn restore_crashed_around_the_ownership_batch_is_removed_at_the_next_start() {
+    for point in BATCH_POINTS {
+        crashed_restore_is_removed_at_the_next_start(point);
+    }
+}
+
+/// 復元を `point` で異常終了させて開き直す。
+#[cfg(test)]
+fn reopen_after_a_crash(
+    point: &str,
+) -> (
+    Fixture,
+    std::collections::BTreeMap<PathBuf, Option<Vec<u8>>>,
+) {
+    let f = fixture();
+    let root = f.target.root.clone();
+    let rows = portable_rows(&f.target.connection.lock().unwrap());
+    let files = meeting_files(&root);
+    let Fixture {
+        source,
+        target,
+        output,
+        target_root,
+    } = f;
+    drop(target);
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "storage::backup::publication::tests::restore_move_crash_child",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("MON_RESTORE_CRASH_ROOT", target_root.path())
+        .env(
+            "MON_RESTORE_CRASH_ARCHIVE",
+            output.path().join("source.monbackup"),
+        )
+        .env("MON_RESTORE_CRASH_POINT", point)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&child.stdout);
+    assert!(
+        !child.status.success() && stdout.contains("MON_RESTORE_CRASHING"),
+        "{point}: {stdout} {}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+    let target = Storage::open(target_root.path().into()).unwrap();
+    assert_eq!(
+        portable_rows(&target.connection.lock().unwrap()),
+        rows,
+        "{point}"
+    );
+    let leftovers: Vec<_> = std::fs::read_dir(&root)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .filter(|name| name.to_string_lossy().starts_with(".mon-stage-"))
+        .collect();
+    assert!(leftovers.is_empty(), "{point}: {leftovers:?}");
+    (
+        Fixture {
             source,
             target,
             output,
             target_root,
-        } = fixture();
-        let portable_rows = |db: &Connection| {
-            portable::TABLES
-                .iter()
-                .map(|table| dump(db, table))
-                .collect::<Vec<_>>()
-        };
-        let rows = portable_rows(&target.connection.lock().unwrap());
-        let root = target.root.clone();
-        let files = meeting_files(&root);
-        drop(target);
-        drop(source);
-        let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "storage::backup::publication::tests::restore_move_crash_child",
-                "--nocapture",
-                "--test-threads=1",
-            ])
-            .env("MON_RESTORE_CRASH_ROOT", target_root.path())
-            .env(
-                "MON_RESTORE_CRASH_ARCHIVE",
-                output.path().join("source.monbackup"),
-            )
-            .env("MON_RESTORE_CRASH_POINT", point)
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&child.stdout);
-        assert!(
-            !child.status.success() && stdout.contains("MON_RESTORE_CRASHING"),
-            "{point}: {stdout} {}",
-            String::from_utf8_lossy(&child.stderr)
-        );
-        let reopened = Storage::open(target_root.path().into()).unwrap();
-        assert_eq!(
-            portable_rows(&reopened.connection.lock().unwrap()),
-            rows,
-            "{point}"
-        );
-        assert_eq!(meeting_files(&root), files, "{point}");
-        let leftovers: Vec<_> = std::fs::read_dir(&root)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name())
-            .filter(|name| name.to_string_lossy().starts_with(".mon-stage-"))
-            .collect();
-        assert!(leftovers.is_empty(), "{point}: {leftovers:?}");
-    }
+        },
+        files,
+    )
+}
+
+#[cfg(test)]
+fn portable_rows(db: &Connection) -> Vec<Vec<Vec<Value>>> {
+    portable::TABLES
+        .iter()
+        .map(|table| dump(db, table))
+        .collect()
+}
+
+#[cfg(test)]
+fn crashed_restore_is_removed_at_the_next_start(point: &str) {
+    let (reopened, files) = reopen_after_a_crash(point);
+    assert_eq!(meeting_files(&reopened.target.root), files, "{point}");
+}
+
+/// フォルダーの実体は作るまで決まらない。作ってから記録するまでに異常終了したときだけ、
+/// 空のフォルダーが1つ、確かめられないものとして残る。
+#[test]
+fn restore_crashed_before_recording_a_new_folder_keeps_only_that_empty_folder() {
+    let (reopened, mut files) = reopen_after_a_crash("created");
+    let after = meeting_files(&reopened.target.root);
+    let added: Vec<_> = after
+        .iter()
+        .filter(|(path, _)| !files.contains_key(*path))
+        .map(|(path, contents)| (path.clone(), contents.clone()))
+        .collect();
+    assert!(matches!(added.as_slice(), [(_, None)]), "{added:?}");
+    files.extend(added);
+    assert_eq!(after, files);
+    let state: String = reopened
+        .target
+        .connection
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT state FROM maintenance_operations WHERE kind='restore_addition'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(state, "attention");
 }

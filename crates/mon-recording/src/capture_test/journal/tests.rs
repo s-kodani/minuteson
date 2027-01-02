@@ -977,3 +977,52 @@ fn journal_lease_helper() {
     wait_until(|| fixture.join("helper-stop").exists());
     drop(lease);
 }
+
+// 片付けの済んだ行が上限まで溜まった、以前の版の台帳でもテストを始められる。
+#[test]
+fn a_ledger_full_of_collected_runs_still_starts_tests_and_reopens() {
+    let parent = tempfile::tempdir().unwrap();
+    let first = request();
+    {
+        let registry = Registry::open(parent.path()).unwrap();
+        let area = registry.allocate(first.clone()).unwrap();
+        let quiet = area.quiet().unwrap();
+        remove_empty(&area, &quiet);
+        registry
+            .with_db(|db| {
+                db.execute_batch(
+                    "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<5000)
+                     INSERT INTO runs SELECT printf('run-%05d',i),'proof','hash','removed' FROM n",
+                )
+                .map_err(|e| e.to_string())
+            })
+            .unwrap();
+    }
+    let registry = Registry::open(parent.path()).unwrap();
+    let area = registry.allocate(request()).unwrap();
+    // 片付けの済んでいないテストがある間は拒む。
+    assert!(registry.allocate(request()).is_err());
+    let quiet = area.quiet().unwrap();
+    remove_empty(&area, &quiet);
+    drop(quiet);
+    drop(area);
+    // 台帳から消えた開始IDも、占有ファイルが残るので使い直せない。
+    let id = first.run_id.clone();
+    let rows = |id: String| {
+        registry
+            .with_db(|db| {
+                db.query_row("SELECT count(*) FROM runs WHERE id=?1", [id], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .map_err(|e| e.to_string())
+            })
+            .unwrap()
+    };
+    assert_eq!(rows(id.clone()), 0);
+    assert!(registry.allocate(first).is_err());
+    assert_eq!(rows(id), 0);
+    drop(registry);
+    let registry = Registry::open(parent.path()).unwrap();
+    assert!(registry.pending().unwrap().is_empty());
+    registry.allocate(request()).unwrap();
+}

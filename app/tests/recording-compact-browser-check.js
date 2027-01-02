@@ -92,7 +92,6 @@ async (page, _capturePath, detailUI) => {
   await page.evaluate(()=>{
     const f=window.closeFixture;
     f.refreshInputLevels=true;f.refreshWrites=true;f.refreshInputStatus=true;
-    f.queueState={lanes:{microphone:[],system:[]},closed:{},loss:{microphone:0,system:0}};
     const owner=f.recording.sessionId;
     f.inputLevels={schemaVersion:2,ownerId:owner,revision:1,reportAgeMs:0,microphone:{state:'measured',windowFrames:1024,ageMs:0,rms:0.25,peak:0.5},system:{state:'measured',windowFrames:1024,ageMs:0,rms:0.125,peak:0.25},waveform:null};
     f.writes={schemaVersion:1,ownerId:owner,revision:1,microphone:{state:'written',frames:480,ageMs:0},system:{state:'written',frames:480,ageMs:0}};

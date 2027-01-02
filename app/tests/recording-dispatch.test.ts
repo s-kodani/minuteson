@@ -10,9 +10,6 @@ test("capture polling and stopping dispatch lock waits and file reads off the na
     get_capture_test_levels: "capture_test/commands.rs",
     get_capture_test_snapshot: "capture_test/commands.rs",
     cancel_capture_test: "capture_test/commands.rs",
-    receive_recording_input_notice: "input_status/commands.rs",
-    render_recording_input_notice: "input_status/commands.rs",
-    close_recording_input_notice: "input_status/commands.rs",
   };
   for(const [name, file] of Object.entries(commandSources)) {
     const source=readFileSync(new URL("../src-tauri/src/"+file,import.meta.url),"utf8");
@@ -20,7 +17,7 @@ test("capture polling and stopping dispatch lock waits and file reads off the na
     assert.ok(body,`${name} must be async`);
     assert.match(body,/spawn_blocking|command::blocking\(/);
     // The registry is the only window check; no command body repeats it.
-    assert.deepEqual(commandRoles(name), file === "recorder/commands.rs" ? ["main","recorder"] : file === "input_status/commands.rs" ? ["main","recorder"] : ["main"], name);
+    assert.deepEqual(commandRoles(name), file === "recorder/commands.rs" ? ["main","recorder"] : ["main"], name);
   }
   const confirmation=readFileSync(new URL("../src-tauri/src/recording_confirmation_window.rs",import.meta.url),"utf8");
   assert.match(confirmation,/pub async fn decide_recording_confirmation/);

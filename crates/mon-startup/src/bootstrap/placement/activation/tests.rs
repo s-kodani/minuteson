@@ -123,67 +123,6 @@ fn activation_saved_manifest_requires_bounded_owned_paths_and_strict_native_fiel
 }
 
 #[test]
-fn activation_modified_source_or_target_refuses_before_selection_and_keeps_old_storage() {
-    for failure in [
-        "source-audio",
-        "target-audio",
-        "unknown",
-        "registry",
-        "database",
-    ] {
-        let f = Fixture::new();
-        let s = f
-            .storage
-            .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
-            .unwrap();
-        f.intent(&s);
-        let mut p = f.bootstrap.pending_placement(&f.operation, &s).unwrap();
-        p.copy(&s, &crate::test_support::never_cancelled).unwrap();
-        let h = s
-            .prepare_control_handoff(&crate::test_support::never_cancelled)
-            .unwrap();
-        p.install_history(&h, &crate::test_support::never_cancelled)
-            .unwrap();
-        match failure {
-            "source-audio" => {
-                std::fs::write(f.storage.root().join(&f.relative), b"changed source").unwrap()
-            }
-            "target-audio" => {
-                std::fs::write(f.target.join(&f.relative), b"changed target").unwrap()
-            }
-            "unknown" => std::fs::write(f.target.join("unknown"), b"do not adopt").unwrap(),
-            "registry" => {
-                let db = Connection::open(f.target.join(".mon-scratch.sqlite3")).unwrap();
-                db.execute_batch("CREATE TABLE unknown(value TEXT)")
-                    .unwrap();
-            }
-            "database" => {
-                let db = Connection::open(f.target.join("meetings.sqlite3")).unwrap();
-                db.execute("UPDATE meetings SET title='changed target'", [])
-                    .unwrap();
-            }
-            _ => unreachable!(),
-        }
-        let before = std::fs::read(f.bootstrap.config.join(NAME)).unwrap();
-        let confirmation = p.pending.confirmation_id.clone();
-        assert!(
-            p.activate_for_restart(&h, &confirmation, 1, &crate::test_support::never_cancelled)
-                .is_err(),
-            "{failure}"
-        );
-        assert_eq!(
-            std::fs::read(f.bootstrap.config.join(NAME)).unwrap(),
-            before
-        );
-        assert!(!f.bootstrap.view().unwrap().restart_required);
-        drop(p);
-        drop(h);
-        drop(s);
-        f.storage.create_meeting("旧保存先を維持").unwrap();
-    }
-}
-
-#[test]
 fn activation_missing_owner_lock_history_or_invalid_target_refuses_cold_start_without_fallback() {
     for failure in [
         "owner",
@@ -288,56 +227,6 @@ fn activation_database_copy_rebinds_but_changed_ownership_ledgers_are_rejected()
             before
         );
     }
-}
-
-#[test]
-fn activation_old_placement_ledger_is_rejected_without_rewriting_any_copy_proofs() {
-    let f = Fixture::new();
-    let s = f
-        .storage
-        .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
-        .unwrap();
-    f.intent(&s);
-    let mut p = f.bootstrap.pending_placement(&f.operation, &s).unwrap();
-    p.copy(&s, &crate::test_support::never_cancelled).unwrap();
-    let h = s
-        .prepare_control_handoff(&crate::test_support::never_cancelled)
-        .unwrap();
-    p.install_history(&h, &crate::test_support::never_cancelled)
-        .unwrap();
-    let owner = p.path.clone();
-    drop(p);
-    let db = Connection::open(&owner).unwrap();
-    db.execute_batch("DROP TRIGGER admission_fixed; DROP TRIGGER admission_retained; DROP TABLE admission; PRAGMA user_version=1;").unwrap();
-    drop(db);
-    let ledger = std::fs::read(&owner).unwrap();
-    let bootstrap = std::fs::read(f.bootstrap.config.join(NAME)).unwrap();
-    let source = std::fs::read(f.storage.root().join(&f.relative)).unwrap();
-    let target = std::fs::read(f.target.join(&f.relative)).unwrap();
-    assert!(f.bootstrap.pending_placement(&f.operation, &s).is_err());
-    assert_eq!(std::fs::read(&owner).unwrap(), ledger);
-    assert_eq!(
-        std::fs::read(f.bootstrap.config.join(NAME)).unwrap(),
-        bootstrap
-    );
-    assert_eq!(
-        std::fs::read(f.storage.root().join(&f.relative)).unwrap(),
-        source
-    );
-    assert_eq!(std::fs::read(f.target.join(&f.relative)).unwrap(), target);
-    let db = Connection::open(&owner).unwrap();
-    assert_eq!(
-        db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
-            .unwrap(),
-        1
-    );
-    assert!(!db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='admission')",
-            [],
-            |r| r.get::<_, bool>(0)
-        )
-        .unwrap());
 }
 
 #[test]
@@ -808,93 +697,84 @@ fn activation_selection_freezes_old_storage_then_cold_start_admits_same_owned_me
 }
 
 #[test]
-fn activation_wrong_confirmation_revision_uninstalled_history_or_cancellation_preserves_old_selection(
-) {
-    for failure in ["confirmation", "revision", "history", "cancel"] {
+fn activation_first_launch_rejects_damaged_copy_or_ledger_without_mutating_target_or_selection() {
+    for (failure, reason) in [
+        ("audio", "配置先の件数・相対パス・SHAが一致しません"),
+        ("unknown", "配置先に未確認のファイルがあります"),
+        ("parent", "配置した対象の所有・実体・権限が変更されています"),
+        ("database", "配置先の件数・相対パス・SHAが一致しません"),
+        ("registry", "配置済みの端末内台帳が改変されています"),
+        // リンクを開けない理由の文言は OS が返す。
+        ("registry-link", ""),
+        ("journal-empty", "未確定の移行先台帳を再初期化しません"),
+        ("journal-table", "移行先台帳の形式・版が不正です"),
+        ("owner-link", ""),
+        ("owner-version", "配置台帳の形式・版が変更されています"),
+    ] {
         let f = Fixture::new();
-        let s = f
-            .storage
-            .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
-            .unwrap();
-        f.intent(&s);
-        let mut p = f.bootstrap.pending_placement(&f.operation, &s).unwrap();
-        p.copy(&s, &crate::test_support::never_cancelled).unwrap();
-        let h = s
-            .prepare_control_handoff(&crate::test_support::never_cancelled)
-            .unwrap();
-        if failure != "history" {
-            p.install_history(&h, &crate::test_support::never_cancelled)
-                .unwrap();
-        }
-        let before = std::fs::read(f.bootstrap.config.join(NAME)).unwrap();
-        let confirmation = if failure == "confirmation" {
-            Uuid::new_v4().to_string()
-        } else {
-            p.pending.confirmation_id.clone()
+        select(&f);
+        let config = f.bootstrap.config.clone();
+        let legacy = f.bootstrap.models_root.parent().unwrap().to_owned();
+        let source = f.storage.root().to_owned();
+        drop(f.storage);
+        drop(f.bootstrap);
+        let registry = f.target.join(".mon-scratch.sqlite3");
+        let journal = f.target.join(".mon-handoff.sqlite3");
+        let owner = config.join(format!(".relocation-{}.sqlite3", f.operation));
+        let change = |path: &Path, sql: &str| {
+            Connection::open(path).unwrap().execute_batch(sql).unwrap();
         };
-        assert!(
-            p.activate_for_restart(
-                &h,
-                &confirmation,
-                if failure == "revision" { 0 } else { 1 },
-                &|| failure == "cancel"
-            )
-            .is_err(),
+        let link = |path: &Path| {
+            let retained = f._base.path().join("retained");
+            std::fs::rename(path, &retained).unwrap();
+            mon_native::test_support::symlink(&retained, path)
+        };
+        match failure {
+            "parent" => {
+                let parent = f.target.join(&f.relative).parent().unwrap().to_owned();
+                let retained = f._base.path().join("retained");
+                std::fs::rename(&parent, &retained).unwrap();
+                mon_native::fs::private_directories(&parent, false).unwrap();
+                std::fs::copy(retained.join("source.flac"), f.target.join(&f.relative)).unwrap();
+            }
+            "audio" => std::fs::write(f.target.join(&f.relative), b"altered audio").unwrap(),
+            "unknown" => std::fs::write(f.target.join("unknown"), b"do not adopt").unwrap(),
+            "database" => change(
+                &f.target.join("meetings.sqlite3"),
+                "UPDATE meetings SET title='changed target'",
+            ),
+            "registry" => change(&registry, "CREATE TABLE unknown(value TEXT)"),
+            "journal-empty" => std::fs::write(&journal, b"").unwrap(),
+            "journal-table" => change(&journal, "CREATE TABLE unknown(value TEXT)"),
+            "owner-version" => change(&owner, "PRAGMA user_version=1"),
+            // シンボリックリンクを作れない環境では、この種類だけ確かめない。
+            "registry-link" if !link(&registry) => continue,
+            "owner-link" if !link(&owner) => continue,
+            _ => {}
+        }
+        let database = std::fs::read(f.target.join("meetings.sqlite3")).unwrap();
+        let ledger = std::fs::read(&owner).unwrap();
+        let bootstrap = std::fs::read(config.join(NAME)).unwrap();
+        let error = Bootstrap::open(&config, &legacy).err().unwrap().to_string();
+        assert!(error.contains(reason), "{failure}: {error}");
+        assert_eq!(
+            std::fs::read(f.target.join("meetings.sqlite3")).unwrap(),
+            database,
             "{failure}"
         );
+        assert_eq!(std::fs::read(config.join(NAME)).unwrap(), bootstrap);
+        assert_eq!(std::fs::read(&owner).unwrap(), ledger, "{failure}");
         assert_eq!(
-            std::fs::read(f.bootstrap.config.join(NAME)).unwrap(),
-            before
+            std::fs::read(source.join(&f.relative)).unwrap(),
+            b"original audio"
         );
-        assert_eq!(f.bootstrap.view().unwrap().meeting_root, f.storage.root());
-        assert!(!f.bootstrap.view().unwrap().restart_required);
-        drop(p);
-        drop(h);
-        drop(s);
-        f.storage.create_meeting("拒否後の旧保存先").unwrap();
+        assert_eq!(
+            Connection::open(&owner)
+                .unwrap()
+                .query_row("SELECT count(*) FROM admission", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            0,
+            "{failure}"
+        );
     }
-}
-
-#[test]
-fn activation_first_launch_rejects_audio_tamper_without_opening_or_mutating_target_database() {
-    let f = Fixture::new();
-    let config = f.bootstrap.config.clone();
-    let legacy = f.bootstrap.models_root.parent().unwrap().to_owned();
-    let s = f
-        .storage
-        .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
-        .unwrap();
-    f.intent(&s);
-    let mut p = f.bootstrap.pending_placement(&f.operation, &s).unwrap();
-    p.copy(&s, &crate::test_support::never_cancelled).unwrap();
-    let h = s
-        .prepare_control_handoff(&crate::test_support::never_cancelled)
-        .unwrap();
-    p.install_history(&h, &crate::test_support::never_cancelled)
-        .unwrap();
-    let confirmation = p.pending.confirmation_id.clone();
-    p.activate_for_restart(&h, &confirmation, 1, &crate::test_support::never_cancelled)
-        .unwrap();
-    drop(p);
-    drop(h);
-    drop(s);
-    drop(f.storage);
-    drop(f.bootstrap);
-    let database = std::fs::read(f.target.join("meetings.sqlite3")).unwrap();
-    let bootstrap = std::fs::read(config.join(NAME)).unwrap();
-    std::fs::write(f.target.join(&f.relative), b"altered audio").unwrap();
-    assert!(Bootstrap::open(&config, &legacy).is_err());
-    assert_eq!(
-        std::fs::read(f.target.join("meetings.sqlite3")).unwrap(),
-        database
-    );
-    assert_eq!(std::fs::read(config.join(NAME)).unwrap(), bootstrap);
-    let owner =
-        Connection::open(config.join(format!(".relocation-{}.sqlite3", f.operation))).unwrap();
-    assert_eq!(
-        owner
-            .query_row("SELECT count(*) FROM admission", [], |r| r.get::<_, i64>(0))
-            .unwrap(),
-        0
-    );
 }

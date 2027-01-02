@@ -247,6 +247,14 @@ class NativeCiTests(unittest.TestCase):
                     self.run_native(suite=mode)
                 self.assertEqual(self.commands("run"), [])
 
+    def test_a_rule_for_a_test_that_is_not_in_the_sources_never_runs(self):
+        suites = native.suites_module()
+        rules = [*suites.heavy_rules(), {"name": "module::no_such_test", "reason": "renamed"}]
+        with patch.object(suites, "heavy_rules", return_value=rules), self.cargo(), \
+                self.assertRaisesRegex(ValueError, "not in the sources: module::no_such_test"):
+            self.run_native(suite="quick")
+        self.assertEqual(self.commands("run"), [])
+
     def test_a_missing_or_duplicated_package_library_never_runs(self):
         def drop(listing):
             del listing["rust-suites"]["mon-storage"]

@@ -160,11 +160,6 @@ use import_controller::commands::{
     cancel_audio_import, get_audio_import, select_audio_import, start_audio_import,
 };
 use import_controller::ImportController;
-use input_status::commands::{
-    acknowledge_archived_recording_input_notice, close_recording_input_notice,
-    get_archived_recording_input_notice_rows, get_archived_recording_input_notices,
-    receive_recording_input_notice, render_recording_input_notice,
-};
 use model_application::commands::{
     apply_model_profile_application, get_model_profiles, preview_model_profile_application,
 };
@@ -267,7 +262,6 @@ pub fn run() {
         .manage(recording_windows::RecordingWindows::default())
         .manage(RecorderController::default())
         .manage(recorder_panel::PanelVisibility::default())
-        .manage(input_status::archived::ArchivedInputs::default())
         .manage(capture_test::CaptureTests::default())
         .manage(StopDecisionStore::default())
         .manage(recorder_operation_notices::Notices::default())

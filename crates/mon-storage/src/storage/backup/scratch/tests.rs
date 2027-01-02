@@ -528,3 +528,86 @@ fn scratch_changed_private_directory_permissions_hold_the_tree_for_attention() {
     assert!(path.join("owned").exists());
     assert_eq!(state(storage.scratch.as_ref().unwrap(), &id), "attention");
 }
+
+#[test]
+fn scratch_cleanup_crash_child() {
+    let Some(root) = std::env::var_os("MON_SCRATCH_CLEANUP_ROOT") else {
+        return;
+    };
+    let point = std::env::var("MON_SCRATCH_CLEANUP_POINT").unwrap();
+    let storage = Storage::open(PathBuf::from(root)).unwrap();
+    let stage = storage.backup_stage().unwrap();
+    directories(&stage.path().join("assets")).unwrap();
+    for name in ["one", "assets/two", "assets/three"] {
+        private_file(&stage.path().join(name))
+            .unwrap()
+            .write_all(b"scratch")
+            .unwrap();
+    }
+    // 保存先へ移したファイルは、台帳に残ったまま作業領域から無くなる。
+    std::fs::rename(
+        stage.path().join("assets/three"),
+        storage.root.join("moved-out"),
+    )
+    .unwrap();
+    println!("MON_SCRATCH_AREA={}", stage.owner.as_ref().unwrap().1);
+    let _guard = publication::fault::set(move |at| {
+        if at == point {
+            println!("MON_SCRATCH_CRASHING");
+            std::io::stdout().flush().unwrap();
+            std::process::abort();
+        }
+        Ok(())
+    });
+    drop(stage);
+    panic!("the injected crash did not happen");
+}
+
+/// 消してから、消した記録をまとめて書くまでの間に異常終了する。
+#[test]
+fn scratch_crashed_between_removal_and_its_record_finishes_at_the_next_start() {
+    for point in ["unlinked", "synced"] {
+        let (root, storage) = fixture();
+        drop(storage);
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "storage::backup::scratch::tests::scratch_cleanup_crash_child",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("MON_SCRATCH_CLEANUP_ROOT", root.path())
+            .env("MON_SCRATCH_CLEANUP_POINT", point)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            !child.status.success() && stdout.contains("MON_SCRATCH_CRASHING"),
+            "{point}: {stdout}"
+        );
+        let id = stdout
+            .lines()
+            .find_map(|line| line.split_once("MON_SCRATCH_AREA=").map(|(_, id)| id))
+            .unwrap();
+        let reopened = Storage::open(root.path().into()).unwrap();
+        let registry = reopened.scratch.as_ref().unwrap();
+        assert_eq!(state(registry, id), "recovered", "{point}");
+        let unmarked: i64 = registry
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM entries WHERE area=?1 AND removed=0",
+                params![id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(unmarked, 0, "{point}");
+        assert!(!reopened.root.join(format!(".mon-stage-{id}")).exists());
+        // 移した先は作業領域の外なので、片付けで消さない。
+        assert_eq!(
+            std::fs::read(reopened.root.join("moved-out")).unwrap(),
+            b"scratch"
+        );
+    }
+}

@@ -3,19 +3,11 @@
   "heavy": [
     {
       "prefix": "bootstrap::placement::history::tests::",
-      "reason": "Native database/control-history handoff, repeated moves and SIGKILL recovery across full copied roots."
-    },
-    {
-      "name": "bootstrap::placement::tests::placement_sigkill_reopen_preserves_old_data_and_resumes_only_journal_owned_copy",
-      "reason": "Child-process SIGKILL checkpoints during full native placement."
+      "reason": "Opening copied roots with their installed control history, and a repeated move of such a root."
     },
     {
       "prefix": "storage::backup::relocation::tests::",
-      "reason": "Full native database/image copies, source substitution and crash/seal matrix; basic portable format roundtrips remain in quick."
-    },
-    {
-      "prefix": "storage::backup::relocation::control::tests::",
-      "reason": "Native control-journal handoff, ownership substitutions and crash checkpoint matrix."
+      "reason": "Full native database/image copies and the placed-image damage matrix; basic portable format roundtrips remain in quick."
     },
     {
       "prefix": "storage::backup::scratch::history::tests::",
@@ -326,24 +318,8 @@
       "reason": "Copies a pending cleanup through native Bootstrap placement/activation and cold reopens, then checks repeated moves or substituted inode refusal. Basic completed-audio cleanup remains quick."
     },
     {
-      "name": "bootstrap::placement::tests::placement_target_and_control_links_or_replacements_are_not_adopted",
-      "reason": "Native full-root copy recovery or repeated target/control/owner substitution combinations; the basic native placement preservation test stays quick."
-    },
-    {
-      "name": "bootstrap::placement::tests::placement_owned_partial_file_replacement_or_links_refuse_before_payload_write",
-      "reason": "Native full-root copy recovery or repeated target/control/owner substitution combinations; the basic native placement preservation test stays quick."
-    },
-    {
       "name": "bootstrap::placement::tests::placement_runtime_and_reopen_refuse_changed_control_shape_or_identity",
-      "reason": "Native full-root copy recovery or repeated target/control/owner substitution combinations; the basic native placement preservation test stays quick."
-    },
-    {
-      "name": "bootstrap::placement::tests::placement_source_database_substitution_keeps_write_stop_after_failed_copy_is_dropped",
-      "reason": "Native full-root copy recovery or repeated target/control/owner substitution combinations; the basic native placement preservation test stays quick."
-    },
-    {
-      "name": "bootstrap::placement::tests::placement_restart_reopens_owned_partial_copy_and_preserves_current_old_root",
-      "reason": "Native full-root copy recovery or repeated target/control/owner substitution combinations; the basic native placement preservation test stays quick."
+      "reason": "Repeated ledger and lock substitutions on a native placement."
     },
     {
       "name": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_model_removal_tests::model_deletion_body_full_256_object_limit_does_not_double_count_staged_missing_originals",
@@ -396,10 +372,6 @@
     {
       "name": "storage_integration_tests::hosted_admission::storage_integration_tests_retained_backup_deleted_audio_tests::deleted_audio_reappeared_body_link_or_parent_is_never_silently_omitted",
       "reason": "Brought to Windows by #296; 4.7 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
-    },
-    {
-      "name": "bootstrap::move_recovery::tests::pending_review_changed_copied_bytes_and_control_file_are_never_overwritten",
-      "reason": "Brought to Windows by #296; 4.3 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
     },
     {
       "name": "data_controller::audio_deletion_tests::audio_controller_remaining_availability_reappearance_and_unsafe_links",
@@ -708,10 +680,6 @@
     {
       "name": "storage_integration_tests::retained::model_profiles::portable::portable_model_catalog_rejects_unknown_fields_hash_roles_missing_packages_duplicate_heads_and_invalid_numeric_conditions",
       "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 6.1 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
-    },
-    {
-      "name": "storage_integration_tests::diarization::current_playback_rejects_changed_speaker_segments",
-      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 5.9 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
     },
     {
       "name": "storage_integration_tests::analysis_flow::flow_plan_is_immutable_hashed_and_job_scope_is_guarded",

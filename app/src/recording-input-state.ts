@@ -5,7 +5,6 @@ export type NoticeDelivery={sequence:number;generation:number;leaseAgeMs:number|
 export type InputNotice={id:string;input:InputKind;target:"main"|"recorder";kind:"interrupted"|"recovered";interruptions:number;recipientId:string|null;delivery:NoticeDelivery};
 export type NoticeLoss={microphone:number;system:number};
 export type InputStatus={schemaVersion:4;ownerId:string;revision:number;reportAgeMs:number;microphone:MicrophoneStatus;system:MicrophoneStatus|null;notices:InputNotice[];noticeLoss:NoticeLoss};
-export type InputNoticeReceipt={schemaVersion:2;ownerId:string;noticeId:string;target:"main"|"recorder";recipientId:string;delivery:NoticeDelivery};
 /** 状態の更新がこの時間（ms）途切れたときだけ、画面は「状態の更新を確認できません」にする。ネイティブの `FRESH_MS` と同じ値。 */
 export const INPUT_FRESH_MS=5000;
 export type VisibleInput={state:"unknown"|"stale"}|MicrophoneStatus;
@@ -31,15 +30,6 @@ function checkedDelivery(value:unknown,notice:InputNotice):NoticeDelivery{
     status.interruptions!==notice.interruptions||(notice.kind==="recovered"?status.state!=="connected":!["disconnected","unavailable"].includes(status.state)))throw Error("通知の履歴・受付世代または表示確認が不正です。");
   return {...d,status} as NoticeDelivery;
 }
-/** An actual past event, without a current-input projection or report age. */
-export function checkedHistoricalInputNotice(value:unknown,expectedOwner:string):InputNotice {
-  const n=record(value,["id","input","target","kind","interruptions","recipientId","delivery"]);
-  if(!owner(expectedOwner)||(n.input!=="microphone"&&n.input!=="system")||n.target!=="main"||
-    (n.kind!=="interrupted"&&n.kind!=="recovered")||!integer(n.interruptions,1)||
-    n.id!==`${expectedOwner}:${n.input}:${n.interruptions}:${n.kind}`||!(n.recipientId===null||owner(n.recipientId)))throw Error("保存後通知のイベントまたは所有が不正です。");
-  const delivery=checkedDelivery(n.delivery,n as InputNotice);
-  return {...n,delivery:{...delivery,status:{...delivery.status}}} as InputNotice;
-}
 export function checkedInputStatus(v:unknown,expectedOwner:string):InputStatus{
   const r=record(v,["schemaVersion","ownerId","revision","reportAgeMs","microphone","system","notices","noticeLoss"]);
   if(r.schemaVersion!==4||!owner(r.ownerId)||r.ownerId!==expectedOwner||!integer(r.revision,1)||!integer(r.reportAgeMs))throw Error("入力状態の対象または版が不正です。");
@@ -58,18 +48,11 @@ export function checkedInputStatus(v:unknown,expectedOwner:string):InputStatus{
   const loss=record(r.noticeLoss,["microphone","system"]);if(!integer(loss.microphone)||!integer(loss.system)||Number(loss.microphone)>microphone.interruptions*2||Number(loss.system)>(system?.interruptions??0)*2)throw Error("通知履歴の保持範囲が不正です。");
   return {schemaVersion:4,ownerId:r.ownerId as string,revision:r.revision as number,reportAgeMs:r.reportAgeMs as number,microphone,system,notices,noticeLoss:loss as NoticeLoss};
 }
-export function checkedInputNoticeReceipt(value:unknown,expectedOwner:string,noticeId:string,target:"main"|"recorder",expected:InputNotice):InputNoticeReceipt{
-  const r=record(value,["schemaVersion","ownerId","noticeId","target","recipientId","delivery"]);
-  if(r.schemaVersion!==2||!owner(r.ownerId)||r.ownerId!==expectedOwner||r.noticeId!==noticeId||r.target!==target||!owner(r.recipientId))throw Error("入力通知の受付結果が一致しません。");
-  const d=checkedDelivery(r.delivery,{...expected,recipientId:r.recipientId as string});if(d.sequence!==expected.delivery.sequence||d.generation!==expected.delivery.generation||!sameInput(d.status,expected.delivery.status))throw Error("通知受付の固定履歴が一致しません。");r.delivery=d;
-  return r as InputNoticeReceipt;
-}
 function backwards(m:MicrophoneStatus,old:MicrophoneStatus){return m.sourceEpoch<old.sourceEpoch||m.interruptions<old.interruptions||old.state==="stopped"&&!sameInput(m,old)||m.state==="connected"&&(["disconnected","unavailable"].includes(old.state)||m.interruptions>old.interruptions)&&m.sourceEpoch<=old.sourceEpoch;}
 export class RecordingInputSession{
   private owner:string|null=null;private snapshot:InputStatus|null=null;private at=0;private age=0;private firstAt=0;private firstAge=0;private lastRead=0;private invalid=false;
   private floors=new Map<InputKind,InputNotice>();
   reset(value:string|null){if(value!==null&&!owner(value))throw Error("入力状態の録音IDが不正です。");this.owner=value;this.snapshot=null;this.at=0;this.age=0;this.firstAt=0;this.firstAge=0;this.lastRead=0;this.invalid=false;this.floors.clear();}
-  loss():NoticeLoss{return this.snapshot?.noticeLoss??{microphone:0,system:0};}
   accept(value:unknown,at:number){
     if(!this.owner||this.invalid||!time(at)||at<this.at)throw Error("入力状態の時計または対象が不正です。");
     const next=checkedInputStatus(value,this.owner),prior=this.snapshot;

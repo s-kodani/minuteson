@@ -47,8 +47,6 @@ const LIMIT: u64 = 32 * 1024;
 
 mod direct_move;
 #[cfg(any(test, feature = "test-support"))]
-pub mod move_recovery;
-#[cfg(any(test, feature = "test-support"))]
 pub mod movement;
 #[cfg(all(target_os = "macos", any(test, feature = "test-support")))]
 pub mod native_fixture;
@@ -248,15 +246,6 @@ pub struct View {
     pub origin: String,
     pub recovery: Option<recovery::RecoveryView>,
     pub salvage_available: bool,
-    #[cfg(any(test, feature = "test-support"))]
-    #[serde(skip)]
-    pub pending_operation_id: Option<String>,
-    #[cfg(any(test, feature = "test-support"))]
-    #[serde(skip)]
-    pub pending_target: Option<PathBuf>,
-    #[cfg(any(test, feature = "test-support"))]
-    #[serde(skip)]
-    pub kept_moves: Vec<move_recovery::KeptMove>,
 }
 pub struct Bootstrap {
     directory: File,
@@ -791,12 +780,6 @@ impl Bootstrap {
             .into(),
             recovery: r.recovery.as_ref().map(|r| r.view(&self.config)),
             salvage_available: r.salvage.is_some(),
-            #[cfg(any(test, feature = "test-support"))]
-            pending_operation_id: r.pending_move.as_ref().map(|p| p.operation_id.clone()),
-            #[cfg(any(test, feature = "test-support"))]
-            pending_target: r.pending_move.as_ref().map(|p| p.target.clone()),
-            #[cfg(any(test, feature = "test-support"))]
-            kept_moves: self.kept_moves(r)?,
         })
     }
     // Internal intent lifecycle for relocation. No command accepts these paths;
@@ -876,46 +859,6 @@ impl Bootstrap {
         drop(state);
         self.view()
     }
-    #[allow(dead_code)]
-    #[cfg(any(test, feature = "test-support"))]
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn cancel_move(&self, operation: &str) -> Result<View, String> {
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| "起動設定ロックを取得できません")?;
-        self.guard(&state)?;
-        let mut r = state
-            .loaded
-            .as_ref()
-            .ok_or("起動設定が未確定です")?
-            .record
-            .clone();
-        r.current.verify()?;
-        if r.pending_move
-            .as_ref()
-            .is_none_or(|p| p.operation_id != operation)
-        {
-            return Err("取消対象の保存先移動が一致しません".into());
-        }
-        match crate::native_fs::symlink_metadata(
-            self.config.join(format!(".relocation-{operation}.sqlite3")),
-        ) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.to_string()),
-            Ok(_) => {
-                return Err(
-                    "配置台帳がある移動は、途中コピーの保持・解決を確認するまで記録を消せません"
-                        .into(),
-                );
-            }
-        }
-        r.pending_move = None;
-        r.revision = r.revision.checked_add(1).ok_or("起動設定の版が上限です")?;
-        self.write(&mut state, r)?;
-        drop(state);
-        self.view()
-    }
 }
 
 #[cfg(any(target_os = "macos", windows))]
@@ -975,61 +918,6 @@ mod tests;
 mod windows_tests {
     use super::*;
     #[test]
-    fn windows_parity_legacy_pending_copy_can_be_reviewed_and_kept_after_restart() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
-        let app_data = root.join("data");
-        let config = root.join("config");
-        let target = root.join("target");
-        crate::native_fs::private_directories(&target, false).unwrap();
-        let bootstrap = Bootstrap::open(&config, &app_data).unwrap();
-        let storage = bootstrap.open_storage().unwrap();
-        let meeting = storage.create_meeting("旧方式の移動").unwrap();
-        let operation = Uuid::new_v4().to_string();
-        {
-            let snapshot = storage.prepare_relocation_snapshot(&|| false).unwrap();
-            bootstrap
-                .begin_move(
-                    &operation,
-                    &Uuid::new_v4().to_string(),
-                    &target,
-                    snapshot.manifest_hash(),
-                    0,
-                )
-                .unwrap();
-            let mut placement = bootstrap.pending_placement(&operation, &snapshot).unwrap();
-            assert!(placement
-                .copy(&snapshot, &|| target.join("meetings.sqlite3").exists())
-                .is_err());
-        }
-        let original_copy = std::fs::read(target.join("meetings.sqlite3")).unwrap();
-        drop(storage);
-        drop(bootstrap);
-
-        let bootstrap = Bootstrap::open(&config, &app_data).unwrap();
-        let storage = bootstrap.open_storage().unwrap();
-        assert!(storage.get_meeting(&meeting.id).unwrap().is_some());
-        assert_eq!(
-            bootstrap.view().unwrap().pending_operation_id.as_deref(),
-            Some(operation.as_str())
-        );
-        let pending = bootstrap
-            .prepare_pending_move(&storage, &|| false, &|_| {})
-            .unwrap();
-        let review = pending.preview();
-        assert!(review.pending);
-        let kept = pending
-            .keep(&bootstrap, &storage, &review.confirmation_id, &|| false)
-            .unwrap();
-        assert!(kept.retained);
-        assert_eq!(
-            std::fs::read(target.join("meetings.sqlite3")).unwrap(),
-            original_copy
-        );
-        assert_eq!(bootstrap.view().unwrap().meeting_root, storage.root());
-        storage.create_meeting("旧保存先で編集").unwrap();
-    }
-    #[test]
     fn windows_parity_bootstrap_keeps_the_existing_windows_database() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
@@ -1086,79 +974,6 @@ mod windows_tests {
         let storage = selection.open_storage().unwrap();
         assert!(storage.get_meeting(&meeting.id).unwrap().is_some());
         assert!(app_data.join("meetings.sqlite3").is_file());
-    }
-
-    #[test]
-    fn windows_parity_move_resumes_owned_copy_after_reopen() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
-        let config = root.join("config");
-        let data = root.join("data");
-        let target = root.join("target");
-        crate::native_fs::private_directories(&target, false).unwrap();
-
-        let bootstrap = Bootstrap::open(&config, &data).unwrap();
-        let storage = bootstrap.open_storage().unwrap();
-        let meeting = storage.create_meeting("途中までコピーする会議").unwrap();
-        let operation = Uuid::new_v4().to_string();
-        {
-            let snapshot = storage.prepare_relocation_snapshot(&|| false).unwrap();
-            bootstrap
-                .begin_move(
-                    &operation,
-                    &Uuid::new_v4().to_string(),
-                    &target,
-                    snapshot.manifest_hash(),
-                    0,
-                )
-                .unwrap();
-            let mut placement = bootstrap.pending_placement(&operation, &snapshot).unwrap();
-            placement.copy(&snapshot, &|| false).unwrap();
-        }
-        assert!(target.join("meetings.sqlite3").is_file());
-        assert_eq!(bootstrap.view().unwrap().meeting_root, storage.root());
-        drop(storage);
-        drop(bootstrap);
-
-        let bootstrap = Bootstrap::open(&config, &data).unwrap();
-        let storage = bootstrap.open_storage().unwrap();
-        assert!(storage.get_meeting(&meeting.id).unwrap().is_some());
-        let review = bootstrap
-            .prepare_pending_move(&storage, &|| false, &|_| {})
-            .unwrap();
-        let resumed = review.preview();
-        assert_eq!(resumed.operation_id, operation);
-        assert!(resumed.resume_allowed, "{:?}", resumed.resume_reason);
-        let updates = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let captured = updates.clone();
-        let observation = crate::operation_observation::Scope::enter("data", move |progress| {
-            captured.borrow_mut().push(progress);
-        });
-        let receipt = review
-            .resume(
-                &bootstrap,
-                &storage,
-                &resumed.confirmation_id,
-                &|| false,
-                &|_| {},
-            )
-            .unwrap();
-        drop(observation);
-        assert!(updates.borrow().iter().any(|progress| {
-            progress.stage == "relocation_copy"
-                && progress.completed > 0
-                && progress.total == Some(progress.completed)
-        }));
-        assert_eq!(receipt.destination, target);
-        assert!(receipt.restart_required);
-        drop(storage);
-        drop(bootstrap);
-
-        let bootstrap = Bootstrap::open(&config, &data).unwrap();
-        let storage = bootstrap.open_storage().unwrap();
-        assert_eq!(storage.root(), receipt.destination);
-        assert!(storage.get_meeting(&meeting.id).unwrap().is_some());
-        assert!(data.join("meetings.sqlite3").is_file());
     }
 }
 

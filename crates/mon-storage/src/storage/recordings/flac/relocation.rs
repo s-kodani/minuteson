@@ -207,20 +207,6 @@ fn source_identity(snapshot: &NativeSnapshot<'_>, path: &str) -> Result<Identity
 
 #[cfg(any(test, feature = "test-support"))]
 impl Source {
-    // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
-    #[allow(dead_code)]
-    #[cfg(any(test, feature = "test-support"))]
-    pub(in crate::storage) fn capture(
-        storage: &Storage,
-        snapshot: &NativeSnapshot<'_>,
-        cancelled: &impl Fn() -> bool,
-    ) -> Result<Option<Self>, String> {
-        let verified = snapshot.verify_history_input(cancelled)?;
-        let history = Self::capture_verified(storage, &verified, cancelled)?;
-        snapshot.verify_history_input(cancelled)?;
-        Ok(history)
-    }
-
     pub(in crate::storage) fn capture_verified(
         storage: &Storage,
         verified: &crate::storage::backup::relocation::VerifiedHistoryInput<'_, '_>,

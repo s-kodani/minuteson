@@ -732,10 +732,10 @@ fn compound_deletion_after_row_commit_cancel_retains_partial_state_and_finishes_
 }
 #[test]
 fn compound_deletion_refuses_changed_database_scope_and_recreated_file_tree_before_rows() {
-    for change in ["scope", "files"] {
+    for change in ["title", "draft", "provenance", "files"] {
         let f = Fixture::new();
         let mut r = f.begin();
-        if change == "scope" {
+        if change != "files" {
             let mut db = f.f.storage.connection.lock().unwrap();
             let writer = super::super::fence::write_completion(
                 &f.f.storage,
@@ -745,21 +745,26 @@ fn compound_deletion_refuses_changed_database_scope_and_recreated_file_tree_befo
             )
             .unwrap();
             let conn = writer.connection();
-            conn.execute(
-                "UPDATE meetings SET title='KEEP CHANGED' WHERE id=?1",
-                params![f.f.meeting],
-            )
-            .unwrap();
+            let sql = match change {
+                "title" => "UPDATE meetings SET title='KEEP CHANGED' WHERE id=?1",
+                "draft" => "UPDATE working_drafts SET payload_json='{\"changed\":true}' WHERE meeting_id=?1",
+                "provenance" => "INSERT INTO restore_provenance VALUES('new',?1,'meeting',?1,'archive','','new-source','new-batch',2)",
+                _ => unreachable!(),
+            };
+            assert_eq!(conn.execute(sql, params![f.f.meeting]).unwrap(), 1);
         } else {
             std::fs::create_dir_all(f.file.parent().unwrap()).unwrap();
             std::fs::write(&f.file, b"KEEP RECREATED").unwrap();
         }
-        assert!(run(
-            &f.f.storage,
-            &mut r,
-            &crate::storage::test_support::never_cancelled
-        )
-        .is_err());
+        assert!(
+            run(
+                &f.f.storage,
+                &mut r,
+                &crate::storage::test_support::never_cancelled
+            )
+            .is_err(),
+            "{change}"
+        );
         assert!(f.f.storage.get_meeting(&f.f.meeting).unwrap().is_some());
         assert_eq!(r.progress.database_phase, Phase::RowsPending);
     }

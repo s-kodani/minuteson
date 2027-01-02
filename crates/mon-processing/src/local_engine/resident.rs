@@ -559,9 +559,10 @@ impl Run {
                 return Err(mon_models::engine::resident::MISSING_RUNTIME.into());
             };
             job.snapshot.accepts(kind)?;
+            // The worker receives only the native engine's arguments, never its
+            // program or the guardian arguments that macOS puts first.
             let args = launch
-                .command
-                .get_args()
+                .engine_args()
                 .map(|arg| {
                     arg.to_str()
                         .filter(|value| !value.contains('\0'))
@@ -569,10 +570,6 @@ impl Run {
                         .ok_or("推論引数がUTF-8ではないかNULを含みます".to_owned())
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            // OwnedCommand prepends guardian arguments on macOS. Forward only
-            // the native engine's arguments, never its program or guard entry.
-            #[cfg(target_os = "macos")]
-            let args = args.into_iter().skip(5).collect();
             #[cfg(windows)]
             let selected = {
                 use mon_models::engine::resident::GpuChoice;

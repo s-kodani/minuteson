@@ -900,7 +900,7 @@ pub(super) fn verify(
     }
     let track = |name: &'static str, t: Track| -> Result<TrackProof, String> {
         if cancelled() {
-            return Err("テストの音声検証を取り消しました".into());
+            return Err(mon_core::cancellation::CAPTURE_TEST_CHECK.into());
         }
         let rate = t.sample_rate.ok_or("テストの音声形式がありません")?;
         if !rate.is_finite()

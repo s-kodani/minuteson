@@ -6,6 +6,10 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 pub(super) const RECORD_LIMIT: usize = 16 * 1024;
 pub(super) const DATABASE_LIMIT: u64 = 16 * 1024 * 1024;
+/// 台帳に持つ行の上限。台帳のファイルが `DATABASE_LIMIT` を超えると開けなくなるので、行を増やし続けない。
+const RUN_LIMIT: i64 = 4096;
+/// 上限に達したときに残す、新しい行の数。上限より小さくして、片付けを毎回は行わない。
+const RUNS_KEPT: i64 = 2048;
 pub(super) type Schema = Vec<(String, String, String)>;
 
 /// OS ごとに違う文言。トリガーの中止文言は台帳に保存され、開くときに照合するので変えない。
@@ -203,19 +207,45 @@ pub(super) fn validate_request(request: &Request) -> Result<(), String> {
     }
     Ok(())
 }
-/// 新しい所有を作る前の確認。未完のテストがなく、ID が未使用で、記録が上限未満であること。
-pub(super) fn require_admissible(db: &Connection, run_id: &str) -> Result<(), String> {
-    let blocked: bool = db
+/// 新しい所有を作る前の確認。未完のテストがなく、ID が未使用であること。行が上限に達していれば、
+/// 片付けの済んだ古い行を消してから受け付ける。
+pub(super) fn admit(db: &Connection, run_id: &str) -> Result<(), String> {
+    let (blocked, count): (bool, i64) = db
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM runs WHERE id=?1 OR state='allocated') OR (SELECT count(*) FROM runs)>=4096",
+            "SELECT EXISTS(SELECT 1 FROM runs WHERE id=?1 OR state='allocated'),(SELECT count(*) FROM runs)",
             [run_id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .map_err(|e| e.to_string())?;
     if blocked {
         return Err("以前のテストの所有が残っているか、開始IDは受付済みです".into());
     }
+    if count >= RUN_LIMIT {
+        retire_removed(db)?;
+    }
     Ok(())
+}
+/// 片付けの済んだ古い行だけを消す。行の削除を止めるトリガーは、同じトランザクションの中で外して
+/// 同じ定義で作り直すので、台帳の形式は変わらず、以前の版でも開ける。途中で失敗すれば元に戻る。
+/// 消した ID の再使用は、消さずに残る占有ファイル（`lease-<ID>`）の新規作成が失敗して拒まれる。
+fn retire_removed(db: &Connection) -> Result<(), String> {
+    let expected = expected_schema()?;
+    let (_, _, trigger) = expected
+        .iter()
+        .find(|(_, name, _)| name == "runs_retained")
+        .ok_or(WORDING.missing)?;
+    let change = db.unchecked_transaction().map_err(|e| e.to_string())?;
+    change
+        .execute_batch(&format!(
+            "DROP TRIGGER runs_retained;
+             DELETE FROM runs WHERE state='removed' AND rowid NOT IN (SELECT rowid FROM runs ORDER BY rowid DESC LIMIT {RUNS_KEPT});
+             {trigger};"
+        ))
+        .map_err(|e| e.to_string())?;
+    if schema(&change)? != expected {
+        return Err(WORDING.changed.into());
+    }
+    change.commit().map_err(|e| e.to_string())
 }
 /// 所有を `allocated` で記録する。
 pub(super) fn insert<I: Serialize>(db: &Connection, record: &mut Pending<I>) -> Result<(), String> {
@@ -321,6 +351,53 @@ CREATE TRIGGER runs_retained BEFORE DELETE ON runs BEGIN SELECT RAISE(ABORT,'cap
             assert_eq!(current.len(), 6);
             assert_eq!(current, stored(before));
         }
+    }
+    fn ledger(removed: i64) -> Connection {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(&create_sql()).unwrap();
+        db.execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?1)
+             INSERT INTO runs SELECT printf('run-%05d',i),'proof','hash','removed' FROM n",
+            [removed],
+        )
+        .unwrap();
+        db
+    }
+    fn runs(db: &Connection) -> (i64, String) {
+        db.query_row("SELECT count(*),min(id) FROM runs", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap()
+    }
+    #[test]
+    fn a_full_ledger_retires_only_old_removed_runs_and_keeps_its_format() {
+        let below = ledger(RUN_LIMIT - 1);
+        admit(&below, "new").unwrap();
+        assert_eq!(runs(&below), (RUN_LIMIT - 1, "run-00001".into()));
+
+        for count in [RUN_LIMIT, RUN_LIMIT + 1000] {
+            let db = ledger(count);
+            admit(&db, "new").unwrap();
+            assert_eq!(
+                runs(&db),
+                (RUNS_KEPT, format!("run-{:05}", count - RUNS_KEPT + 1))
+            );
+            assert_eq!(schema(&db).unwrap(), expected_schema().unwrap());
+            // 片付けの後も、行の削除は今までどおり止まる。
+            assert!(db.execute("DELETE FROM runs", []).is_err());
+        }
+    }
+    #[test]
+    fn a_full_ledger_still_refuses_an_unfinished_test_and_a_used_id() {
+        let db = ledger(RUN_LIMIT);
+        assert!(admit(&db, "run-00001").is_err());
+        db.execute(
+            "INSERT INTO runs VALUES('left','proof','hash','allocated')",
+            [],
+        )
+        .unwrap();
+        assert!(admit(&db, "new").is_err());
+        assert_eq!(runs(&db).0, RUN_LIMIT + 1);
     }
     #[test]
     fn a_saved_record_keeps_its_field_order_and_digest() {

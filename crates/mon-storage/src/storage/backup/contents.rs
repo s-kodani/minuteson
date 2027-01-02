@@ -161,7 +161,6 @@ pub(in crate::storage) fn verify_meeting_wav(
 impl Contents {
     pub(super) fn capture(
         db: &mut Connection,
-        stage: &Path,
         deleted: &deleted_audio::Native,
         cancelled: &impl Fn() -> bool,
     ) -> Result<(Self, Vec<StagedAsset>), String> {
@@ -235,10 +234,6 @@ impl Contents {
                 size: bytes.len() as i64,
                 hash: mon_core::hash::sha256_hex(bytes),
             };
-            let key = id();
-            let path = stage.join("assets").join(&key);
-            private_file(&path)?.write_all(bytes).map_err(err)?;
-            crate::native_fs::sync_file(&path)?;
             manifests.push(StagedAsset {
                 asset: FileAsset {
                     id: manifest.id.clone(),
@@ -249,8 +244,8 @@ impl Contents {
                     content_hash: manifest.hash.clone(),
                     state: "ready".into(),
                 },
-                key,
-                path,
+                key: id(),
+                source: AssetSource::Manifest,
             });
             let speakers: BTreeSet<_> = transcript
                 .as_ref()
@@ -903,10 +898,8 @@ mod tests {
         let stage = tempfile::tempdir().unwrap();
         let storage = Storage::open(root.path().into()).unwrap();
         archive::tests::meeting(&storage, "reserved-riff-audio");
-        std::fs::create_dir(stage.path().join("assets")).unwrap();
         let (mut contents, _) = Contents::capture(
             &mut storage.connection.lock().unwrap(),
-            stage.path(),
             &deleted_audio::Native::empty(),
             &|| false,
         )
@@ -950,10 +943,8 @@ mod tests {
         let stage = tempfile::tempdir().unwrap();
         let storage = Storage::open(root.path().into()).unwrap();
         archive::tests::meeting(&storage, "rf64-audio");
-        std::fs::create_dir(stage.path().join("assets")).unwrap();
         let (mut contents, _) = Contents::capture(
             &mut storage.connection.lock().unwrap(),
-            stage.path(),
             &deleted_audio::Native::empty(),
             &|| false,
         )

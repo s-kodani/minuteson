@@ -250,28 +250,13 @@ pub fn decode(
     platform_decoder()
 }
 
-const IMPORT_CANCELLED: &str = "音声取り込みを中断しました";
-
 /// These errors originate at explicit cancellation checkpoints. The cancel
 /// flag alone cannot distinguish them from a concurrent I/O or cleanup error.
-pub fn is_cancellation_error(error: &str) -> bool {
-    matches!(
-        error,
-        IMPORT_CANCELLED
-            | "解析停止の待機を取り消しました"
-            | "ファイル照合を中断しました"
-            | "音声ファイルの照合を中断しました"
-            | "録音音声の照合を中断しました"
-            | "FLAC音声処理を中断しました"
-            | "取り込み保存の検証を停止しました"
-            | "取り込み形式の移行を停止しました"
-            | "取り込み回復の検証を停止しました"
-    )
-}
+pub use mon_core::cancellation::is_import as is_cancellation_error;
 
 pub fn check_cancelled(cancelled: &impl Fn() -> bool) -> Result<(), String> {
     if cancelled() {
-        Err(IMPORT_CANCELLED.into())
+        Err(mon_core::cancellation::IMPORT.into())
     } else {
         Ok(())
     }

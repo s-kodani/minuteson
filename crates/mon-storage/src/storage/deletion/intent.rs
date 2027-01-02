@@ -256,6 +256,7 @@ impl Intent {
         self.require_directory_scope()?;
         self.validate_observation_format(db)
     }
+    #[cfg(any(test, not(feature = "test-support")))]
     fn require_directory_scope(&self) -> Result<(), String> {
         if !self.file_header.directory_scope() {
             return Err("会議の削除記録は現行のフォルダー確認形式が必要です".into());

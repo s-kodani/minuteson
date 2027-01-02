@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
+/// 処理に固定する設定。保存と読み取りの両方でこの型を使う。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Parameters {
@@ -34,6 +35,8 @@ struct Parameters {
     capacity: Capacity,
     prompt_budget: usize,
     plan: plan::Plan,
+    // 保存するときは、`Storage`が照合と同じ取引の中でこの項目を足す。
+    #[serde(skip_serializing)]
     markdown_target: GenerationTarget,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -488,17 +491,23 @@ fn enqueue_with_selection(
     } else {
         None
     };
+    let markdown_target = target.clone();
     storage.enqueue_markdown_minutes_job_with_prompts(
         request,
         profile,
         target,
         |input, db, saved| {
-            let (prompt_version, prompt_snapshot) = if let Some(saved) = saved {
+            let saved = saved
+                .map(|value| serde_json::from_value::<Parameters>(value.clone()))
+                .transpose()
+                .map_err(|e| e.to_string())?;
+            let (prompt_version, prompt_snapshot) = if let Some(saved) = &saved {
                 (
-                    serde_json::from_value(saved["promptVersion"].clone())
-                        .map_err(|e| e.to_string())?,
-                    serde_json::from_value::<PromptSnapshot>(saved["promptSnapshot"].clone())
-                        .map_err(|e| e.to_string())?,
+                    saved.prompt_version,
+                    saved
+                        .prompt_snapshot
+                        .clone()
+                        .ok_or("保存した議事録生成に作成用プロンプトがありません")?,
                 )
             } else {
                 let settings = crate::storage::minutes_prompt_preferences::load(db)?;
@@ -509,11 +518,10 @@ fn enqueue_with_selection(
                 };
                 (version, snapshot)
             };
-            let capacity = match saved {
-                Some(saved) => serde_json::from_value::<Capacity>(saved["capacity"].clone())
-                    .map_err(|e| e.to_string())?,
-                None => capacity.clone(),
-            };
+            let capacity = saved
+                .as_ref()
+                .map_or(&capacity, |saved| &saved.capacity)
+                .clone();
             let extract_system = &prompt_snapshot.preferences.extract_prompt;
             let merge_system = &prompt_snapshot.preferences.merge_prompt;
             let limit = plan_limit_for(&capacity, &engine, prompt_budget, prompt_version)?;
@@ -526,24 +534,17 @@ fn enqueue_with_selection(
                         .into(),
                 );
             }
-            let optimization = match saved {
-                Some(saved) => saved
-                    .get("optimization")
-                    .cloned()
-                    .map(serde_json::from_value)
-                    .transpose()
-                    .map_err(|e| e.to_string())?,
+            let optimization = match &saved {
+                Some(saved) => saved.optimization.clone(),
                 None => selected_optimization.clone(),
             };
             let plan = if optimization
                 .as_ref()
                 .is_some_and(|policy| policy.token_packing)
             {
-                if let Some(saved) = saved {
-                    let plan =
-                        serde_json::from_value(saved["plan"].clone()).map_err(|e| e.to_string())?;
-                    plan::validate_coverage(input, &plan)?;
-                    plan
+                if let Some(saved) = &saved {
+                    plan::validate_coverage(input, &saved.plan)?;
+                    saved.plan.clone()
                 } else {
                     let (hash, plan) = prepared_token_plan
                         .as_ref()
@@ -560,35 +561,24 @@ fn enqueue_with_selection(
                 plan::build_with_system(input, limit, prompt_version, extract_system)?
             };
             let total = plan.nodes.len() as i64;
-            let mut parameters = serde_json::json!({
-                "schemaVersion": crate::current_formats::MINUTES,
-                "promptVersion": prompt_version,
-                "engine": engine,
-                "capacity": capacity,
-                "promptBudget": prompt_budget,
-                "plan": plan,
-                "optimizationVersion": crate::current_formats::OPTIMIZATION,
-                "promptSnapshot": prompt_snapshot,
-            });
-            let resident_runtime = match saved {
-                Some(saved) => saved.get("residentRuntime").cloned(),
-                None => new_runtime
-                    .as_ref()
-                    .map(serde_json::to_value)
-                    .transpose()
-                    .map_err(|e| e.to_string())?,
+            let parameters = Parameters {
+                optimization_version: Some(crate::current_formats::OPTIMIZATION),
+                optimization,
+                resident_runtime: match saved {
+                    Some(saved) => saved.resident_runtime,
+                    None => new_runtime,
+                },
+                schema_version: crate::current_formats::MINUTES,
+                prompt_version,
+                acceleration_policy,
+                prompt_snapshot: Some(prompt_snapshot),
+                engine,
+                capacity,
+                prompt_budget,
+                plan,
+                markdown_target,
             };
-            if let Some(optimization) = optimization {
-                parameters["optimization"] =
-                    serde_json::to_value(optimization).map_err(|e| e.to_string())?;
-            }
-            if let Some(runtime) = resident_runtime {
-                parameters["residentRuntime"] = runtime;
-            }
-            if let Some(policy) = acceleration_policy {
-                parameters["accelerationPolicy"] =
-                    serde_json::to_value(policy).map_err(|e| e.to_string())?;
-            }
+            let parameters = serde_json::to_value(parameters).map_err(|e| e.to_string())?;
             Ok((parameters, Some(total)))
         },
     )
@@ -1573,6 +1563,115 @@ mod citation_replay_tests {
                 schema_version: 1,
                 expected: None,
             },
+        }
+    }
+
+    #[test]
+    fn saved_settings_keep_their_json_and_the_same_operation_returns_the_job() {
+        for acceleration in [None, Some(super::super::acceleration::Policy::AutoMetalV2)] {
+            let root = tempfile::tempdir().unwrap();
+            let storage = Storage::open(root.path().into()).unwrap();
+            let request = crate::test_support::markdown::request(&storage, false);
+            let model = root.path().join("model.gguf");
+            std::fs::write(&model, b"synthetic GGUF").unwrap();
+            let engine = super::super::llama::LlamaConfig {
+                executable: None,
+                model: Fingerprint::capture(&model, &|| false).unwrap(),
+                threads: 1,
+                context_tokens: 8192,
+                prediction_tokens: 2048,
+                gpu_layers: 0,
+                seed: 1,
+            };
+            let enqueue = || {
+                enqueue_with_capacity(
+                    &storage,
+                    request.clone(),
+                    engine.clone(),
+                    Capacity::synthetic(&engine, 32768, 8192),
+                    "standard",
+                    2400,
+                    None,
+                    markdown::PromptVersion::CustomPromptsV5,
+                    acceleration,
+                )
+                .unwrap()
+            };
+            let job = enqueue();
+            let (spec, _) = storage.fixed_job_input(&job.id).unwrap();
+            let prompts = freeze_prompts(
+                &storage.minutes_prompt_preferences().unwrap(),
+                markdown::PromptVersion::CustomPromptsV5,
+            );
+            // 型から保存する前の版が書いたJSON。環境で変わる値（パス・ワーカー名）と
+            // 長い指示文だけを埋め込む。
+            let mut expected = json!({
+                "capacity": {
+                    "allocation": "modelAdaptive",
+                    "maxContextTokens": 32768,
+                    "maxInputTokens": 32768,
+                    "maxOutputTokens": 8192,
+                    "modelSha256": "946d4cc7e9d313ff9dd991e32edcb08d8f7e47f1d2b85fda5a0291962faa86cf",
+                    "templateReserveTokens": 512,
+                    "tokenizer": "utf8_byte_bpe",
+                },
+                "engine": {
+                    "contextTokens": 8192,
+                    "gpuLayers": 0,
+                    "model": {
+                        "path": engine.model.path.to_str().unwrap(),
+                        "sha256": "946d4cc7e9d313ff9dd991e32edcb08d8f7e47f1d2b85fda5a0291962faa86cf",
+                        "size": 14,
+                    },
+                    "predictionTokens": 2048,
+                    "seed": 1,
+                    "threads": 1,
+                },
+                "markdownTarget": {"expected": null, "schemaVersion": 1},
+                "optimizationVersion": 1,
+                "plan": {"nodes": [{
+                    "slices": [{"endByte": 27, "firstByte": 0, "utteranceIndex": 0}],
+                    "type": "extract",
+                }]},
+                "promptBudget": 2400,
+                "promptSnapshot": {
+                    "preferences": {
+                        "extractPrompt": prompts.extract_prompt,
+                        "mergePrompt": prompts.merge_prompt,
+                        "schemaVersion": 1,
+                    },
+                    "settingsLockVersion": 0,
+                },
+                "promptVersion": "customPromptsV5",
+                "residentRuntime": {
+                    "bytes": 34,
+                    "engine": "llama",
+                    "name": crate::local_engine::resident::WorkerEngine::Llama.binary_name(),
+                    "protocol": 1,
+                    "sha256": "7d013f442cb0b1adacb5e78d3b9d41edb6895e73ee4f9a28f2e388904e8ac484",
+                },
+                "schemaVersion": 9,
+            });
+            if acceleration.is_some() {
+                expected["accelerationPolicy"] = json!("autoMetalV2");
+            }
+            // 保存した処理のハッシュは文字列から求めるので、文字列で比べる。
+            assert_eq!(
+                spec.parameters["generation"].to_string(),
+                expected.to_string()
+            );
+            // 条件がそろうときだけ保存する項目も、読み取った内容のまま書き戻す。
+            expected["optimization"] = json!({
+                "version": 2,
+                "tokenPacking": true,
+                "prefixReuse": false,
+                "evidenceHash": "a".repeat(64),
+            });
+            let typed: Parameters = serde_json::from_value(expected.clone()).unwrap();
+            expected.as_object_mut().unwrap().remove("markdownTarget");
+            assert_eq!(serde_json::to_value(typed).unwrap(), expected);
+            // 応答を失った登録は、同じ操作IDで同じ処理を返す。
+            assert_eq!(enqueue().id, job.id);
         }
     }
 

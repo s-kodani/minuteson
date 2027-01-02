@@ -19,15 +19,18 @@ import { deletionAvailability, deletionReviewReason, permitsDeletionRecovery } f
 import { runBulk, type BulkRunResult, type BulkTarget } from "./bulk-deletion";
 import { audioBulkSpec } from "./bulk-deletion-specs";
 
-export function useAudioDeletion({ operation, locked, withSavedEdits, onDeleted, onProtectionChange, availability }: {
+export function useAudioDeletion({ operation, locked, withSavedEdits, onDeleted, reload, onProtectionChange, availability }: {
   operation: DataOperation; locked: boolean;
   availability: ReturnType<typeof useMeetingDeletionAvailability>;
   withSavedEdits: (action: () => void | Promise<void>) => Promise<void | "cancelled">;
-  onDeleted: (receipt: AudioDeletionReceipt) => Promise<void>;
+  /** 1件の音声削除が完了した。手元の一覧だけを直す。 */
+  onDeleted: (receipt: AudioDeletionReceipt) => void;
+  /** 会議の一覧を読み直す。1件ずつの音声削除の完了と、まとめての音声削除の最後に呼ぶ。 */
+  reload: () => Promise<void>;
   onProtectionChange: (protectedNow: boolean) => void;
 }) {
   const noticeWaiting=useDeletionNoticeWait();
-  const latest = useRef({ operation, locked, withSavedEdits, onDeleted, onProtectionChange, availability }); latest.current = { operation, locked, withSavedEdits, onDeleted, onProtectionChange, availability };
+  const latest = useRef({ operation, locked, withSavedEdits, onDeleted, reload, onProtectionChange, availability }); latest.current = { operation, locked, withSavedEdits, onDeleted, reload, onProtectionChange, availability };
   const { exchange, rpcBusy, running, unknown, setUnknown, error, setError, pending, choice, run } = useDeletionExchange("audio_deletion_not_started");
   const [open, setOpen] = useState(false);
   const [toast, setToast] = useState("");
@@ -97,6 +100,13 @@ export function useAudioDeletion({ operation, locked, withSavedEdits, onDeleted,
       await send(request, now.revision);
     });
   };
+  const reloadAll = (listChanged = true) => {
+    if (listChanged) {
+      void latest.current.reload().catch(cause => setError(`音声削除は完了しています。会議一覧を再読込してください: ${String(cause)}`));
+      void latest.current.availability.refresh();
+    }
+    void latest.current.operation.refresh().catch(cause => setError(String(cause)));
+  };
   /** 選んだ会議の音声を、1件ずつの音声削除と同じ確認・受付・記録で順に削除する。確認の画面は出さない。 */
   const runBulkAudioDeletion = async (targets: readonly BulkTarget[], progress: (done: number) => void, signal: AbortSignal): Promise<BulkRunResult> => {
     const unstarted = (reason: string): BulkRunResult => ({ succeeded: [], failures: [], notStarted: [...targets], stoppedReason: reason });
@@ -107,21 +117,19 @@ export function useAudioDeletion({ operation, locked, withSavedEdits, onDeleted,
       await protect(async () => {
         result = await runBulk({
           operation: latest.current.operation, exchange, spec: audioBulkSpec,
-          // 1件ずつの音声削除の完了処理と同じ内容を、完了の受領が置き換わる前に実行する。
+          // 完了の受領が置き換わる前に、手元の一覧へ反映する。次の会議の確認は受け取った状態だけで進むので、読み直しは最後の1回で足りる。
           afterCompleted: async snapshot => {
             const done = snapshot.audioDeletionReceipt;
             if (!done || completed.current === snapshot.token) return;
             completed.current = snapshot.token;
             if (done.audioDeleted) {
               latest.current.availability.markAudioDeleted(done.meetingId);
-              void latest.current.onDeleted(done).catch(cause => setError(`音声削除は完了しています。会議一覧を再読込してください: ${String(cause)}`));
-              void latest.current.availability.refresh();
+              latest.current.onDeleted(done);
             }
-            void latest.current.operation.refresh().catch(cause => setError(String(cause)));
           },
         }, targets, progress, signal);
       });
-    } finally { bulkActive.current = false; }
+    } finally { bulkActive.current = false; if (result) reloadAll(); }
     return result ?? unstarted("ほかの操作を処理中のため、音声の削除を始められませんでした。");
   };
   const matchesChoice = (now: DataSnapshot, c: NonNullable<typeof choice.current>) => now.kind === "audio_deletion" && now.revision > c.revision && (c.pending ? now.audioDeletionPreview?.operationId === c.id : now.audioDeletionPreview?.meetingId === c.id);
@@ -160,10 +168,9 @@ export function useAudioDeletion({ operation, locked, withSavedEdits, onDeleted,
       if (!bulkActive.current) setToast(receipt.audioDeleted ? "音声だけを削除しました。文字起こし・議事録・下書きは保持しています。音声の再生・解析・再解析はできません。" : "音声削除を開始せず保持して中止しました。部分削除の復元ではありません。");
       if (receipt.audioDeleted) {
         latest.current.availability.markAudioDeleted(receipt.meetingId);
-        void latest.current.onDeleted(receipt).catch(cause => setError(`音声削除は完了しています。会議一覧を再読込してください: ${String(cause)}`));
-        void latest.current.availability.refresh();
+        latest.current.onDeleted(receipt);
       }
-      void latest.current.operation.refresh().catch(cause => setError(String(cause)));
+      if (!bulkActive.current) reloadAll(receipt.audioDeleted);
     }
   }, [s, rpcBusy, locked, unknown]);
   const targetUnavailableReason = preview && audioDeletionSimpleReview(preview) ? availability.audioDeletionReason(preview.meetingId) : null;

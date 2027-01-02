@@ -624,7 +624,7 @@ fn positional_read(file: &File, offset: u64, output: &mut [u8]) -> std::io::Resu
 }
 fn check_cancelled(cancelled: &impl Fn() -> bool) -> Result<(), String> {
     if cancelled() {
-        Err("FLAC音声処理を中断しました".into())
+        Err(mon_core::cancellation::FLAC.into())
     } else {
         Ok(())
     }

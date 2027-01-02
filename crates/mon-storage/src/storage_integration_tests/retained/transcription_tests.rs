@@ -4,9 +4,6 @@ use crate::transcription::{
     whisper::{AsrConfig, Fingerprint},
     RetryRequest,
 };
-use mon_media::test_support::caf_fixture;
-#[path = "transcription_tests/known_tests.rs"]
-pub(crate) mod known_tests;
 #[path = "transcription_tests/version_4.rs"]
 pub mod version_4;
 

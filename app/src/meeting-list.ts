@@ -52,6 +52,9 @@ export function useMeetingList() {
   /** 一覧を表示していない間に中身が変わった印を付ける。`refreshIfStale` が1回だけ読み直す。 */
   const markStale = useCallback(() => { stale.current = true; }, []);
   const refreshIfStale = useCallback(() => { if (stale.current) void refresh(); }, [refresh]);
+  /** まとめての処理で終わった会議を、読み直さずに手元の一覧へ反映する。読み取り中の古い一覧では戻さない。
+   * 呼び出し元は、処理の最後に必ず `refresh` で読み直す。 */
+  const applyLocally = useCallback((change: (rows: CaptureMeeting[]) => CaptureMeeting[]) => { ++read.current; setMeetings(change); }, []);
   useEffect(() => () => { ++read.current; }, []);
   const byMeeting = useMemo(() => {
     const grouped = new Map<string | null, MeetingDiagnostic[]>();
@@ -62,5 +65,5 @@ export function useMeetingList() {
     }
     return grouped;
   }, [diagnostics]);
-  return { meetings, status, error, byMeeting, diagnosticError, refresh, revalidate, markStale, refreshIfStale };
+  return { meetings, status, error, byMeeting, diagnosticError, refresh, revalidate, markStale, refreshIfStale, applyLocally };
 }

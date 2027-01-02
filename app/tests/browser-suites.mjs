@@ -2,7 +2,6 @@
 export const browserSuites = [
   ["startup-window-layout", "browser-fixture.js", "startup-window-layout-browser-check.js"],
   ["lifecycle-history", "lifecycle-browser-fixture.js", "lifecycle-browser-check.js"],
-  ["prototype-markdown", null, "prototype-markdown-browser-check.js"],
   ["scrollbars", "scrollbars-browser-fixture.tsx", "scrollbars-browser-check.js"],
   ["compact-progress", "browser-fixture.js", "compact-progress-browser-check.js"],
   ["compact-navigation", "browser-fixture.js", "compact-navigation-browser-check.js"],
@@ -140,7 +139,22 @@ export const browserSuites = [
   ["row-menu-disabled", "audio-deletion-browser-fixture.js", "row-menu-disabled-browser-check.js"],
   ["row-menu-activation", "deletion-browser-fixture.js", "row-menu-activation-browser-check.js"],
   ["meeting-bulk-selection", "bulk-deletion-browser-fixture.js", "meeting-bulk-selection-browser-check.js"],
+  ["analysis-history", null, "analysis-history-browser-check.js"],
+  ["clock-recovery", "application-close-browser-fixture.js", "clock-recovery-browser-check.js"],
+  ["recording-save-close", "application-close-browser-fixture.js", "recording-save-close-browser-check.js"],
+  ["residency", null, "residency-browser-check.js"],
+  ["speaker-assignment-refresh", "browser-fixture.js", "speaker-assignment-refresh-browser-check.js"],
+  ["window-titlebar", null, "window-titlebar-browser-check.js"],
+  ["audio-deletion-response", "audio-deletion-browser-fixture.js", "audio-deletion-response-browser-check.js"],
+  ["audio-deletion-stale-warning", "audio-deletion-browser-fixture.js", "audio-deletion-stale-warning-browser-check.js"],
+  ["error-notifications", null, "error-notifications-browser-check.js"],
+  ["restored-audio", "audio-deletion-browser-fixture.js", "restored-audio-browser-check.js"],
 ];
+
+// 製品の不具合が分かっていて、直すまで失敗する検査。直ると「失敗するはずが通った」として失敗するので、ここから消す。
+export const knownFailures = {
+  "audio-deletion-stale-warning": "通知の範囲が「deletion」から会議IDへ変わるとき、前の範囲の警告が残る（ToastNotice）",
+};
 
 export const fixtureReadiness = {
   "application-close-browser-fixture.js": "closeFixture",
@@ -148,10 +162,9 @@ export const fixtureReadiness = {
   "voice-browser-fixture.js": "monVoiceFixture",
   "common-modal-browser-fixture.tsx": "modalFixture", "action-confirmation-browser-fixture.tsx": "actionFixture",
   "info-popover-browser-fixture.tsx": "infoFixture", "browser-fixture.js": "monBrowserFixture",
-  "import-browser-fixture.js": "monImportFixture", "model-deletion-browser-fixture.js": "modelDeletionFixture",
+  "import-browser-fixture.js": "monImportFixture",
   "data-save-browser-fixture.js": "dataFixture", "deletion-browser-fixture.js": "deletionFixture",
   "salvage-source-cleanup-browser-fixture.js": "salvageCleanupFixture",
-  "model-profile-browser-fixture.js": "modelProfileFixture",
   "model-download-browser-fixture.tsx": "modelDownloadFixture", "model-management-browser-fixture.tsx": "modelDownloadFixture",
   "audio-deletion-browser-fixture.js": "audioDeletionFixture", "theme-browser-fixture.js": "themeFixture",
   "toast-browser-fixture.tsx": "toastFixture",

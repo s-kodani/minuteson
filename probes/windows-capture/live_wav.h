@@ -31,7 +31,7 @@ class WavWriteError : public std::exception {
 
 class LiveWav {
   // One sealed block; shared with macOS.
-  static inline const std::size_t checkpoint_frames=static_cast<std::size_t>(mon_capture_limit(19));
+  static inline const std::size_t checkpoint_frames=static_cast<std::size_t>(mon_capture_limit(MonLimitCheckpointFrames));
  public:
   using Hook=std::function<void(const char*,std::uint64_t)>;
   // Whether the PC source which claimed quiet up to `frontier` is still the one
@@ -328,7 +328,7 @@ class WavInput {
   // bounds the work of one call. A longer hole is not worth bridging: the
   // converter's memory of the audio before it (a fraction of a millisecond)
   // no longer matters, so it is finished and restarted as before.
-  static inline const std::size_t max_silence_fill_frames=static_cast<std::size_t>(mon_capture_limit(14)*48000/1000000000);
+  static inline const std::size_t max_silence_fill_frames=static_cast<std::size_t>(mon_capture_limit(MonLimitMaxSilenceNanoseconds)*48000/1000000000);
  private:
   fs::path path_;
   unsigned lane_;

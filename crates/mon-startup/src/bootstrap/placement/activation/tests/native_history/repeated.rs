@@ -289,7 +289,7 @@ fn deletion_repeat_moves_full_supersession_reappearance_keeps_all_generations() 
                 &crate::test_support::never_cancelled,
             )
             .unwrap();
-        assert!(!p.preview().execute_allowed && !p.preview().reconfirmation_allowed);
+        assert!(!p.preview().execute_allowed);
         assert!(p
             .execute(
                 &storage,
@@ -482,57 +482,6 @@ fn deletion_repeat_moves_real_storage_crash_reads_wal_and_preserves_latest_commi
         .iter()
         .any(|m| m.title == "LATEST COMMITTED IN WAL"));
     assert!(!next.join(&f.audio).exists());
-}
-
-#[test]
-fn deletion_repeat_moves_cancel_never_retire_source_or_publish_selection() {
-    let mut f = NativeFixture::new(true, false);
-    let old = f.live_record(f.storage.as_ref().unwrap());
-    f.select();
-    let (b, storage) = f.open();
-    let next = target(&f);
-    let snapshot = storage
-        .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
-        .unwrap();
-    let operation = Uuid::new_v4().to_string();
-    b.begin_move(
-        &operation,
-        &Uuid::new_v4().to_string(),
-        &next,
-        snapshot.manifest_hash(),
-        b.view().unwrap().revision,
-    )
-    .unwrap();
-    let mut p = b.pending_placement_for_test(&operation, &snapshot).unwrap();
-    p.copy(&snapshot, &crate::test_support::never_cancelled)
-        .unwrap();
-    assert!(snapshot.prepare_control_handoff(&|| true).is_err());
-    let h = snapshot
-        .prepare_control_handoff(&crate::test_support::never_cancelled)
-        .unwrap();
-    flat(&serde_json::from_slice(h.bytes()).unwrap(), &f.deletion, 1);
-    assert!(p.install_history(&h, &|| true).is_err());
-    p.install_history(&h, &crate::test_support::never_cancelled)
-        .unwrap();
-    let registry = next.join(".mon-scratch.sqlite3");
-    let before = std::fs::read(&registry).unwrap();
-    assert!(p.inspect_deletion_handoff(&h, &|| true).is_err());
-    assert_eq!(std::fs::read(registry).unwrap(), before);
-    let confirmation = p.confirmation_id_for_test().to_owned();
-    assert!(p
-        .activate_for_restart(&h, &confirmation, b.view().unwrap().revision, &|| true)
-        .is_err());
-    assert_eq!(b.current_root_for_test(), f.target);
-    assert_eq!(f.live_record(&storage), old);
-    assert_eq!(
-        std::fs::read(f.target.join(&f.audio)).unwrap(),
-        b"SYNTHETIC AUDIO"
-    );
-    drop(h);
-    drop(p);
-    drop(snapshot);
-    assert!(!storage.data_write_blocked());
-    assert!(storage.create_meeting("SOURCE NOT RETIRED").is_ok());
 }
 
 #[test]

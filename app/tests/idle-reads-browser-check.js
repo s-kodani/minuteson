@@ -3,7 +3,7 @@ async page => {
   const results=[],check=(ok,message)=>{if(!ok)throw Error(message);};
   // 画面が呼ぶコマンドを数え、読み取りやイベント登録の失敗を差し込む。
   await page.addInitScript(()=>{
-    const control=window.monReads={counts:{},capture:undefined,failRead:new Set(),failListen:new Set(JSON.parse(sessionStorage.getItem("monFailListen")??"[]"))};
+    const control=window.monReads={counts:{},capture:undefined,jobs:undefined,failRead:new Set(),failListen:new Set(JSON.parse(sessionStorage.getItem("monFailListen")??"[]"))};
     const internals=window.__TAURI_INTERNALS__??={};
     let inner;
     const wrapped=(command,args,options)=>{
@@ -11,6 +11,7 @@ async page => {
       if(control.failRead.has(command))return Promise.reject(Error("模擬読込失敗"));
       if(command==="plugin:event|listen"&&control.failListen.has(args.event))return Promise.reject(Error("模擬登録失敗"));
       if(command==="get_capture_test_snapshot"&&control.capture!==undefined)return Promise.resolve(structuredClone(control.capture));
+      if(command==="list_data_jobs"&&control.jobs)return Promise.resolve(structuredClone(control.jobs));
       return inner(command,args,options);
     };
     Object.defineProperty(internals,"invoke",{configurable:true,enumerable:true,get:()=>inner&&wrapped,set:value=>{inner=value;}});
@@ -115,6 +116,42 @@ async page => {
   await page.clock.runFor(200);
   check(await count("publish_regenerated_transcription")===1,"確認画面を閉じた直後に反映しない");
   results.push("a publication deferred by a confirmation runs as soon as it closes");
+
+  // 進み具合だけの変化は通知の中身で足りる。状態の変化と、一覧にない処理は読み直す。
+  const backupOperation="8f0b3f3a-81cd-4e4c-89a1-0147d66396e9";
+  const backup=(revision,completed)=>({revision,token:backupOperation,kind:"backup",phase:"publishing",busy:true,
+    progress:{stage:"writing_backup",completed,total:100,unit:"files"},
+    backupPreview:null,restorePreview:null,backupReceipt:null,restoreReceipt:null,restartRequired:false,errorMessage:null,attentionRequired:false,retryAllowed:false});
+  const notify=async(snapshot,listed=snapshot)=>{
+    await page.evaluate(([payload,listed])=>{
+      window.monReads.jobs=listed?[{snapshot:listed,startedAtMs:1000,finishedAtMs:null}]:[];
+      return window.__TAURI_INTERNALS__.invoke("plugin:event|emit",{event:"data-operation-changed",payload});
+    },[snapshot,listed]);
+    await page.clock.runFor(300);
+  };
+  const common=page.getByRole("region",{name:"進行中の処理",exact:true});
+  const shown=async percent=>{
+    await common.waitFor();
+    const disclosure=common.locator(".progress-disclosure");
+    if(await disclosure.getAttribute("aria-expanded")!=="true")await disclosure.click();
+    await common.getByText(`${percent}%`,{exact:true}).waitFor();
+  };
+  await boot();await reset();
+  await notify(backup(10,10));
+  check(await count("list_data_jobs")>=1,"処理の始まりで一覧を読み直さない");
+  await shown(10);await reset();
+  for(const [revision,completed] of [[11,20],[12,30],[13,40]]){await notify(backup(revision,completed),backup(10,10));await shown(completed);}
+  check(await count("list_data_jobs")===0,`進み具合だけの通知で処理の一覧を読み直した (${await count("list_data_jobs")})`);
+  await emit("data-state-changed");await page.clock.runFor(300);
+  await shown(40);
+  await reset();
+  await notify({...backup(14,40),phase:"cancelling"});
+  check(await count("list_data_jobs")>=1,"状態の変化で処理の一覧を読み直さない");
+  await boot();await notify(backup(20,10),null);await reset();
+  await notify(backup(21,20));
+  check(await count("list_data_jobs")===1,"一覧にない処理の進み具合で一覧を読み直さない");
+  await shown(20);
+  results.push("data operation progress updates its row without re-reading the list");
 
   const imported={revision:100,phase:"saving",busy:true,recordingBlocked:false,token:"import",fileName:"会議.wav",info:null,sourceBytes:null,requiredBytes:null,availableBytes:null,completed:0,saved:null,errorMessage:null};
   await boot();await reset();

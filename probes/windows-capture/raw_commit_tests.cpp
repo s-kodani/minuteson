@@ -45,7 +45,7 @@ void planned_prefix_limit(){
   using namespace product;
   Temporary directory;auto pending=std::make_shared<StoragePending>();auto writer=std::make_shared<RawCommitWorker>(pending);
   RawSegments raw(directory.path,owner,"microphone",1,writer);
-  raw.prefix.segments=static_cast<std::uint32_t>(mon_capture_limit(1));
+  raw.prefix.segments=static_cast<std::uint32_t>(mon_capture_limit(MonLimitMaxSegments));
   std::vector<float> samples(480,0.25f);bool failed=false;
   try{for(unsigned packet=0;packet<401;++packet)raw.append(samples.data(),480,100000000ULL+packet*100000,false);}catch(const std::exception&){failed=true;}
   writer->wait();

@@ -1,6 +1,4 @@
 use super::*;
-#[cfg(any(test, feature = "test-support"))]
-use crate::bootstrap::move_recovery::KeptMove;
 
 #[cfg(any(test, feature = "test-support"))]
 const PREFIX: &str = ".relocation-direct-";
@@ -248,65 +246,5 @@ impl Journal {
         let journal: Self = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         journal.validate(operation)?;
         Ok(Some((journal, meta)))
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl Bootstrap {
-    pub(super) fn interrupted_direct_moves(
-        &self,
-        record: &Record,
-    ) -> Result<Vec<KeptMove>, String> {
-        self.guard_directory()?;
-        let mut moves = Vec::new();
-        for child in std::fs::read_dir(&self.config).map_err(|e| e.to_string())? {
-            let child = child.map_err(|e| e.to_string())?;
-            let name = child.file_name();
-            let Some(id) = name
-                .to_str()
-                .and_then(|name| name.strip_prefix(PREFIX))
-                .and_then(|name| name.strip_suffix(".json"))
-            else {
-                continue;
-            };
-            let Some((journal, _)) = Journal::read(self, id)? else {
-                continue;
-            };
-            if journal.target == record.current.path {
-                // 設定公開の直後に中断された場合は、新しい保存先を保持する。
-                if record
-                    .direct_move
-                    .as_ref()
-                    .is_some_and(|selection| selection.operation_id == id)
-                {
-                    let _ = journal.finish(self);
-                }
-                continue;
-            }
-            if crate::native_fs::symlink_metadata(&journal.target)
-                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-            {
-                // 別ボリュームが外れている間も通知を残す。
-                if journal
-                    .target
-                    .parent()
-                    .is_some_and(|parent| directory(parent).is_ok())
-                {
-                    continue;
-                }
-            }
-            if moves.len() >= 1024 {
-                return Err("中断した保存先変更の記録が件数上限を超えています".into());
-            }
-            moves.push(KeptMove {
-                operation_id: journal.operation_id,
-                source: journal.source,
-                destination: journal.target,
-                decision_pending: false,
-                interrupted: true,
-            });
-        }
-        moves.sort_by(|a, b| a.operation_id.cmp(&b.operation_id));
-        Ok(moves)
     }
 }

@@ -77,9 +77,7 @@ class Fetch:
     def acquire(self,url,size,digest):
         if not url.startswith('https://'):raise ValueError('fixed HTTPS input required')
         target=self.base/'assets'/digest
-        candidates=[target,*list((ROOT/'.cache/windows-runtime/downloads').glob(digest[:16]+'-*'))]
-        for p in candidates:
-            if p.is_file() and p.stat().st_size==size and self.verified_hash(p)==digest:return p
+        if target.is_file() and target.stat().st_size==size and self.verified_hash(target)==digest:return target
         target.parent.mkdir(parents=True,exist_ok=True)
         # Every request is a separate ledger attempt: bytes of a failed try still
         # count against the budget, and the partial file restarts from empty.

@@ -19,12 +19,6 @@ pub(in crate::storage::backup) struct SealedWorkspace {
     sources: BTreeMap<String, Source>,
 }
 
-fn schema(db: &Connection) -> Result<Vec<(String, String, String)>, String> {
-    db.prepare("SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND sql IS NOT NULL ORDER BY type,name")
-        .map_err(|e|e.to_string())?.query_map([],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|e|e.to_string())?
-        .collect::<Result<_,_>>().map_err(|e|e.to_string())
-}
-
 fn uuid(value: &str) -> bool {
     Uuid::parse_str(value).is_ok_and(|id| id.to_string() == value)
 }
@@ -320,6 +314,7 @@ impl SealedWorkspace {
         &self.database
     }
 
+    #[cfg(test)]
     pub(in crate::storage::backup) fn root_path(&self) -> Result<PathBuf, String> {
         root(&self.stage)
     }

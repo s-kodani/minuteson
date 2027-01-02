@@ -2,50 +2,18 @@
 //! evidence. No device capture, product launch or portability claim.
 use super::*;
 use crate::storage::RecordingConfig;
-use mon_admission::data_maintenance::NoticeStorageLease;
-use mon_recording::input_status::{
-    archived::{Acknowledge, ArchivedInputs},
-    journal::RecordingInputHistory,
-};
+use mon_recording::input_status::journal;
 use serde_json::{json, Value};
 use std::os::unix::fs::PermissionsExt;
 
-fn row(
-    controller: &ArchivedInputs,
-    storage: &Storage,
-    lease: &NoticeStorageLease,
-    owner: &str,
-) -> Value {
-    let page =
-        serde_json::to_value(controller.page(storage, lease, None, &|| true).unwrap()).unwrap();
-    assert_eq!(page["schemaVersion"], 3);
-    page["recordings"]
-        .as_array()
+/// 以前の版が録音のフォルダーに残した通知の台帳。今の版は中身を読まない。
+const NOTICES: &[u8] = b"{\"schemaVersion\":2,\"SYNTHETIC\":\"RETIRED NOTICE LEDGER\"}";
+fn retained(directory: &Path, owner: &str) -> Value {
+    let history = journal::Reader::pin(directory)
         .unwrap()
-        .iter()
-        .find(|r| r["sessionId"] == owner)
-        .unwrap()
-        .clone()
-}
-fn notice(row: &Value, input: &str) -> Value {
-    row["batch"]["notices"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|n| n["input"] == input)
-        .unwrap()
-        .clone()
-}
-fn request(
-    meeting: &str,
-    owner: &str,
-    notice: &Value,
-    recipient: &str,
-    nonce: Option<&str>,
-    action: &str,
-) -> Acknowledge {
-    serde_json::from_value(json!({"meetingId":meeting,"sessionId":owner,"noticeId":notice["id"],
-        "recipientId":recipient,"generation":notice["delivery"]["generation"],"action":action,"receiveId":nonce})).unwrap()
+        .read(owner)
+        .unwrap();
+    serde_json::to_value(history).unwrap()
 }
 fn seed(storage: &Storage) -> (String, String, PathBuf, Vec<u8>, Vec<u8>) {
     let meeting = storage
@@ -97,330 +65,94 @@ fn seed(storage: &Storage) -> (String, String, PathBuf, Vec<u8>, Vec<u8>) {
     for (name, bytes) in [
         ("input-events.json", &journal),
         ("manifest.json", &manifest),
+        ("input-notices.json", &NOTICES.to_vec()),
+        ("input-notices.lock", &Vec::new()),
     ] {
         std::fs::write(directory.join(name), bytes).unwrap();
         std::fs::set_permissions(directory.join(name), std::fs::Permissions::from_mode(0o600))
             .unwrap();
     }
-    storage
-        .recording_input_history(&meeting, &owner)
-        .expect("the synthetic producer suffix must pass the real retained-history reader");
+    // The synthetic producer suffix must pass the real retained-history reader.
+    retained(&directory, &owner);
     (meeting, owner, directory, journal, manifest)
 }
 
 #[test]
-fn closed_input_companions_two_owned_moves_keep_loss_and_diagnostics_and_fence_old_receipts() {
-    for rendered in [false, true] {
-        let mut f = NativeFixture::new(false, false);
-        let (meeting, owner, source, journal, manifest) = seed(f.storage.as_ref().unwrap());
-        let admission = Admission::default();
-        let original = ArchivedInputs::default();
-        let lease = admission.begin_notice_storage().unwrap();
-        let initial = row(&original, f.storage.as_ref().unwrap(), &lease, &owner);
-        assert_eq!(initial["historySaveIssue"], "failed");
-        assert!(initial["issue"].is_null());
-        let loss = initial["batch"]["noticeLoss"].clone();
-        assert_eq!(loss, json!({"microphone":2,"system":2}));
-        assert!(initial["batch"].get("reportAgeMs").is_none());
-        let first = notice(&initial, "microphone");
-        let recipient = Uuid::new_v4().to_string();
-        let nonce = Uuid::new_v4().to_string();
-        original
-            .acknowledge(
-                f.storage.as_ref().unwrap(),
-                &lease,
-                request(
-                    &meeting,
-                    &owner,
-                    &first,
-                    &recipient,
-                    Some(&nonce),
-                    "receive",
-                ),
-                &|| true,
-            )
-            .unwrap();
-        if rendered {
-            original
-                .acknowledge(
-                    f.storage.as_ref().unwrap(),
-                    &lease,
-                    request(&meeting, &owner, &first, &recipient, None, "render"),
-                    &|| true,
-                )
-                .unwrap();
-        }
-        let source_ledger = std::fs::read(source.join("input-notices.json")).unwrap();
-        drop(lease);
-        let maintenance = admission
-            .begin_data_maintenance(false, false, &crate::test_support::never_cancelled)
-            .unwrap();
-        f.select();
-        drop(maintenance);
-
-        let (b, storage) = f.open();
-        let moved = storage
-            .root()
-            .join("meetings")
-            .join(&meeting)
-            .join("audio")
-            .join(&owner);
-        // The actual copied bytes must be intact BEFORE another writer opens.
-        assert_eq!(
-            std::fs::read(moved.join("input-notices.json")).unwrap(),
-            source_ledger
-        );
-        assert_eq!(
-            std::fs::read(moved.join("input-events.json")).unwrap(),
-            journal
-        );
-        assert_eq!(
-            std::fs::read(moved.join("manifest.json")).unwrap(),
-            manifest
-        );
-        let lease = admission.begin_notice_storage().unwrap();
-        assert!(original
-            .acknowledge(
-                &storage,
-                &lease,
-                request(&meeting, &owner, &first, &recipient, None, "render"),
-                &|| true
-            )
-            .is_err());
-        assert_eq!(
-            std::fs::read(moved.join("input-notices.json")).unwrap(),
-            source_ledger
-        );
-        let current = ArchivedInputs::default();
-        let after = row(&current, &storage, &lease, &owner);
-        assert_eq!(after["historySaveIssue"], "failed");
-        assert_eq!(after["batch"]["noticeLoss"], loss);
-        let pending = notice(&after, "microphone");
-        assert_eq!(
-            pending["kind"],
-            if rendered { "recovered" } else { "interrupted" }
-        );
-        assert!(pending["recipientId"].is_null());
-        if !rendered {
-            assert!(
-                pending["delivery"]["generation"].as_u64().unwrap()
-                    > first["delivery"]["generation"].as_u64().unwrap()
+fn closed_input_companions_two_owned_moves_keep_history_and_retired_notices() {
+    let mut f = NativeFixture::new(false, false);
+    let (meeting, owner, source, journal, manifest) = seed(f.storage.as_ref().unwrap());
+    let unchanged = |directory: &Path| {
+        for (name, bytes) in [
+            ("input-notices.json", NOTICES),
+            ("input-notices.lock", b"".as_slice()),
+            ("input-events.json", &journal),
+            ("manifest.json", &manifest),
+        ] {
+            assert_eq!(
+                std::fs::read(directory.join(name)).unwrap(),
+                bytes,
+                "{name}"
             );
         }
-        let before_old_ack = std::fs::read(moved.join("input-notices.json")).unwrap();
-        assert!(current
-            .acknowledge(
-                &storage,
-                &lease,
-                request(&meeting, &owner, &first, &recipient, None, "render"),
-                &|| true
-            )
-            .is_err());
-        assert_eq!(
-            std::fs::read(moved.join("input-notices.json")).unwrap(),
-            before_old_ack
-        );
-        let second_recipient = Uuid::new_v4().to_string();
-        let second_nonce = Uuid::new_v4().to_string();
-        current
-            .acknowledge(
-                &storage,
-                &lease,
-                request(
-                    &meeting,
-                    &owner,
-                    &pending,
-                    &second_recipient,
-                    Some(&second_nonce),
-                    "receive",
-                ),
-                &|| true,
-            )
-            .unwrap();
-        let next_ledger = std::fs::read(moved.join("input-notices.json")).unwrap();
-        drop(lease);
-        let maintenance = admission
-            .begin_data_maintenance(false, false, &crate::test_support::never_cancelled)
-            .unwrap();
-        let next = f
-            ._base
-            .path()
-            .join(format!("input-companions-move-{}", Uuid::new_v4()));
-        std::fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&next)
-            .unwrap();
-        let next = next.canonicalize().unwrap();
-        repeated::select_current(&b, &storage, &next);
-        drop(maintenance);
-        let lease = admission.begin_notice_storage().unwrap();
-        assert!(storage.restart_required());
-        assert!(current
-            .acknowledge(
-                &storage,
-                &lease,
-                request(
-                    &meeting,
-                    &owner,
-                    &pending,
-                    &second_recipient,
-                    None,
-                    "render"
-                ),
-                &|| true
-            )
-            .is_err());
-        assert_eq!(
-            std::fs::read(moved.join("input-notices.json")).unwrap(),
-            next_ledger
-        );
-        drop(lease);
-        drop(current);
-        drop(storage);
-        drop(b);
-        drop(original);
-
-        let (_b, storage) = f.open();
-        assert_eq!(storage.root(), next);
-        let final_dir = next
-            .join("meetings")
+    };
+    let recording = |root: &Path| {
+        root.join("meetings")
             .join(&meeting)
             .join("audio")
-            .join(&owner);
-        assert_eq!(
-            std::fs::read(final_dir.join("input-notices.json")).unwrap(),
-            next_ledger
-        );
-        assert_eq!(
-            std::fs::read(final_dir.join("input-events.json")).unwrap(),
-            journal
-        );
-        assert_eq!(
-            std::fs::read(final_dir.join("manifest.json")).unwrap(),
-            manifest
-        );
-        let lease = admission.begin_notice_storage().unwrap();
-        let final_controller = ArchivedInputs::default();
-        let final_row = row(&final_controller, &storage, &lease, &owner);
-        assert_eq!(final_row["historySaveIssue"], "failed");
-        assert_eq!(final_row["batch"]["noticeLoss"], loss);
-        let final_notice = notice(&final_row, "microphone");
-        assert_eq!(final_notice["kind"], pending["kind"]);
-        assert_eq!(notice(&final_row, "system")["kind"], "interrupted");
-        assert_eq!(notice(&final_row, "system")["delivery"]["sequence"], 3);
-        assert!(
-            final_notice["delivery"]["generation"].as_u64().unwrap()
-                > pending["delivery"]["generation"].as_u64().unwrap()
-        );
-        assert!(final_notice["recipientId"].is_null());
-        let before_old_ack = std::fs::read(final_dir.join("input-notices.json")).unwrap();
-        assert!(final_controller
-            .acknowledge(
-                &storage,
-                &lease,
-                request(
-                    &meeting,
-                    &owner,
-                    &pending,
-                    &second_recipient,
-                    None,
-                    "render"
-                ),
-                &|| true
-            )
-            .is_err());
-        assert_eq!(
-            std::fs::read(final_dir.join("input-notices.json")).unwrap(),
-            before_old_ack
-        );
-        let final_recipient = Uuid::new_v4().to_string();
-        let final_nonce = Uuid::new_v4().to_string();
-        for (action, nonce) in [
-            ("receive", Some(final_nonce.as_str())),
-            ("render", None),
-            ("close", None),
-        ] {
-            final_controller
-                .acknowledge(
-                    &storage,
-                    &lease,
-                    request(
-                        &meeting,
-                        &owner,
-                        &final_notice,
-                        &final_recipient,
-                        nonce,
-                        action,
-                    ),
-                    &|| true,
-                )
-                .unwrap();
-        }
-        let closed = row(&final_controller, &storage, &lease, &owner);
-        assert_eq!(closed["historySaveIssue"], "failed");
-        assert_eq!(closed["batch"]["noticeLoss"], loss);
-        assert_eq!(notice(&closed, "system")["kind"], "interrupted");
-        let remaining_microphone: Vec<_> = closed["batch"]["notices"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|n| n["input"] == "microphone")
-            .collect();
-        assert_eq!(remaining_microphone.len(), 1);
-        assert_eq!(
-            remaining_microphone[0]["kind"],
-            if rendered { "interrupted" } else { "recovered" }
-        );
-        assert_eq!(
-            remaining_microphone[0]["delivery"]["sequence"],
-            if rendered { 5 } else { 4 }
-        );
-        let retained =
-            serde_json::to_value(storage.recording_input_history(&meeting, &owner).unwrap())
-                .unwrap();
-        let producer: Value = serde_json::from_slice(&journal).unwrap();
-        assert_eq!(retained["ownerId"], owner);
-        assert_eq!(retained["revision"], 201);
-        assert_eq!(retained["sealed"], true);
-        assert_eq!(
-            retained["microphoneHistory"],
-            producer["report"]["microphoneHistory"]
-        );
-        assert_eq!(
-            retained["systemHistory"],
-            producer["report"]["systemHistory"]
-        );
-        assert!(retained.get("microphone").is_none());
-        assert!(retained.get("reportAgeMs").is_none());
-        assert_eq!(
-            std::fs::read(final_dir.join("input-events.json")).unwrap(),
-            journal
-        );
-        assert_eq!(
-            std::fs::read(final_dir.join("manifest.json")).unwrap(),
-            manifest
-        );
-        assert_eq!(
-            std::fs::read(source.join("input-notices.json")).unwrap(),
-            source_ledger
-        );
-        assert_eq!(
-            std::fs::read(source.join("input-events.json")).unwrap(),
-            journal
-        );
-        assert!(!final_dir.join("microphone.caf").exists());
-        assert!(!final_dir.join("system.caf").exists());
-        assert_eq!(storage.get_meeting(&meeting).unwrap().unwrap().id, meeting);
-        storage
-            .create_meeting("CURRENT ROOT STILL WRITABLE")
-            .unwrap();
-    }
+            .join(&owner)
+    };
+    f.select();
+    let (b, storage) = f.open();
+    let moved = recording(storage.root());
+    unchanged(&moved);
+
+    let next = f
+        ._base
+        .path()
+        .join(format!("input-companions-move-{}", Uuid::new_v4()));
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&next)
+        .unwrap();
+    let next = next.canonicalize().unwrap();
+    repeated::select_current(&b, &storage, &next);
+    assert!(storage.restart_required());
+    unchanged(&moved);
+    drop(storage);
+    drop(b);
+
+    let (_b, storage) = f.open();
+    assert_eq!(storage.root(), next);
+    let final_dir = recording(&next);
+    unchanged(&final_dir);
+    let retained = retained(&final_dir, &owner);
+    let producer: Value = serde_json::from_slice(&journal).unwrap();
+    assert_eq!(retained["ownerId"], owner);
+    assert_eq!(retained["revision"], 201);
+    assert_eq!(retained["sealed"], true);
+    assert_eq!(
+        retained["microphoneHistory"],
+        producer["report"]["microphoneHistory"]
+    );
+    assert_eq!(
+        retained["systemHistory"],
+        producer["report"]["systemHistory"]
+    );
+    assert!(retained.get("microphone").is_none());
+    assert!(retained.get("reportAgeMs").is_none());
+    unchanged(&source);
+    assert!(!final_dir.join("microphone.caf").exists());
+    assert!(!final_dir.join("system.caf").exists());
+    assert_eq!(storage.get_meeting(&meeting).unwrap().unwrap().id, meeting);
+    storage
+        .create_meeting("CURRENT ROOT STILL WRITABLE")
+        .unwrap();
 }
 
 #[test]
 fn backup_omits_input_delivery_history_while_owned_moves_keep_native_companions() {
     let mut f = NativeFixture::new(false, false);
-    let (meeting, owner, original_dir, journal, manifest) = seed(f.storage.as_ref().unwrap());
+    let (_meeting, owner, original_dir, journal, manifest) = seed(f.storage.as_ref().unwrap());
     let storage = f.storage.as_ref().unwrap();
     let relative = original_dir
         .strip_prefix(storage.root())
@@ -449,15 +181,22 @@ fn backup_omits_input_delivery_history_while_owned_moves_keep_native_companions(
         .clone();
     let imported_owner: String =
         mon_storage::test_support::database::recording_session_id(storage, &imported);
-    assert!(storage
-        .closed_input_recordings(None)
-        .unwrap()
-        .0
-        .iter()
-        .all(|row| row.meeting_id != imported));
-    assert!(storage
-        .closed_input_directory(&imported, &imported_owner)
-        .is_err());
+    // A portable restore never carries the local input diagnostics.
+    let no_companions = |root: &Path| {
+        let directory = root
+            .join("meetings")
+            .join(&imported)
+            .join("audio")
+            .join(&imported_owner);
+        for name in [
+            "input-events.json",
+            "input-notices.json",
+            "input-notices.lock",
+        ] {
+            assert!(!directory.join(name).exists(), "{name}");
+        }
+    };
+    no_companions(storage.root());
     drop(prepared);
     f.select();
     let (b, storage) = f.open();
@@ -471,11 +210,8 @@ fn backup_omits_input_delivery_history_while_owned_moves_keep_native_companions(
             manifest
         );
     }
-    storage.recording_input_history(&meeting, &owner).unwrap();
-    assert!(storage
-        .closed_input_recording(&imported, &imported_owner)
-        .unwrap()
-        .is_none());
+    retained(&storage.root().join(&relative), &owner);
+    no_companions(storage.root());
     let next = f._base.path().join("current-contents-next");
     std::fs::DirBuilder::new()
         .mode(0o700)
@@ -487,14 +223,8 @@ fn backup_omits_input_delivery_history_while_owned_moves_keep_native_companions(
     drop(b);
     let (_b, storage) = f.open();
     assert_eq!(storage.root(), next);
-    storage.recording_input_history(&meeting, &owner).unwrap();
-    assert!(storage
-        .closed_input_recording(&imported, &imported_owner)
-        .unwrap()
-        .is_none());
-    assert!(storage
-        .closed_input_directory(&imported, &imported_owner)
-        .is_err());
+    retained(&storage.root().join(&relative), &owner);
+    no_companions(storage.root());
     assert_eq!(
         std::fs::read(storage.root().join(&relative).join("input-events.json")).unwrap(),
         journal

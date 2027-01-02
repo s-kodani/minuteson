@@ -5,7 +5,6 @@ use super::{history::History, Publication};
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::Read;
-#[cfg(any(test, feature = "test-support"))]
 use std::path::Path;
 
 const LIMIT: u64 = 65 * 1024;
@@ -73,17 +72,9 @@ pub struct Reader {
 }
 
 impl Reader {
-    #[cfg(any(test, feature = "test-support"))]
     pub fn pin(directory: &Path) -> Result<Self, String> {
         Ok(Self {
             directory: mon_media::input_levels::open_capture_directory(directory)?,
-            previous: None,
-        })
-    }
-
-    pub fn pin_at(directory: &File) -> Result<Self, String> {
-        Ok(Self {
-            directory: directory.try_clone().map_err(|e| e.to_string())?,
             previous: None,
         })
     }
@@ -161,29 +152,6 @@ impl Reader {
         }
         self.previous = Some(record.clone());
         Ok(record)
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub trait RecordingInputHistory {
-    fn recording_input_history(
-        &self,
-        meeting_id: &str,
-        session_id: &str,
-    ) -> Result<Retained, String>;
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl RecordingInputHistory for mon_storage::storage::Storage {
-    fn recording_input_history(
-        &self,
-        meeting_id: &str,
-        session_id: &str,
-    ) -> Result<Retained, String> {
-        let directory = self.closed_input_directory(meeting_id, session_id)?;
-        let result = Reader::pin_at(&directory)?.read(session_id)?;
-        self.verify_closed_input_storage()?;
-        Ok(result)
     }
 }
 

@@ -103,6 +103,22 @@ fn notification_jobs_reject_obsolete_formats() {
         .enqueue_job(audio_job(&meeting.id, "current"))
         .unwrap();
     assert_eq!(storage.notification_jobs(&[]).unwrap()[0].job.id, job.id);
+    // DB の制限を通らずに保存された古い形式の処理も、全文から判定した場合と同じエラーで拒む。
+    let parameters = json!({"schemaVersion":5,"mode":"unknown","window_seconds":30});
+    {
+        let db = storage.connection.lock().unwrap();
+        db.execute_batch("DROP TRIGGER current_job_format").unwrap();
+        db.execute(
+            "INSERT INTO processing_jobs(id,meeting_id,kind,state,operation_id,input_hash,profile_snapshot_json,parameters_json,spec_hash,total_units,completed_units,created_at,updated_at)
+             SELECT 'obsolete',meeting_id,kind,state,'obsolete',input_hash,profile_snapshot_json,?1,spec_hash,total_units,completed_units,created_at,updated_at FROM processing_jobs WHERE id=?2",
+            params![parameters.to_string(), job.id],
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        storage.notification_jobs(&[]).unwrap_err(),
+        crate::current_formats::job("transcription", &parameters).unwrap_err()
+    );
 }
 
 #[test]

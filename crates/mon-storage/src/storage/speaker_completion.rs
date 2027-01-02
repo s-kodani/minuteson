@@ -326,66 +326,6 @@ impl Storage {
         )
     }
 
-    #[cfg(feature = "test-support")]
-    pub(crate) fn assignment_completion_reply(
-        &self,
-        request: &transcript_consolidation::Request,
-    ) -> Result<Option<super::speaker_assignment_update::Reply>, String> {
-        let mut db = self
-            .connection
-            .lock()
-            .map_err(|_| "DBロックを取得できません")?;
-        let tx = db.transaction().map_err(|e| e.to_string())?;
-        let id: Option<String> = tx
-            .query_row(
-                "SELECT id FROM processing_jobs WHERE operation_id=?1",
-                [&request.operation_id],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?;
-        let Some(id) = id else {
-            return Ok(None);
-        };
-        let (spec, _) = jobs::read_fixed_input(&tx, &id)?;
-        if spec.kind != JobKind::SpeakerCompletion
-            || spec.meeting_id != request.meeting_id
-            || spec.parameters["assignmentRequest"]
-                != serde_json::to_value(request).map_err(|e| e.to_string())?
-        {
-            return Err("同じ操作IDの話者補完の条件が異なります".into());
-        }
-        let input = spec
-            .input_analysis_id
-            .as_deref()
-            .ok_or("話者補完の入力版がありません")?;
-        let count = if input == request.analysis_id {
-            0
-        } else {
-            let text: String = tx
-                .query_row(
-                    "SELECT config_json FROM analysis_revisions WHERE id=?1",
-                    [input],
-                    |r| r.get(0),
-                )
-                .map_err(|e| e.to_string())?;
-            let c: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-            if c["speakerAssignmentUpdate"]["operationId"] != request.operation_id {
-                return Err("話者割り当ての更新記録が一致しません".into());
-            }
-            c["speakerAssignmentUpdate"]["updatedCount"]
-                .as_u64()
-                .ok_or("更新件数がありません")? as usize
-        };
-        let (view, draft, _, _, _) = minutes_input::stored_working(&tx, &request.meeting_id)?;
-        Ok(Some(super::speaker_assignment_update::Reply {
-            analysis: view,
-            draft,
-            updated_count: count,
-            matching_error: None,
-            completion_job_id: Some(id),
-        }))
-    }
     // 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
     #[allow(dead_code)]
     pub(crate) fn enqueue_completion(

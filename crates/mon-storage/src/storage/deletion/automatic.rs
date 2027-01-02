@@ -21,7 +21,7 @@ fn action(pending: bool, phase: &str, executable: bool, keep: bool) -> Action {
     if executable
         && matches!(
             phase,
-            "files" | "database_files" | "database" | "availability" | "awaiting_ack"
+            "files" | "database" | "availability" | "awaiting_ack"
         )
     {
         Action::Finish

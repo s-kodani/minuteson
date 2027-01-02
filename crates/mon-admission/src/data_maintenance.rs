@@ -1,7 +1,7 @@
 //! Actual data work shares admission with inference, recording and model work.
 //! Cancellation never releases admission before the worker finishes cleanup.
 use super::*;
-use mon_core::operation::{MaintenanceAdmission, NoticeAdmission, NoticeLease};
+use mon_core::operation::MaintenanceAdmission;
 use mon_storage::storage::deletion;
 use std::sync::Arc;
 
@@ -90,15 +90,9 @@ impl Admission {
         state.wake = false;
     }
     // Informational only. Actual starts recheck all gates atomically.
-    pub fn data_operation_blocker(&self) -> Result<Option<String>, String> {
+    pub fn data_operation_blocker_kind(&self) -> Result<Option<Kind>, String> {
         // Short notification reads/writes drain after maintenance reserves its
         // admission. Sampling them here makes idle backup buttons flicker.
-        self.operation_blocker(true)
-    }
-    pub fn deletion_operation_blocker(&self) -> Result<Option<String>, String> {
-        self.operation_blocker(true)
-    }
-    pub fn data_operation_blocker_kind(&self) -> Result<Option<Kind>, String> {
         let state = self
             .state
             .lock()
@@ -134,18 +128,6 @@ impl Admission {
             }
             _ => Self::blocker_message(kind).to_owned(),
         }
-    }
-    fn operation_blocker(&self, ignore_notice_writers: bool) -> Result<Option<String>, String> {
-        let state = self
-            .state
-            .lock()
-            .map_err(|_| "解析ロックを取得できません")?;
-        let mut request = Request::new(Kind::GlobalMaintenance, Scope::Global);
-        request.drain_notices = ignore_notice_writers;
-        Ok(state
-            .admission(request, self.shutdown.load(Ordering::SeqCst))
-            .blocker()
-            .map(|kind| Self::blocker_message(kind).to_owned()))
     }
 
     /// Startup reset can replace a refused/restart-fenced database, while
@@ -616,22 +598,6 @@ impl NoticeStorageLease {
             return Err("通知履歴の共有所有は終了しました".into());
         }
         Ok(())
-    }
-}
-
-impl NoticeLease for NoticeStorageLease {
-    fn validate_active(&self) -> Result<(), String> {
-        NoticeStorageLease::validate_active(self)
-    }
-}
-
-impl NoticeAdmission for Admission {
-    type Lease = NoticeStorageLease;
-    fn try_begin_scoped_notice_storage(
-        &self,
-        meeting: Option<&str>,
-    ) -> Result<Option<Self::Lease>, String> {
-        Admission::try_begin_scoped_notice_storage(self, meeting)
     }
 }
 
