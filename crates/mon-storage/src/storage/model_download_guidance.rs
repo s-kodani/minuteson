@@ -68,6 +68,7 @@ impl Storage {
         let tx = db.transaction().map_err(|e| e.to_string())?;
         let current = load(&tx)?;
         if current.pending {
+            self.require_writable()?;
             let json = r#"{"pending":false}"#;
             let hash = mon_core::hash::sha256_hex(json.as_bytes());
             tx.execute("UPDATE app_settings SET value_json=?1,content_hash=?2,lock_version=lock_version+1,updated_at=?3 WHERE key=?4",params![json,hash,now_ms()?,KEY]).map_err(|e| e.to_string())?;
