@@ -160,8 +160,8 @@ static void storage_reservation_pressure_pauses_output(const fs::path& fixtures,
   Directory directory(fixtures,job_limit?L"storage-jobs":L"storage-bytes");auto pending=std::make_shared<product::StoragePending>();
   product::LiveWav recording(directory.path,recording_owner,pending);
   feed(recording,pending,4);recording.wait();
-  const auto jobs=static_cast<unsigned>(mon_capture_limit(13))-1;
-  const auto active=static_cast<unsigned>(mon_capture_limit(11)/product::StoragePending::active_bytes);
+  const auto jobs=static_cast<unsigned>(mon_capture_limit(MonLimitMaxStoragePendingJobs))-1;
+  const auto active=static_cast<unsigned>(mon_capture_limit(MonLimitMaxStoragePendingBytes)/product::StoragePending::active_bytes);
   if(job_limit){
     pending->active();
     for(unsigned i=0;i<jobs;++i)pending->replace_active(1,true);
@@ -189,7 +189,7 @@ static void acquisition_pressure_preserves_accepted_order_and_leaves_the_gap(con
   product::LiveWav recording(directory.path,recording_owner,pending);
   feed(recording,pending,4);recording.wait();
   constexpr std::int64_t base=5000000000LL,step=62500;
-  const auto limit=mon_capture_limit(8);
+  const auto limit=mon_capture_limit(MonLimitMaxPendingPackets);
   product::PacketQueue first;
   auto push=[](product::PacketQueue& queue,unsigned index){
     product::CapturePacket packet;packet.frames=3;packet.flags=2;packet.position=index*3;
@@ -340,7 +340,7 @@ static void slow_storage_keeps_dsp_independent(){
   {std::unique_lock lock(mutex);require(changed.wait_for(lock,std::chrono::seconds(5),[&]{return entered;}),"WAV IO worker missed gate");}
   const auto snapshot=pending->snapshot();
   require(snapshot.frames[0]==48000*100&&snapshot.frames[1]==48000*100,"dequeued WAV job released unsynced source audio");
-  require(snapshot.bytes<=mon_capture_limit(11)&&snapshot.jobs==25,"slow storage escaped bounded compact queues");
+  require(snapshot.bytes<=mon_capture_limit(MonLimitMaxStoragePendingBytes)&&snapshot.jobs==25,"slow storage escaped bounded compact queues");
   require(recording.status()["frames"]==0,"unwritten PCM was advertised durable");
   {std::lock_guard lock(mutex);released=true;changed.notify_all();}
   recording.finish();
@@ -383,7 +383,7 @@ static void gated_disk_keeps_lanes_draining(unsigned seconds){
   reference.finish([&](const auto* pcm,auto n,auto,auto){expected.insert(expected.end(),pcm,pcm+n);});
   const auto snapshot=pending->snapshot();
   require(snapshot.frames[0]==source&&snapshot.frames[1]==source,"blocked disk released unsaved source audio");
-  require(snapshot.bytes<mon_capture_limit(11)&&snapshot.jobs<=seconds/4+1,"compact jobs or active buffers escaped their memory budget");
+  require(snapshot.bytes<mon_capture_limit(MonLimitMaxStoragePendingBytes)&&snapshot.jobs<=seconds/4+1,"compact jobs or active buffers escaped their memory budget");
   require(microphone.reader->queue.peak()<=481&&system.reader->queue.peak()<=481,"slow disk stopped draining native ingress");
   require(microphone.level()["state"]=="measured"&&system.level()["state"]=="measured","slow disk blocked input observations");
   require(recording->status()["frames"]==0,"unsaved audio advertised as durable");
@@ -896,7 +896,7 @@ static void refused_pc_audio_is_never_quiet(){
     pc.adopt(std::move(ready));
   };
   bind(std::nullopt);turn(1);turn(2);
-  require(pending->try_acquire(1,mon_capture_limit(12)*48000/1000000000).has_value(),"test could not fill PC audio storage");
+  require(pending->try_acquire(1,mon_capture_limit(MonLimitMaxStoragePendingNanoseconds)*48000/1000000000).has_value(),"test could not fill PC audio storage");
   // Refused at the acquisition queue.
   pc.reader->queue.push(packet(origin+25*tenth));
   require(!pc.reader->queue.pending_frames(),"full storage accepted PC audio");

@@ -28,6 +28,36 @@ typedef enum MonWavInputCode {
   MonWavCapacityDropped = 10,
 } MonWavInputCode;
 
+/**
+ * `mon_capture_limit` で読む上限の名前。番号は変えない。
+ */
+typedef enum MonCaptureLimit {
+  MonLimitMaxSegments = 1,
+  MonLimitMaxEntryBytes = 2,
+  MonLimitMaxMetadataBytes = 3,
+  MonLimitTipReserveBytes = 4,
+  MonLimitMaxClockMaps = 5,
+  MonLimitMaxPendingBytes = 6,
+  MonLimitMaxPendingNanoseconds = 7,
+  MonLimitMaxPendingPackets = 8,
+  MonLimitAcquisitionTimeoutNanoseconds = 9,
+  MonLimitRetryNanoseconds = 10,
+  MonLimitMaxStoragePendingBytes = 11,
+  MonLimitMaxStoragePendingNanoseconds = 12,
+  MonLimitMaxStoragePendingJobs = 13,
+  MonLimitMaxSilenceNanoseconds = 14,
+  MonLimitInputStallNanoseconds = 15,
+  MonLimitMixLatencyNanoseconds = 16,
+  MonLimitPlayingOverrideNanoseconds = 17,
+  MonLimitPcmTimeoutNanoseconds = 18,
+  MonLimitCheckpointFrames = 19,
+  MonLimitMaxLevelLineBytes = 20,
+  MonLimitQuietRangeNanoseconds = 21,
+  MonLimitQuietMeasurementNanoseconds = 22,
+  MonLimitWaveformBinMilliseconds = 23,
+  MonLimitWaveformBins = 24,
+} MonCaptureLimit;
+
 typedef struct MonCaptureInputRetry {
   uint32_t failures;
   uint32_t reserved;
@@ -163,7 +193,7 @@ bool mon_voice_push(struct VoiceConverter *value,
  * continuous across a capture gap or a verified silent stretch. Output that
  * only the silence determines is not passed to `write`; the caller records
  * that time as missing or quiet. `frames` is at most 16 s of the input rate
- * (`mon_capture_limit(14)`).
+ * (`MonLimitMaxSilenceNanoseconds`).
  */
 bool mon_voice_push_silence(struct VoiceConverter *value,
                             size_t frames,
@@ -292,7 +322,7 @@ ptrdiff_t mon_wav_prefix_tip(const struct MonWavPrefix *prefix,
 
 uint32_t mon_capture_abi_version(void);
 
-uint64_t mon_capture_limit(uint32_t key);
+uint64_t mon_capture_limit(enum MonCaptureLimit key);
 
 bool mon_capture_permits_commit(uint32_t segments,
                                 uint64_t metadata,

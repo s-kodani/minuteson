@@ -29,7 +29,7 @@ class SilenceEvidence {
   // treated as silence anyway. A meter that is stuck or noisy must not stall
   // the recording; the cost is that audio delayed this long is dropped
   // (counted in overrides()).
-  static inline const std::uint64_t override_ticks=mon_capture_limit(17)/100;
+  static inline const std::uint64_t override_ticks=mon_capture_limit(MonLimitPlayingOverrideNanoseconds)/100;
 
   // `opened_at`: from when this endpoint's capture was running; nothing before
   // it was captured, so there is nothing to wait for.

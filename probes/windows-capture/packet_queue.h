@@ -91,7 +91,7 @@ class PacketIngressBudget {
 // Native acquisition never waits or discards old audio to make room.
 class PacketQueue {
  public:
-  static inline const std::uint64_t max_frames=48000*mon_capture_limit(7)/1000000000;
+  static inline const std::uint64_t max_frames=48000*mon_capture_limit(MonLimitMaxPendingNanoseconds)/1000000000;
   ~PacketQueue(){if(ingress_)ingress_->release(bytes_,nanoseconds_,static_cast<std::uint32_t>(packets_.size()));}
   void attach_ingress(std::shared_ptr<PacketIngressBudget> budget){
     std::lock_guard lock(mutex_);

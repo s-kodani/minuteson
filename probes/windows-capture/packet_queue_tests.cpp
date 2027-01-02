@@ -69,7 +69,7 @@ int main(){
       require(!queue.pending_frames()&&!queue.pop()&&unsaved->snapshot().frames[0]==48000*120,"120-second guard mutated accepted ingress");
       product::StoragePending bytes_budget;for(unsigned i=0;i<64;++i)bytes_budget.active();bool refused=false;
       try{bytes_budget.active();}catch(const std::exception&){refused=true;}
-      require(refused&&bytes_budget.snapshot().bytes==mon_capture_limit(11),"compact active-buffer byte cap failed");
+      require(refused&&bytes_budget.snapshot().bytes==mon_capture_limit(MonLimitMaxStoragePendingBytes),"compact active-buffer byte cap failed");
       product::StoragePending jobs_budget;jobs_budget.active();
       for(unsigned i=1;i<4096;++i)jobs_budget.replace_active(1,true);
       refused=false;try{jobs_budget.replace_active(1,true);}catch(const std::exception&){refused=true;}

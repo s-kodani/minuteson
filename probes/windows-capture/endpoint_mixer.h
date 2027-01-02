@@ -27,7 +27,7 @@ class EndpointMixer {
  public:
   explicit EndpointMixer(bool ordered_capture=false):ordered_capture_(ordered_capture){}
   static constexpr std::uint64_t block_frames=480,max_blocks=100;
-  static inline const std::uint64_t latency_frames=mon_capture_limit(16)*48000/1000000000;
+  static inline const std::uint64_t latency_frames=mon_capture_limit(MonLimitMixLatencyNanoseconds)*48000/1000000000;
   static std::uint64_t frame_at(std::uint64_t ticks){return ticks/10000000*48000+(ticks%10000000*48000+5000000)/10000000;}
   static std::uint64_t ticks_at(std::uint64_t frame){return frame/48000*10000000+(frame%48000*10000000+47999)/48000;}
   struct AddResult {std::uint32_t accepted=0,discarded=0;bool adjusted=false,pressure=false;};

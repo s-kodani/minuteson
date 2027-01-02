@@ -22,7 +22,7 @@ void verify_raw_pcm(HANDLE file,const std::vector<BYTE>& expected){
 }
 #include "raw_commit_worker.h"
 struct RawSegments {
-  static inline const std::size_t checkpoint_frames=mon_capture_limit(19);
+  static inline const std::size_t checkpoint_frames=mon_capture_limit(MonLimitCheckpointFrames);
   fs::path directory;std::string owner,lane;UINT32 channels;unsigned lane_index;
   std::uint64_t frames=0,saved_frames=0;
   MonRawPrefix prefix=mon_capture_prefix_empty(); // Planned, never advertised.
@@ -52,7 +52,7 @@ struct RawSegments {
   std::uint64_t stored_frames()const{std::lock_guard lock(committed->mutex);return committed->prefix.frames;}
   void seal(){
     if(!frames)return;
-    if(prefix.segments>=mon_capture_limit(1))throw std::runtime_error("raw segment sequence capacity exceeded");
+    if(prefix.segments>=mon_capture_limit(MonLimitMaxSegments))throw std::runtime_error("raw segment sequence capacity exceeded");
     if(prefix.clock_maps+clock.parts.size()>PacketClock::recording_capacity)throw std::runtime_error("too many committed recording clock segments");
     if(mon_voice_caf_header(frames,pcm.data(),68)!=68)throw std::runtime_error("invalid raw CAF geometry");
     const auto audio=name(prefix.segments+1,"caf");
