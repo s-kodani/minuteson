@@ -119,15 +119,22 @@ fn worker(app: AppHandle, request: Request) {
             if cancelled() {
                 return Err("録音前テストを取り消しました".into());
             }
-            let inputs = RecorderController::inputs(&app)?;
+            let helper = crate::recorder::helper::locate(&app)?;
+            let inputs = helper.read_inputs()?;
             inputs.require_microphone(&request.microphone_uid)?;
             let microphone_name = inputs
                 .devices
                 .iter()
                 .find(|d| d.uid == request.microphone_uid)
                 .map(|d| d.name.clone());
-            let binary = crate::recorder::probe_path(&app)?;
-            tests.launch(&request, &binary, microphone_name, &cancel, &unannounced)
+            helper.require_unchanged()?;
+            tests.launch(
+                &request,
+                helper.path(),
+                microphone_name,
+                &cancel,
+                &unannounced,
+            )
         })?;
         tests.capture(&request, &session, &cancel, &unannounced)
     }))

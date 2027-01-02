@@ -205,7 +205,8 @@ impl ImportController {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<_, String> {
                 AnalysisController::prepare_import(app, &cancelled)?;
                 prepared = true;
-                let helper = Fingerprint::capture(&crate::recorder::probe_path(app)?, &cancelled)?;
+                let helper =
+                    Fingerprint::capture(crate::recorder::helper::locate(app)?.path(), &cancelled)?;
                 let storage = app.state::<Storage>();
                 let audio =
                     audio_import::inspect(&path, &helper, storage.import_scratch()?, &cancelled)?;

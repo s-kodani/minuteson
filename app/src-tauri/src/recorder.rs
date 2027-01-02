@@ -1,4 +1,5 @@
 pub(crate) mod commands;
+pub(crate) mod helper;
 
 use crate::session::{RecordingPhase, RecordingSnapshot, SessionStore};
 use crate::storage::{RecordingConfig, Storage};
@@ -11,7 +12,7 @@ use mon_recording::{
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -518,35 +519,28 @@ impl RecorderController {
             .map_err(|_| "録音ロックを取得できません".into())
     }
     pub fn available(app: &AppHandle) -> bool {
-        probe_path(app).is_ok()
+        helper::locate(app).is_ok()
     }
 
     pub(crate) fn inputs(app: &AppHandle) -> Result<crate::capture_inputs::InputDevices, String> {
-        let binary = probe_path(app)?;
-        let mut inputs = crate::capture_inputs::read(&binary)?;
-        if probe_path(app)? != binary {
-            return Err("録音ヘルパーが変更されました。再確認してください".into());
-        }
+        let mut inputs = helper::locate(app)?.read_inputs()?;
         inputs.selected_microphone_uid = app.state::<Storage>().selected_microphone_uid()?;
         Ok(inputs)
     }
 
-    pub fn start(
+    /// `helper` はこの操作で検証し、マイクの一覧を読んだもの。ここでは検証し直さず、起動の直前まで
+    /// 同じファイルのままかを比べる。
+    pub(crate) fn start(
         app: &AppHandle,
         meeting_id: &str,
         microphone_uid: Option<&str>,
+        helper: &helper::VerifiedHelper,
     ) -> Result<RecordingSnapshot, String> {
         app.state::<Storage>().require_data_writable()?;
         let meeting_owner =
             app.state::<Storage>()
                 .begin_meeting_work(meeting_id, "recording", None)?;
-        let inputs = Self::inputs(app)?;
-        if let Some(uid) = microphone_uid {
-            inputs.require_microphone(uid)?;
-        } else {
-            inputs.require_automatic_microphone()?;
-        }
-        let binary = probe_path(app)?;
+        helper.require_unchanged()?;
         let controller = app.state::<RecorderController>();
         let mut active = controller
             .0
@@ -578,8 +572,9 @@ impl RecorderController {
         let output = storage.managed_path(&relative)?;
         let launch = (|| {
             let generation = prepare_initial_generation(&storage, &relative, &session.id)?;
+            helper.require_unchanged()?;
             spawn_capture(
-                &binary,
+                helper.path(),
                 &generation,
                 microphone_uid,
                 &session.id,
@@ -616,6 +611,7 @@ impl RecorderController {
             |_| notify_session(app),
         );
         let worker_app = app.clone();
+        let binary = helper.path().to_owned();
         let worker_session = session.id.clone();
         let meeting_id = meeting_id.to_owned();
         // Supervision starts independently of the focus-driven panel. A
@@ -820,64 +816,6 @@ impl RecorderController {
         );
         Ok(snapshot)
     }
-}
-
-// app は macOS の分岐でだけ使う。Windows では先頭の分岐で return するため、以降は他の OS 用のコードになる。
-#[cfg_attr(windows, allow(unused_variables, unreachable_code))]
-pub(crate) fn probe_path(app: &AppHandle) -> Result<PathBuf, String> {
-    #[cfg(windows)]
-    {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let installed = exe
-            .parent()
-            .ok_or("アプリの場所がありません")?
-            .join("mon-windows-capture.exe");
-        let candidate = if installed.is_file() {
-            installed
-        } else {
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("binaries/mon-windows-capture-x86_64-pc-windows-msvc.exe")
-        };
-        let path = candidate.canonicalize().map_err(|_| {
-            "Windows録音ヘルパーがありません。アプリを再ビルドしてください".to_string()
-        })?;
-        crate::windows_files::read_bundled(&path)?;
-        return Ok(path);
-    }
-    if !cfg!(target_os = "macos") {
-        return Err("この録音プローブはmacOS専用です".into());
-    }
-    let relative = Path::new("MONCaptureProbe.app/Contents/MacOS/mon-macos-capture");
-    let mut candidates = Vec::new();
-    if let Ok(resources) = app.path().resource_dir() {
-        candidates.push(resources.join(relative));
-    }
-    candidates.push(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../probes/macos-capture/.build")
-            .join(relative),
-    );
-    for candidate in candidates {
-        if let Ok(path) = candidate.canonicalize() {
-            if path.is_file() {
-                let bundle = path.parent().and_then(Path::parent).and_then(Path::parent);
-                if bundle.is_some_and(|bundle| {
-                    Command::new("codesign")
-                        .arg("--verify")
-                        .arg("--deep")
-                        .arg("--strict")
-                        .arg(bundle)
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .status()
-                        .is_ok_and(|status| status.success())
-                }) {
-                    return Ok(path);
-                }
-            }
-        }
-    }
-    Err("署名済みmacOS録音プローブが見つからないか署名検証に失敗しました。probes/macos-capture/build-bundle.shを実行してください".into())
 }
 
 fn publish(app: &AppHandle, change: impl FnOnce(&mut RecordingSnapshot)) -> RecordingSnapshot {
@@ -1320,7 +1258,7 @@ mod tests {
         // A reaped no-op process, not a recording helper or product app.
         let workers = tempfile::tempdir().unwrap();
         let noop = mon_test_worker::install(workers.path(), "noop", &[]);
-        let mut child = Command::new(&noop).spawn().unwrap();
+        let mut child = std::process::Command::new(&noop).spawn().unwrap();
         child.wait().unwrap();
         let child = Arc::new(Mutex::new(child));
         let reader = Arc::new(Mutex::new(

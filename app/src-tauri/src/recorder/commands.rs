@@ -96,7 +96,8 @@ pub(crate) async fn start_recording(
                             return Err("別の録音が進行中です".into());
                         }
                         app.state::<Storage>().require_data_writable()?;
-                        let inputs = RecorderController::inputs(&app)?;
+                        let helper = recorder::helper::locate(&app)?;
+                        let inputs = helper.read_inputs()?;
                         if let Some(uid) = microphone_uid.as_deref() {
                             inputs.require_microphone(uid)?;
                         } else {
@@ -110,7 +111,12 @@ pub(crate) async fn start_recording(
                                 app.state::<Storage>()
                                     .create_recording_draft(&meeting_id, &title)?;
                             }
-                            RecorderController::start(&app, &meeting_id, microphone_uid.as_deref())
+                            RecorderController::start(
+                                &app,
+                                &meeting_id,
+                                microphone_uid.as_deref(),
+                                &helper,
+                            )
                         })();
                         if result.is_err() {
                             AnalysisController::recording_finished(&app);
