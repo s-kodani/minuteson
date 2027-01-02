@@ -4,30 +4,38 @@ async page => {
   const extract = panel.getByRole("textbox", {name:"作成用プロンプト",exact:true});
   const check = (value, message) => { if (!value) throw Error(message); };
   const results = [];
-  const saved = () => panel.getByRole("status").filter({hasText:"保存済み"}).waitFor();
+  const savedMark = panel.getByRole("status").filter({hasText:"保存済み"});
+  const saved = () => savedMark.waitFor();
+  const loaded = () => page.waitForFunction(() => {
+    const field = document.querySelector(".minutes-prompt-settings textarea");
+    return field && field.checkVisibility() && !field.disabled;
+  });
   const payload = () => page.evaluate(() => window.monBrowserFixture.promptPreferences.payload);
-  await page.reload(); await page.locator(".sidebar").getByRole("button",{name:"プロンプト",exact:true}).click(); await saved();
+  await page.reload(); await page.locator(".sidebar").getByRole("button",{name:"プロンプト",exact:true}).click(); await loaded();
   check(await page.getByRole("heading",{name:"プロンプト",exact:true}).isVisible(), "prompt page heading absent");
   check(await page.locator('.sidebar button[aria-current="page"]').getAttribute("aria-label")==="プロンプト", "prompt navigation not selected");
   check(await page.locator(".topbar-title h1").innerText()==="プロンプト", "prompt header title absent");
   check(!await page.getByRole("region",{name:"保存済み会議",exact:true}).isVisible(), "meeting list leaked into prompts");
   await page.locator(".sidebar").getByRole("button",{name:"設定",exact:true}).click();
   check(!await panel.isVisible(), "prompt editor still visible in settings");
-  await page.getByRole("button",{name:"前の画面へ戻る",exact:true}).click(); await saved();
+  await page.getByRole("button",{name:"前の画面へ戻る",exact:true}).click(); await loaded();
   results.push("standalone prompt navigation, breadcrumb and back; editor absent from settings");
   check(await extract.inputValue()==="既定の作成用プロンプト", "default extract absent");
-  // 「デフォルトに戻す」は入力欄の上、右端。幅が足りない場合は見出しの次の行に送る。
+  check(await savedMark.count()===0, "opening the prompts claimed a save");
+  // 再読込と「デフォルトに戻す」は入力欄の上、右端。幅が足りない場合は見出しの次の行に送る。
   const resetPlaced = async sameLine => {
-    const [button, field, title, about] = await Promise.all([
+    const [button, field, title, about, reload] = await Promise.all([
       panel.getByRole("button", {name:"作成用プロンプトをデフォルトに戻す",exact:true}),
       extract,
       panel.getByText("作成用プロンプト", {exact:true}).first(),
       panel.getByRole("button", {name:"作成用プロンプトの説明を開く",exact:true}),
+      panel.getByRole("button", {name:"議事録プロンプト設定を再読込",exact:true}),
     ].map(locator => locator.boundingBox()));
     const middle = box => box.y + box.height / 2;
     check(button.y + button.height <= field.y, "reset is not above the textarea");
     check(Math.abs(button.x + button.width - (field.x + field.width)) <= 1, "reset is not at the textarea's right edge");
     check(Math.abs(middle(title) - middle(about)) <= 1.5, "prompt title and its help are apart");
+    check(Math.abs(middle(reload) - middle(button)) <= 1.5 && reload.x + reload.width < button.x && button.x - reload.x - reload.width <= 12, "reload is not just left of reset");
     if (sameLine) check(Math.abs(middle(button) - middle(title)) <= 1.5, "reset is not centered on the title line");
     else check(button.y >= about.y + about.height - 1, "wrapped reset overlaps the title line");
   };
@@ -39,7 +47,12 @@ async page => {
   check(aboutText.includes("すべての会議・モデルで共通の設定です。編集内容は自動保存され、次の新規生成から使われます。") && !aboutText.includes("引用"), "page explanation still describes citations");
   await page.keyboard.press("Escape"); await about.waitFor({state:"hidden"});
   check(await panel.getByRole("textbox").count()===1 && !(await panel.innerText()).includes("統合用プロンプト"), "merge prompt is still offered to the user");
+  const idleHeight = (await panel.boundingBox()).height;
   await extract.fill("表形式で自由にまとめる"); await saved();
+  check(await savedMark.locator("svg.action-icon").count()===1, "saved mark has no check icon");
+  check((await panel.boundingBox()).height===idleHeight, "saved mark changed the panel height");
+  await page.clock.runFor(3100); await savedMark.waitFor({state:"detached"});
+  check((await panel.boundingBox()).height===idleHeight, "the panel height changed when the saved mark disappeared");
   check((await payload()).extractPrompt==="表形式で自由にまとめる", "extract not saved");
   check(!("mergePrompt" in await payload()), "merge prompt was saved");
   await panel.getByRole("button", {name:"作成用プロンプトをデフォルトに戻す",exact:true}).click(); await saved();
@@ -113,7 +126,8 @@ async page => {
   const dialog=page.getByRole("dialog",{name:"プロンプト入力の破棄を確認",exact:true});
   await dialog.waitFor();
   check(await page.locator(".minutes-prompt-settings input[type=checkbox]").isDisabled(), "citation checkbox stayed enabled while confirming");
-  await dialog.getByRole("button",{name:"入力を破棄して再読込する",exact:true}).click();await saved();
+  await dialog.getByRole("button",{name:"入力を破棄して再読込する",exact:true}).click();await loaded();
+  check(await savedMark.count()===0, "reloading claimed a save");
   check(await extract.inputValue()==="別の画面の更新", "reload did not read conflict winner");
   results.push("conflict blocks overwrite and supports explicit reload");
 
@@ -121,7 +135,7 @@ async page => {
   await page.locator(".sidebar").getByRole("button",{name:"会議一覧",exact:true}).click();
   await page.getByRole("heading",{name:"会議一覧",exact:true}).waitFor();
   check((await payload()).extractPrompt==="画面移動の直前に保存する入力", "navigation did not await save");
-  await page.locator(".sidebar").getByRole("button",{name:"プロンプト",exact:true}).click(); await saved();
+  await page.locator(".sidebar").getByRole("button",{name:"プロンプト",exact:true}).click(); await loaded();
   check(await extract.inputValue()==="画面移動の直前に保存する入力", "navigation lost saved setting");
 
   results.push("navigation flushes pending prompt settings and preserves them on return");
@@ -129,7 +143,7 @@ async page => {
   await page.locator(".meeting-name").first().click();
   await page.getByRole("tab",{name:"文字起こし",exact:true}).waitFor();
   const meetingTitle = await page.locator(".topbar-title h1").innerText();
-  await page.locator(".sidebar").getByRole("button",{name:"プロンプト",exact:true}).click(); await saved();
+  await page.locator(".sidebar").getByRole("button",{name:"プロンプト",exact:true}).click(); await loaded();
   check(await page.getByRole("tab",{name:"文字起こし",exact:true}).count()===0, "meeting details leaked into prompts");
   check(!await page.getByRole("region",{name:"会議の共通音声プレーヤー",exact:true}).isVisible(), "meeting audio leaked into prompts");
   check(await page.locator(".meeting-name").count()===0, "meeting list rendered behind prompt editor");
@@ -137,7 +151,7 @@ async page => {
   await page.getByRole("tab",{name:"文字起こし",exact:true}).waitFor();
   check(await page.locator(".topbar-title h1").innerText()===meetingTitle, "back lost selected meeting");
   results.push("meeting detail to prompts hides meeting content and player; back restores selected meeting");
-  await page.locator(".sidebar").getByRole("button",{name:"プロンプト",exact:true}).click(); await saved();
+  await page.locator(".sidebar").getByRole("button",{name:"プロンプト",exact:true}).click(); await loaded();
   await page.screenshot({path:"output/playwright/minutes-prompt-screen.png",fullPage:true,animations:"disabled"});
   await resetPlaced(true);
   await page.setViewportSize({width:960,height:700});

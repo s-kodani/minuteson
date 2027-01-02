@@ -1,6 +1,7 @@
 import { InfoPopover } from "./info-popover";
 import { invoke, isTauri } from "./ipc.ts";
 import { useEffect, useId, useRef, useState } from "react";
+import { SaveStatus } from "./save-status";
 import { IssueNotice } from "./toast";
 import { matchingThresholdInput, type VoiceMatchingPreferences } from "./voice-matching-state";
 
@@ -17,6 +18,7 @@ export function VoiceMatchingSettings({ locked = false, embedded = false }: { lo
   const [saved, setSaved] = useState<Snapshot | null>(null);
   const [similarity, setSimilarity] = useState("0.70"), [margin, setMargin] = useState("0.10");
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [uncertain, setUncertain] = useState(false);
+  const [savedEvent, setSavedEvent] = useState(0);
   const inFlight = useRef(false), mounted = useRef(true);
   const accept = (s: Snapshot) => {
     setSaved(s);
@@ -45,7 +47,7 @@ export function VoiceMatchingSettings({ locked = false, embedded = false }: { lo
       if (s.lockVersion !== saved.lockVersion + 1 || s.payload.similarityThresholdMilli !== payload.similarityThresholdMilli || s.payload.marginThresholdMilli !== payload.marginThresholdMilli) {
         throw Error("設定の保存結果が一致しません。現在の状態を確認してください。");
       }
-      if (mounted.current) accept(s);
+      if (mounted.current) { accept(s); setSavedEvent(value => value + 1); }
     } catch (e) { if (mounted.current) { setError(String(e)); setUncertain(true); } }
     finally { inFlight.current = false; if (mounted.current) setBusy(false); }
   };
@@ -67,7 +69,7 @@ export function VoiceMatchingSettings({ locked = false, embedded = false }: { lo
     <div className="analysis-actions">
       <button type="button" disabled={locked || busy || !changed || uncertain} onClick={() => void apply()}>適用</button>
       {(uncertain || !saved) && <button type="button" className="small-secondary" disabled={busy || locked} onClick={() => void load()}>現在の状態を確認</button>}
-      <span role="status">{busy ? "保存状態を確認中" : uncertain ? "保存要確認" : !saved ? "読込待ち" : changed || !payload ? "未適用" : "保存済み"}</span>
+      <SaveStatus text={busy ? "保存状態を確認中" : uncertain ? "保存要確認" : !saved ? "読込待ち" : changed || !payload ? "未適用" : ""} savedEvent={savedEvent} />
     </div>
   </section>;
 }
