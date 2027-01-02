@@ -391,6 +391,93 @@ fn meeting_list_items_carry_the_audio_duration_without_changing_meetings() {
     assert!(none["audioDurationUs"].is_null());
 }
 
+/// 救出の記録は一覧の読み取りで1回だけ読み、判定は会議ごとの読み取り（`salvage_schema::meeting`）と同じにする。
+#[test]
+fn meeting_list_reads_salvage_records_once_for_all_meetings() {
+    use crate::storage::{salvage_schema, test_support::prepared_statements};
+    use serde_json::json;
+    let temp = tempfile::tempdir().unwrap();
+    let storage = Storage::open(temp.path().join("data")).unwrap();
+    let listed = || prepared_statements(&storage, || storage.list_meeting_items().unwrap());
+    let record = |absent: serde_json::Value| {
+        let mut record = json!({
+            "operationId": uuid::Uuid::new_v4(), "sourceMeetingId": uuid::Uuid::new_v4(),
+            "audioUnavailable": null, "notes": {},
+        });
+        record
+            .as_object_mut()
+            .unwrap()
+            .extend(absent.as_object().unwrap().clone());
+        record.to_string()
+    };
+    let add = |name: &str, record: Option<String>| {
+        let meeting = backup::archive::tests::meeting(&storage, name);
+        if let Some(record) = record {
+            with_test_database(&storage, |db| {
+                // 上限を超えた記録は、検査を通さずに書かれた DB にだけある。
+                db.pragma_update(None, "ignore_check_constraints", true)
+                    .unwrap();
+                db.execute(
+                    "INSERT INTO salvage_meetings(meeting_id,record_json) VALUES(?1,?2)",
+                    params![meeting, record],
+                )
+                .unwrap();
+                db.pragma_update(None, "ignore_check_constraints", false)
+                    .unwrap();
+            });
+        }
+        meeting
+    };
+    add("salvage-none", None);
+    let (_, one) = listed();
+    for (name, value, usable) in [
+        ("salvage-audio", record(json!({})), true),
+        (
+            "salvage-old-notes",
+            record(json!({"notes":{"draft":"", "vocabulary":"", "minutes":"理由"}})),
+            true,
+        ),
+        (
+            "salvage-unavailable",
+            record(json!({"audioUnavailable":"音声がない"})),
+            false,
+        ),
+        // 音声が残っているのに「削除済み」とする記録は不正で、これも使えない。
+        (
+            "salvage-deleted",
+            record(json!({"audioDeleted":true})),
+            false,
+        ),
+        ("salvage-invalid", record(json!({"operationId":"x"})), false),
+        ("salvage-unknown", record(json!({"other":1})), false),
+        ("salvage-broken", "{".into(), false),
+        (
+            "salvage-too-long",
+            format!("{}{}", record(json!({})), " ".repeat(16384)),
+            false,
+        ),
+    ] {
+        let meeting = add(name, Some(value));
+        let per_meeting = with_test_database(&storage, |db| {
+            salvage_schema::meeting(db, &meeting)
+                .is_ok_and(|record| record.is_none_or(|record| !record.audio_absent()))
+        });
+        assert_eq!(per_meeting, usable, "{name}");
+        let (items, _) = listed();
+        let item = items.iter().find(|item| item.meeting.id == meeting);
+        assert_eq!(item.unwrap().audio_duration_us.is_some(), usable, "{name}");
+    }
+    assert_eq!(listed().1, one);
+    // 保存形式に救出の表がない DB でも読める。
+    with_test_database(&storage, |db| {
+        db.execute_batch("DROP TABLE salvage_meetings").unwrap()
+    });
+    assert!(listed()
+        .0
+        .iter()
+        .all(|item| item.audio_duration_us.is_some()));
+}
+
 #[cfg(feature = "test-support")]
 pub(in crate::storage) fn missing_completed_audio_is_scoped_and_documents_stay_writable() {
     let temp = tempfile::tempdir().unwrap();

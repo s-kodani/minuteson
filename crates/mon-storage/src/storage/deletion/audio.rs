@@ -123,9 +123,14 @@ pub(in crate::storage) fn require_source(db: &Connection, meeting: &str) -> Resu
     Ok(())
 }
 
-/// 音声の削除の記録（状態を問わない）が指す会議の識別子。一覧で1回だけ読む。
-/// ここにない会議には、`require_source` が調べる削除の記録がない。
-pub(in crate::storage) struct Claimed(std::collections::HashSet<Vec<u8>>);
+/// 音声を使えなくする記録がある会議の識別子。一覧で1回だけ読む。
+pub(in crate::storage) struct Claimed {
+    /// 音声の削除の記録（状態を問わない）が指す会議。ここにない会議には、
+    /// `require_source` が調べる削除の記録がない。
+    deletions: std::collections::HashSet<Vec<u8>>,
+    /// 救出の記録により音声を使えない会議。
+    salvaged_without_audio: std::collections::HashSet<Vec<u8>>,
+}
 
 impl Claimed {
     pub(in crate::storage) fn read(db: &Connection) -> Result<Self, String> {
@@ -150,17 +155,16 @@ impl Claimed {
                 }
             }
         }
-        Ok(Self(meetings))
+        Ok(Self {
+            deletions: meetings,
+            salvaged_without_audio: super::super::salvage_schema::without_audio(db)?,
+        })
     }
 
     /// 一覧用の `require_source`。削除の記録がある会議だけを、同じ厳密さで確かめる。
     pub(in crate::storage) fn source_usable(&self, db: &Connection, meeting: &str) -> bool {
-        if self.0.contains(meeting.as_bytes()) {
-            return require_source(db, meeting).is_ok();
-        }
-        super::super::salvage_schema::meeting(db, meeting).is_ok_and(|record| {
-            record.is_none_or(|record| record.audio_unavailable.is_none() && !record.audio_deleted)
-        })
+        !self.salvaged_without_audio.contains(meeting.as_bytes())
+            && (!self.deletions.contains(meeting.as_bytes()) || require_source(db, meeting).is_ok())
     }
 }
 

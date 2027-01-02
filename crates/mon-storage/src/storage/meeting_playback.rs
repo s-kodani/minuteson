@@ -81,7 +81,7 @@ impl Storage {
             .lock()
             .map_err(|_| "DBロックを取得できません")?;
         let durations = super::meeting_audio::stored_durations(&db)?;
-        // 削除の記録を読めないときは、どの会議の音声も使えるとはみなさない。
+        // 削除・救出の記録を読めないときは、どの会議の音声も使えるとはみなさない。
         let claimed = super::deletion::audio::Claimed::read(&db).ok();
         Ok(meetings
             .into_iter()
