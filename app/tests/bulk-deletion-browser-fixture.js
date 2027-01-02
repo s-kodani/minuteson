@@ -24,6 +24,11 @@ const b = window.bulkFixture = {
   deleted: [], audioDeleted: [], idOf,
   // 削除できるかの問い合わせ1回ごとの会議名。
   checked: [],
+  // 一覧の会議から行を組み立てるときに読む値（状態）の、読み取りの回数。
+  rowReads: 0,
+  diagnostics: [],
+  reread: () => emit("background-cleanup-finished"),
+  addMeetings: count => { f.meetings = [...f.meetings, ...Array.from({ length: count }, (_, i) => make(`多数の会議${i}`, "recorded", 9 + i))]; return emit("background-cleanup-finished"); },
   // 裏の処理で会議が増えて、一覧が読み直される。
   addMeeting: title => { f.meetings = [...f.meetings, make(title, "recorded", 8)]; return emit("background-cleanup-finished"); },
 };
@@ -48,6 +53,8 @@ mockIPC(async (command, args) => {
       return { meetingId, available: blockers.length === 0, audioDeleted: b.audioDeletedIds.has(meetingId) ? true : m?.lifecycle === "draft" ? null : false, blockers: structuredClone(blockers) };
     });
   }
+  if (command === "list_meetings") return structuredClone(f.meetings).map(({ lifecycle, ...row }) => Object.defineProperty(row, "lifecycle", { enumerable: true, get() { b.rowReads++; return lifecycle; } }));
+  if (command === "get_meeting_list_diagnostics") return { items: structuredClone(b.diagnostics) };
   if (command === "get_deletion_items") return { items: [], deletingMeetingIds: [], writeBlocked: false, restartRequired: false, reason: null };
   if (command === "get_audio_deletion_items") return { items: [], writeBlocked: false, restartRequired: false, reason: null };
   if (["get_analysis_jobs", "list_restored_meeting_ids"].includes(command)) return [];

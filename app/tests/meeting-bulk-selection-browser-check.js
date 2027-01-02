@@ -296,6 +296,63 @@ async (page, capturePath) => {
   await expectAsked([[...all, "追加の会議"]], "after the meeting list changed");
   results.push("only unchecked meetings are asked about; focus, return and list changes check all again");
 
+  // 15. 会議名の変更の入力では、隠れている一覧の行を組み立て直さない。
+  await open();
+  await page.locator(".meeting-name", { hasText: T.b }).click();
+  await page.getByRole("button", { name: "会議名を変更", exact: true }).click();
+  const renameInput = page.getByRole("dialog").getByRole("textbox");
+  await renameInput.fill("");
+  await page.clock.runFor(1000);
+  await renders();
+  await page.evaluate(() => { window.bulkFixture.rowReads = 0; });
+  await renameInput.pressSequentially("新しい名前");
+  check((await renders()).MainWindow >= 5, "typing the new title did not redraw the main window");
+  check(await page.evaluate(() => window.bulkFixture.rowReads) === 0, `typing a new title rebuilt list rows (${await page.evaluate(() => window.bulkFixture.rowReads)} reads)`);
+  results.push("typing a new meeting title does not rebuild the hidden list rows");
+
+  // 16. 会議が多くても、選択の描き直しで会議の数の2乗の探索をしない。通知の部品は、診断のある会議の分だけ。
+  await open();
+  await renders();
+  await page.evaluate(() => window.bulkFixture.addMeetings(200));
+  await until(async () => (await listed()).length === 208, "many meetings listed");
+  const notices = (await renders()).ToastNotice ?? 0;
+  check(notices < 200, `meetings without diagnostics made notices (${notices})`);
+  await page.getByRole("button", { name: "選択", exact: true }).click();
+  await until(async () => await box("a").isEnabled(), "many meetings checked");
+  await page.evaluate(() => {
+    const find = Array.prototype.find;
+    window.monFindSteps = 0;
+    Array.prototype.find = function (test, self) { return find.call(this, (...args) => { window.monFindSteps++; return test.apply(self, args); }); };
+    window.monRestoreFind = () => { Array.prototype.find = find; };
+  });
+  await box("a").check();
+  await page.getByRole("status").filter({ hasText: "1件を選択中" }).waitFor();
+  const steps = await page.evaluate(() => { window.monRestoreFind(); return window.monFindSteps; });
+  check(steps < 208 * 10, `one selection searched ${steps} meetings`);
+  results.push("selection looks meetings up by ID and only diagnosed meetings have notices");
+
+  // 17. 診断の通知は、消した後に診断がなくなって再び起きたら、もう一度履歴に出る。
+  await open();
+  const integrity = page.locator(".notification-rows").getByText(`会議「${T.a}」：音声なし。`, { exact: false });
+  const diagnose = async on => {
+    await page.evaluate(([title, on]) => {
+      const f = window.bulkFixture;
+      f.diagnostics = on ? [{ meetingId: f.idOf(title), reason: "audio_missing", message: "合成診断" }] : [];
+      return f.reread();
+    }, [T.a, on]);
+    await page.clock.runFor(300);
+  };
+  await page.getByRole("button", { name: "通知一覧", exact: true }).click();
+  await diagnose(true);
+  await integrity.waitFor();
+  await page.getByRole("button", { name: "注意通知を削除", exact: true }).click();
+  await integrity.waitFor({ state: "detached" });
+  await diagnose(true);
+  check(await integrity.count() === 0, "a removed notice returned while its diagnostic was unchanged");
+  await diagnose(false); await diagnose(true);
+  await integrity.waitFor();
+  results.push("a diagnostic that disappears and returns is announced again after its notice was removed");
+
   // 狭い幅の選択モードでも列の並びは通常と同じで、収まらない分は表の枠の中で横にスクロールする。
   await open("", { width: 400, height: 844 }); await select(); await pick("a");
   const geometry = async () => page.evaluate(() => {

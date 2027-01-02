@@ -38,14 +38,14 @@ export function useMeetingBulkSelection({ actions, visibleIds, hidden }: { actio
   const toggle = useRef<HTMLButtonElement>(null);
   const noteId = useId();
   const running = stage?.phase === "running";
-  const visible = useMemo(() => new Set(visibleIds), [visibleIds.join("\n")]);
-  const known = useMemo(() => new Set(rows.map(row => row.id)), [rows]);
+  const visible = useMemo(() => new Set(visibleIds), [visibleIds]);
+  const byId = useMemo(() => new Map(rows.map(row => [row.id, row])), [rows]);
   // 削除できるかは、見えている会議と、選んだ会議だけを確かめる。
   const ids = useMemo(() => rows.filter(row => visible.has(row.id) || selected.has(row.id)).map(row => row.id), [rows, visible, selected]);
-  const key = JSON.stringify(ids);
+  const key = useMemo(() => JSON.stringify(ids), [ids]);
   // 確かめた結果は、会議の一覧が変わるか recheck するまで使い回し、まだ結果のない会議だけを問い合わせる。
   // recheck は、選択の開始、画面に戻ったとき、会議の画面を開いたとき、一括の処理の後、再確認で行う。
-  const generation = JSON.stringify([rechecks, rows.map(row => [row.id, row.hasAudio])]);
+  const generation = useMemo(() => JSON.stringify([rechecks, rows.map(row => [row.id, row.hasAudio])]), [rechecks, rows]);
   const checked = availability.generation === generation && !availability.error ? availability.rows : noRows;
 
   useEffect(() => {
@@ -73,14 +73,14 @@ export function useMeetingBulkSelection({ actions, visibleIds, hidden }: { actio
     if (!row) return "削除できる状態か確認しています。";
     return row.blockers.length ? row.blockers.map(blocker => blocker.reason).join(" ") : null;
   };
-  const hasAudio = (id: string) => !!rows.find(row => row.id === id)?.hasAudio && availability.rows.get(id)?.audioDeleted !== true;
+  const hasAudio = (id: string) => !!byId.get(id)?.hasAudio && availability.rows.get(id)?.audioDeleted !== true;
   const audioNote = (id: string): string | null => {
-    if (rows.find(row => row.id === id)?.hasAudio === false) return "音声がありません。音声のみ削除の対象外です。";
+    if (byId.get(id)?.hasAudio === false) return "音声がありません。音声のみ削除の対象外です。";
     if (availability.rows.get(id)?.audioDeleted === true) return "音声は削除済みです。音声のみ削除の対象外です。";
     return null;
   };
-  const summary = bulkSummary({ rows, visible, selected, reason: reasonOf, hasAudio });
-  const selectable = rows.filter(row => visible.has(row.id) && reasonOf(row.id) === null);
+  const summary = useMemo(() => bulkSummary({ rows, visible, selected, reason: reasonOf, hasAudio }), [rows, visible, selected, availability]);
+  const selectable = useMemo(() => rows.filter(row => visible.has(row.id) && reasonOf(row.id) === null), [rows, visible, availability]);
   const allOn = selectable.length > 0 && selectable.every(row => selected.has(row.id));
   const someOn = selectable.some(row => selected.has(row.id));
   const gateOf = (kind: BulkKind) => actions.gate(kind);
@@ -110,7 +110,7 @@ export function useMeetingBulkSelection({ actions, visibleIds, hidden }: { actio
     } else {
       // 失敗した会議と始めなかった会議は、選んだままにして、もう一度実行できるようにする。
       const finished = new Set(result.succeeded.map(item => item.id));
-      setSelected(previous => new Set([...previous].filter(id => !finished.has(id) && known.has(id))));
+      setSelected(previous => new Set([...previous].filter(id => !finished.has(id) && byId.has(id))));
       setStage({ phase: "result", kind, total: items.length, result });
     }
   };
