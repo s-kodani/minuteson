@@ -3,7 +3,7 @@ import { subscribeDataState } from "./data-operation-events";
 import { observeSnapshots } from "./snapshot-resource";
 import { browserFocus, browserSchedule } from "./snapshot-browser";
 import { useEffect, useRef } from "react";
-import { assertDataJobs, type DataJob, assertDataAvailability, acceptDataSnapshot, checkedStorageWriteState, type DataAvailability, type DataSnapshot, type StorageWriteState } from "./data-operation-state";
+import { assertDataJobs, dataJobMissing, progressedDataJobs, type DataJob, assertDataAvailability, acceptDataSnapshot, checkedStorageWriteState, type DataAvailability, type DataSnapshot, type StorageWriteState } from "./data-operation-state";
 import { assertDeletionListing, type DeletionListing } from "./deletion-state";
 import { assertModelBodyDeletionListing, type ModelBodyDeletionListing } from "./model-deletion-operation-state";
 import { assertAudioDeletionListing, type AudioDeletionListing } from "./audio-deletion-operation-state";
@@ -55,9 +55,12 @@ export function useDataOperation() {
   const [jobs, setJobs] = useStableState<DataJob[]>([]);
   const [jobsError, setJobsError] = useStableState("");
   const jobsRead = useRef(0);
+  const jobRows = useRef<DataJob[]>([]);
+  // 読み取り中に届いた進み具合を、古い一覧で戻さない。
+  const showJobs = (rows: DataJob[]) => { jobRows.current = progressedDataJobs(rows, current.current); setJobs(jobRows.current); };
   const refreshJobs = async () => {
     const generation = ++jobsRead.current;
-    try { const rows: unknown = await invoke("list_data_jobs"); assertDataJobs(rows); if (generation === jobsRead.current) { setJobs(rows); setJobsError(""); mark("jobs", false); } }
+    try { const rows: unknown = await invoke("list_data_jobs"); assertDataJobs(rows); if (generation === jobsRead.current) { showJobs(rows); setJobsError(""); mark("jobs", false); } }
     catch (cause) { if (generation === jobsRead.current) { setJobsError(String(cause)); mark("jobs", true); } }
   };
   const dismissJob = async (token: string) => { jobsRead.current++; await invoke("dismiss_data_job", { token }); await refreshJobs(); };
@@ -136,8 +139,12 @@ export function useDataOperation() {
   const disconnect = (cause: unknown) => { setConnected(false); setAvailability(null); setError(String(cause)); };
   const receive = (next: DataSnapshot, changed: () => void) => {
     try {
-      // 進み具合だけの合図は、一覧の進み具合を読み直せば足りる。
-      if (!apply(next)) { void refreshJobs(); return; }
+      // 進み具合だけの合図は、中身で手元の一覧を更新すれば足りる。
+      if (!apply(next)) {
+        const value = current.current!;
+        if (!value.busy || dataJobMissing(jobRows.current, value)) void refreshJobs(); else showJobs(jobRows.current);
+        return;
+      }
       ++readEpoch.current;
     } catch (cause) { disconnect(cause); }
     changed();

@@ -42,6 +42,15 @@ export function assertDataJobs(value: unknown): asserts value is DataJob[] {
     seen.add(job.snapshot.token);
   }
 }
+/** 一覧の同じ処理の行を、より新しい実行中の状態に置き換える。Rust の一覧も実行中の行には同じ状態を入れる。
+ * 終わった処理の行は終了時刻も変わるため、ここでは作らずに読み直す。 */
+export function progressedDataJobs(jobs: DataJob[], snapshot: DataSnapshot | null): DataJob[] {
+  return !snapshot?.busy ? jobs : jobs.map(job => job.snapshot.token === snapshot.token && job.snapshot.revision < snapshot.revision
+    ? { ...job, snapshot } : job);
+}
+/** 一覧にあるはずの処理（バックアップ・復元）が、手元の一覧にないか。削除は一覧に載らない。 */
+export const dataJobMissing = (jobs: DataJob[], snapshot: DataSnapshot) =>
+  ["backup", "restore"].includes(snapshot.kind ?? "") && !jobs.some(job => job.snapshot.token === snapshot.token);
 export type DataAvailabilityReasonCode = "recording_active" | "import_active" | "operation_active" | "storage_restart_required" | "meeting_deletion_pending";
 export interface DataAvailability { available: boolean; reason: string | null; reasonCode: DataAvailabilityReasonCode | null; deletionAvailable: boolean; deletionReason: string | null; deletionReasonCode: DataAvailabilityReasonCode | null }
 export interface StorageWriteState { readOnly: boolean; reasons: string[]; salvageAvailable: boolean }

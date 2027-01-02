@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acceptDataSnapshot, assertDataSnapshot, checkedStorageWriteState, dataRequest, type DataSnapshot } from "../src/data-operation-state.ts";
+import { acceptDataSnapshot, assertDataSnapshot, checkedStorageWriteState, dataJobMissing, dataRequest, progressedDataJobs, type DataSnapshot } from "../src/data-operation-state.ts";
 const id = (n: number) => `${n}1111111-1111-4111-8111-111111111111`;
 const ready = (): DataSnapshot => ({ revision: 2, token: id(1), kind: "restore", phase: "ready", busy: false,
   backupPreview: null, backupReceipt: null, restoreReceipt: null, restartRequired: false, attentionRequired: false, errorMessage: null, retryAllowed: true,
@@ -96,4 +96,21 @@ test("deleted-audio restore terminal replay keeps the preview's exact unavailabl
   }
   assert.doesNotThrow(() => assertDataSnapshot({ ...s, restorePreview: null }));
   assert.throws(() => assertDataSnapshot({ ...s, restorePreview: null, restoreReceipt: { ...s.restoreReceipt!, deletedAudioMeetingCount: 0 } }));
+});
+
+test("a running progress notice replaces only its own job row", () => {
+  const running = (revision: number, completed: number): DataSnapshot => ({ ...ready(), phase: "publishing", busy: true, retryAllowed: false, revision,
+    progress: { stage: "copying_restore", completed, total: 10, unit: "files" } });
+  const other = { snapshot: { ...ready(), token: id(6) }, startedAtMs: 1, finishedAtMs: null };
+  const jobs = [other, { snapshot: running(5, 1), startedAtMs: 2, finishedAtMs: null }];
+  const next = running(6, 2);
+  // Rust の一覧を読み直した行（同じ状態と、変わらない開始時刻）と等しい。
+  assert.deepEqual(progressedDataJobs(jobs, next), [other, { snapshot: next, startedAtMs: 2, finishedAtMs: null }]);
+  assert.deepEqual(progressedDataJobs(jobs, running(4, 0)), jobs);
+  // 終わった処理は終了時刻も変わるので、手元では作らない。
+  assert.deepEqual(progressedDataJobs(jobs, { ...running(6, 2), busy: false }), jobs);
+  assert.deepEqual(progressedDataJobs(jobs, null), jobs);
+  assert.equal(dataJobMissing(jobs, next), false);
+  assert.equal(dataJobMissing([other], next), true);
+  assert.equal(dataJobMissing([], { ...next, kind: "deletion" }), false);
 });
