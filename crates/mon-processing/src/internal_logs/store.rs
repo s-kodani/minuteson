@@ -1,8 +1,10 @@
 use super::*;
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 
 const SCAN_BYTES: u64 = 8 * 1024 * 1024;
+/// 起動時に各ファイルの両端で読む量。本文の上限（`MAX_MESSAGE`）の行が普通は収まる大きさ。
+const EDGE_BYTES: u64 = 2 * MAX_MESSAGE as u64;
 struct Segment {
     path: PathBuf,
     bytes: u64,
@@ -68,15 +70,22 @@ pub(super) fn open_read(path: &Path) -> Result<File, String> {
     }
     Ok(file)
 }
+/// ログのファイルを読む唯一の入り口。テストはここで読んだ量を数える。
+fn read_range(file: &mut File, start: u64, length: u64) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    file.seek(SeekFrom::Start(start))
+        .and_then(|_| file.take(length).read_to_end(&mut bytes))
+        .map_err(|e| e.to_string())?;
+    #[cfg(test)]
+    tests::READ_BYTES.with(|total| total.set(total.get() + bytes.len() as u64));
+    Ok(bytes)
+}
 fn entries(path: &Path) -> Result<(Vec<Entry>, bool), String> {
-    let file = open_read(path)?;
+    let mut file = open_read(path)?;
     if file.metadata().map_err(|e| e.to_string())?.len() > SEGMENT_BYTES {
         return Err("ログファイルが上限を超えています".into());
     }
-    let mut bytes = Vec::new();
-    file.take(SEGMENT_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
+    let bytes = read_range(&mut file, 0, SEGMENT_BYTES + 1)?;
     let mut result = Vec::new();
     let mut invalid = false;
     for line in bytes.split_inclusive(|b| *b == b'\n') {
@@ -90,6 +99,34 @@ fn entries(path: &Path) -> Result<(Vec<Entry>, bool), String> {
         }
     }
     Ok((result, invalid))
+}
+/// 起動時に使う、ファイルの最初と最後の番号と、不完全な記録の有無。
+/// 1つのファイルは1つの起動の中で番号の昇順に追記するだけなので、両端の行で範囲が決まる。
+/// 両端の行を確かめられないファイルだけ全体を読む。途中の壊れた行は、表示で読んだときに分かる。
+fn bounds(path: &Path) -> Result<(u64, u64, bool), String> {
+    let mut file = open_read(path)?;
+    let size = file.metadata().map_err(|e| e.to_string())?.len();
+    if size > 2 * EDGE_BYTES && size <= SEGMENT_BYTES {
+        let head = read_range(&mut file, 0, EDGE_BYTES)?;
+        let tail = read_range(&mut file, size - EDGE_BYTES, EDGE_BYTES)?;
+        let first = head.split(|b| *b == b'\n').next().unwrap_or_default();
+        // 末尾の改行がなければ、書きかけの行で終わっている。
+        let last = tail.strip_suffix(b"\n").and_then(|lines| {
+            let start = lines.iter().rposition(|b| *b == b'\n')? + 1;
+            Some(&lines[start..])
+        });
+        let id = |line: &[u8]| serde_json::from_slice::<Entry>(line).ok().map(|e| e.id);
+        if let (Some(first), Some(last)) = (id(first), last.and_then(id)) {
+            if first <= last {
+                return Ok((first, last, false));
+            }
+        }
+    }
+    drop(file);
+    let (records, invalid) = entries(path)?;
+    let first = records.iter().map(|e| e.id).min().unwrap_or(0);
+    let last = records.iter().map(|e| e.id).max().unwrap_or(0);
+    Ok((first, last, invalid))
 }
 impl Store {
     fn open(root: PathBuf) -> Result<Self, String> {
@@ -130,14 +167,12 @@ impl Store {
             let Some(created) = owned_name(&file.file_name().to_string_lossy()) else {
                 continue;
             };
-            match entries(&file.path()) {
-                Ok((records, invalid)) => {
+            match bounds(&file.path()) {
+                Ok((first, last, invalid)) => {
                     if invalid {
                         store.status.storage_error =
                             Some("一部のログが不完全です。読み取れる記録だけ表示します".into());
                     }
-                    let first = records.iter().map(|e| e.id).min().unwrap_or(0);
-                    let last = records.iter().map(|e| e.id).max().unwrap_or(0);
                     store.sequence = store.sequence.max(last);
                     store.segments.push(Segment {
                         path: file.path(),
@@ -381,6 +416,88 @@ pub(super) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+    thread_local! { pub(super) static READ_BYTES: Cell<u64> = const { Cell::new(0) }; }
+    /// 端だけを読む大きさのファイルを1つ作り、そのパスを返す。
+    fn large_segment(root: &Path) -> PathBuf {
+        let mut store = Store::open(root.into()).unwrap();
+        let text = "x".repeat(8 * 1024);
+        for _ in 0..100 {
+            store.append(entry(&text)).unwrap();
+        }
+        assert_eq!(store.segments.len(), 1);
+        store.segments[0].path.clone()
+    }
+    fn reopen(root: &Path) -> (Store, u64) {
+        READ_BYTES.set(0);
+        let store = Store::open(root.into()).unwrap();
+        (store, READ_BYTES.get())
+    }
+    #[test]
+    fn internal_logs_open_reads_only_the_edges_of_each_segment() {
+        let root = tempfile::tempdir().unwrap();
+        let path = large_segment(root.path());
+        let size = std::fs::metadata(&path).unwrap().len();
+        let (mut store, read) = reopen(root.path());
+        assert!(size > 800 * 1024);
+        assert!(read <= 2 * EDGE_BYTES, "{read} / {size}");
+        assert_eq!((store.segments[0].first, store.segments[0].last), (1, 100));
+        store.append(entry("after restart")).unwrap();
+        let page = store.query(&Query::default()).unwrap();
+        assert_eq!(page.entries.len(), 101);
+        assert!(page.entries.windows(2).all(|p| p[0].id + 1 == p[1].id));
+    }
+    #[test]
+    fn internal_logs_damaged_edges_never_repeat_ids() {
+        // 末尾が途中で切れた・末尾の行が壊れた・先頭の行が壊れた、の3つ。
+        for damage in ["torn", "last", "first"] {
+            let root = tempfile::tempdir().unwrap();
+            let path = large_segment(root.path());
+            let mut bytes = std::fs::read(&path).unwrap();
+            match damage {
+                "torn" => bytes.extend_from_slice(b"{\"id\":101"),
+                "last" => bytes.extend_from_slice(b"{\"id\":101}\n"),
+                _ => bytes[0] = b'x',
+            }
+            std::fs::write(&path, bytes).unwrap();
+            let (mut store, _) = reopen(root.path());
+            assert!(store.status.storage_error.is_some(), "{damage}");
+            assert_eq!(store.sequence, 100, "{damage}");
+            store.append(entry("after restart")).unwrap();
+            let page = store.query(&Query::default()).unwrap();
+            assert!(
+                page.entries.windows(2).all(|p| p[0].id < p[1].id),
+                "{damage}"
+            );
+            assert_eq!(page.entries.last().unwrap().id, 101, "{damage}");
+        }
+    }
+    #[test]
+    fn internal_logs_empty_segment_does_not_reset_the_sequence() {
+        let root = tempfile::tempdir().unwrap();
+        large_segment(root.path());
+        let empty = format!("mon-log-9000000000000-{}.jsonl", uuid::Uuid::new_v4());
+        std::fs::write(root.path().join(empty), b"").unwrap();
+        let (mut store, _) = reopen(root.path());
+        assert!(store.status.storage_error.is_none());
+        store.append(entry("after restart")).unwrap();
+        assert_eq!(store.sequence, 101);
+    }
+    #[test]
+    fn internal_logs_damage_inside_a_segment_is_reported_when_read() {
+        let root = tempfile::tempdir().unwrap();
+        let path = large_segment(root.path());
+        let mut bytes = std::fs::read(&path).unwrap();
+        let middle = bytes.len() / 2;
+        let line = middle + bytes[middle..].iter().position(|b| *b == b'\n').unwrap() + 1;
+        bytes[line] = b'x';
+        std::fs::write(&path, bytes).unwrap();
+        let (mut store, _) = reopen(root.path());
+        assert!(store.status.storage_error.is_none());
+        let page = store.query(&Query::default()).unwrap();
+        assert_eq!(page.entries.len(), 99);
+        assert!(page.status.storage_error.is_some());
+    }
     fn entry(text: &str) -> Entry {
         Entry::new(
             &Context {
