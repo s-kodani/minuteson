@@ -84,6 +84,7 @@ export function MinutesPromptSettings({ visible, locked }: { visible: boolean; l
     <div className="heading-with-info"><h2>議事録生成プロンプト</h2><InfoPopover label="議事録生成プロンプト">すべての会議・モデルで共通の設定です。編集内容は自動保存され、次の新規生成から使われます。</InfoPopover></div>
     <div>
       <div className="heading-with-info prompt-title-row"><label htmlFor={fieldId} className="prompt-label">{label}</label><InfoPopover label={label}>文字起こしから議事録を作成するときに使います。</InfoPopover>
+        <SaveStatus text={loading ? "読込中…" : state.saving ? "保存中…" : state.dirty ? "未保存" : ""} savedEvent={savedEvent} />
         <div className="prompt-title-actions">
           <IconButton label="議事録プロンプト設定を再読込" icon="refresh" type="button" className="small-secondary" disabled={locked || loading || state.saving || composing || confirm.pending} onClick={() => void reload()} />
           <button type="button" className="small-secondary" aria-label={`${label}をデフォルトに戻す`} disabled={disabled || state.saving || composing || state.payload?.extractPrompt === state.draft?.defaults.extractPrompt} onClick={() => void reset()}>デフォルトに戻す</button>
@@ -99,10 +100,9 @@ export function MinutesPromptSettings({ visible, locked }: { visible: boolean; l
       </div>
     </div>
     <div className="heading-with-info"><label className="prompt-citations"><input type="checkbox" checked={state.payload?.citations ?? true} disabled={disabled} onChange={event => { const citations = event.target.checked; queue.edit(value => ({ ...value, citations })); }} />{citationsLabel}</label><InfoPopover label={citationsLabel}>議事録の段落や箇条書きに、根拠の発言を再生できるリンクを付けます。</InfoPopover></div>
-    <div className="analysis-actions">
-      <SaveStatus text={loading ? "読込中…" : state.saving ? "保存中…" : state.dirty ? "未保存" : ""} savedEvent={savedEvent} />
-      {state.error && <button type="button" disabled={disabled || state.saving || composing || invalid} onClick={() => void queue.retry().catch(() => {})}>保存を再試行</button>}
-    </div>
+    {state.error && <div className="analysis-actions">
+      <button type="button" disabled={disabled || state.saving || composing || invalid} onClick={() => void queue.retry().catch(() => {})}>保存を再試行</button>
+    </div>}
     <IssueNotice scope="minutes-prompts" type="preferences" label="議事録プロンプト設定" message={readError || state.error || ""} action={state.error && !invalid ? { kind: "retry", label: "プロンプトの保存を再試行", disabled: disabled || state.saving || composing, run: async () => { await queue.retry(); } } : readError ? { kind: "retry", label: "プロンプト設定を再読込", disabled: locked || loading, run: load } : undefined} />
   </section>;
 }

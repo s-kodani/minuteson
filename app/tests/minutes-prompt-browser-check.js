@@ -50,6 +50,9 @@ async page => {
   const idleHeight = (await panel.boundingBox()).height;
   await extract.fill("表形式で自由にまとめる"); await saved();
   check(await savedMark.locator("svg.action-icon").count()===1, "saved mark has no check icon");
+  const [markBox, reloadBox] = await Promise.all([savedMark.locator(".save-status-saved"), panel.getByRole("button", {name:"議事録プロンプト設定を再読込",exact:true})].map(locator => locator.boundingBox()));
+  check(Math.abs(markBox.y + markBox.height / 2 - reloadBox.y - reloadBox.height / 2) <= 1.5
+    && markBox.x + markBox.width < reloadBox.x && reloadBox.x - markBox.x - markBox.width <= 12, "saved mark is not just left of reload");
   check((await panel.boundingBox()).height===idleHeight, "saved mark changed the panel height");
   await page.clock.runFor(3100); await savedMark.waitFor({state:"detached"});
   check((await panel.boundingBox()).height===idleHeight, "the panel height changed when the saved mark disappeared");
@@ -62,8 +65,7 @@ async page => {
   const citations = panel.getByRole("checkbox", {name:"根拠となる発言の引用を付ける",exact:true});
   check(await citations.isChecked() && await citations.isEnabled(), "citations are not on by default");
   const top = async locator => (await locator.boundingBox()).y;
-  check(await top(extract) < await top(citations)
-    && await top(citations) < await top(panel.getByRole("status")), "citation checkbox is not between the textarea and the save status");
+  check(await top(extract) < await top(citations), "citation checkbox is not below the textarea");
   await citations.uncheck(); await saved();
   check((await payload()).citations===false, "unchecking was not autosaved");
   check((await payload()).extractPrompt==="既定の作成用プロンプト", "citation choice changed the prompt");
