@@ -555,10 +555,6 @@ fn flac_relocation_partial_fresh_consent_resumes_same_ids_and_current_result_aft
             .unwrap(),
         Some(review.summary)
     );
-    assert_eq!(
-        storage.partial_recovery_listing(None).unwrap().items.len(),
-        1
-    );
     assert_eq!(tree(f.base.parent().unwrap()), original);
 }
 

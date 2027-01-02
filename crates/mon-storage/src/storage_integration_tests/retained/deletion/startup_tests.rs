@@ -134,22 +134,11 @@ fn deletion_startup_rejects_row_only_completion_without_rewriting_or_granting_re
         .unwrap();
         db.execute("INSERT INTO maintenance_operations VALUES(?1,?2,'delete_meeting','cleanup',NULL,?3,?4,1,'{}',NULL,1,1)",
             params![operation, meeting.id, scope.encode().unwrap(), scope.hash().unwrap()]).unwrap();
-        // Test-only SQL primitives create a canonical former row-only shape.
-        // This is a rejection fixture, not a production conversion path.
-        database::erase_confirmed_rows(
-            &db,
-            &operation,
-            &scope,
-            &crate::storage::test_support::never_cancelled,
-        )
-        .unwrap();
-        database::finish_database_purge(
-            &db,
-            &operation,
-            &scope,
-            &crate::storage::test_support::never_cancelled,
-        )
-        .unwrap();
+        // 行だけを消した古い形の完了の記録を作る。製品はこの形を書かず、起動時に拒む。
+        let tx = db.unchecked_transaction().unwrap();
+        database::erase_rows(&tx, &scope, &crate::storage::test_support::never_cancelled).unwrap();
+        tx.execute("UPDATE maintenance_operations SET state='completed',progress_json='{\"databaseDeleted\":true,\"databasePurged\":true}' WHERE id=?1", params![operation]).unwrap();
+        tx.commit().unwrap();
         database::verify_rows_absent(&db, &scope, &crate::storage::test_support::never_cancelled)
             .unwrap();
         assert_eq!(
