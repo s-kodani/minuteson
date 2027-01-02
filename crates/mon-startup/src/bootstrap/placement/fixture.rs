@@ -1,6 +1,5 @@
 use super::*;
 
-pub const JOURNAL: &str = super::history::JOURNAL;
 pub const REGISTRY: &str = super::history::REGISTRY;
 
 pub struct Fixture {

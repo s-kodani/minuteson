@@ -116,36 +116,6 @@ fn ui_preferences_theme_write_failure_keeps_saved_theme() {
     );
 }
 
-#[cfg(target_os = "macos")]
-#[test]
-fn ui_preferences_native_maintenance_blocks_theme_writes_but_keeps_reads() {
-    let root = tempfile::tempdir().unwrap();
-    let storage = Storage::open(root.path().into()).unwrap();
-    storage
-        .save_ui_preferences(0, payload(Theme::Dark))
-        .unwrap();
-    let before = rows(&storage);
-    let snapshot = storage
-        .prepare_relocation_snapshot(&crate::storage::test_support::never_cancelled)
-        .unwrap();
-    assert_eq!(
-        storage.ui_preferences().unwrap().payload,
-        payload(Theme::Dark)
-    );
-    assert!(storage
-        .save_ui_preferences(1, payload(Theme::Light))
-        .is_err());
-    assert_eq!(rows(&storage), before);
-    snapshot
-        .retire_source_for_restart(&crate::storage::test_support::never_cancelled)
-        .unwrap();
-    drop(snapshot);
-    assert!(storage
-        .save_ui_preferences(1, payload(Theme::Light))
-        .is_err());
-    assert_eq!(rows(&storage), before);
-}
-
 #[test]
 fn ui_preferences_default_is_read_only_and_theme_persists_without_changing_content() {
     let root = tempfile::tempdir().unwrap();
@@ -315,47 +285,4 @@ fn ui_preferences_size_limit_and_save_failure_do_not_create_or_replace_settings(
         .save_ui_preferences(1, payload(Theme::Light))
         .is_err());
     assert_eq!(rows(&storage), before);
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn ui_preferences_held_native_snapshot_and_retired_storage_never_accept_theme_writes() {
-    let root = tempfile::tempdir().unwrap();
-    let storage = Storage::open(root.path().into()).unwrap();
-    storage
-        .save_ui_preferences(0, payload(Theme::Dark))
-        .unwrap();
-    let before = rows(&storage);
-    let snapshot = storage
-        .prepare_relocation_snapshot(&crate::storage::test_support::never_cancelled)
-        .unwrap();
-    assert_eq!(
-        storage.ui_preferences().unwrap().payload,
-        payload(Theme::Dark)
-    );
-    assert!(storage
-        .save_ui_preferences(1, payload(Theme::Light))
-        .is_err());
-    assert_eq!(rows(&storage), before);
-    drop(snapshot);
-    storage
-        .save_ui_preferences(1, payload(Theme::Light))
-        .unwrap();
-    let snapshot = storage
-        .prepare_relocation_snapshot(&crate::storage::test_support::never_cancelled)
-        .unwrap();
-    snapshot
-        .retire_source_for_restart(&crate::storage::test_support::never_cancelled)
-        .unwrap();
-    drop(snapshot);
-    let before = rows(&storage);
-    assert!(storage.restart_required());
-    assert!(storage
-        .save_ui_preferences(2, payload(Theme::Dark))
-        .is_err());
-    assert_eq!(rows(&storage), before);
-    assert_eq!(
-        storage.ui_preferences().unwrap().payload,
-        payload(Theme::Light)
-    );
 }

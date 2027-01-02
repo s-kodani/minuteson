@@ -7,7 +7,6 @@ use mon_storage::test_support::flac_relocation::recover_completed_recordings;
 use rusqlite::{params, Connection};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -784,41 +783,6 @@ fn flac_relocation_rehashed_binding_still_requires_the_independently_placed_inod
         assert_eq!(std::fs::read(&registry_path).unwrap(), registry);
         assert_eq!(tree(&target.join("meetings")), audio);
     }
-}
-
-#[test]
-fn flac_relocation_source_capture_cancel_and_busy_converter_never_mint_ownership() {
-    let f = failed();
-    let original = tree(f.base.parent().unwrap());
-    let snapshot = f
-        .storage
-        .prepare_relocation_snapshot(&mon_storage::storage::test_support::never_cancelled)
-        .unwrap();
-    assert!(capture_source(&f.storage, &snapshot, &|| true).is_err());
-    let directory = Directory::open(&f.base).unwrap();
-    let lock = directory.required(LOCK, false).unwrap();
-    assert_eq!(
-        unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
-        0
-    );
-    let error = match capture_source(
-        &f.storage,
-        &snapshot,
-        &mon_storage::storage::test_support::never_cancelled,
-    ) {
-        Ok(_) => panic!("busy converter granted FLAC handoff"),
-        Err(error) => error,
-    };
-    assert!(error.contains("FLAC変換中"), "{error}");
-    drop(lock);
-    assert!(capture_source(
-        &f.storage,
-        &snapshot,
-        &mon_storage::storage::test_support::never_cancelled
-    )
-    .unwrap()
-    .is_some());
-    assert_eq!(tree(f.base.parent().unwrap()), original);
 }
 
 #[test]

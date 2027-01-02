@@ -2,8 +2,6 @@
 //! evidence, not a deletion permit or a destination-root admission. In
 //! particular, it is deliberately not Deserialize: saved JSON cannot recreate
 //! the typed source validation performed while the native write fence is held.
-#[cfg(all(any(test, feature = "test-support"), any(unix, windows)))]
-use super::intent;
 #[cfg(any(test, feature = "test-support"))]
 use super::startup;
 use super::{database, fs};

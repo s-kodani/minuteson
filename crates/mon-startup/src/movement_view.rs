@@ -12,11 +12,6 @@ pub struct MovePreview {
     pub file_count: Option<usize>,
     pub required_bytes: u64,
     pub available_bytes: u64,
-    pub pending: bool,
-    pub resume_allowed: bool,
-    pub resume_reason: Option<String>,
-    pub copied_paths: Option<usize>,
-    pub expected_paths: Option<usize>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -26,6 +21,5 @@ pub struct MoveReceipt {
     pub source: PathBuf,
     pub destination: PathBuf,
     pub restart_required: bool,
-    pub retained: bool,
     pub delete_source: bool,
 }

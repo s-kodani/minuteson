@@ -10,15 +10,6 @@ use std::{
 };
 use uuid::Uuid;
 
-/// Registers the real admission gate and the real owned copy that storage
-/// fixtures need.
-pub fn install() {
-    mon_admission::test_support::install();
-    crate::storage::deletion::relocation::receiver::install_synthetic_copy_inspector(
-        inspect_synthetic_copy,
-    );
-}
-
 /// A saved meeting whose audio was deleted under a real maintenance lease.
 pub fn deleted_current_meeting_for_test(storage: &Storage, operation: &str) -> String {
     let meeting = crate::test_support::backup_fixture_meeting(storage, operation);
@@ -49,7 +40,7 @@ impl NativeFixture {
         Self::with_audio_path(kept, full, false)
     }
     pub fn with_audio_path(kept: bool, full: bool, long: bool) -> Self {
-        install();
+        mon_admission::test_support::install();
         let base = tempfile::tempdir().unwrap();
         let parent = base.path().canonicalize().unwrap();
         let config = parent.join("config");
@@ -302,67 +293,4 @@ pub fn select_current(b: &Bootstrap, storage: &Storage, target: &Path) -> serde_
     assert_eq!(selected.meeting_root, target);
     assert!(selected.restart_required && storage.restart_required());
     control
-}
-
-fn inspect_synthetic_copy(
-    storage: &Storage,
-) -> crate::storage::deletion::relocation::receiver::Report {
-    let base = tempfile::tempdir().unwrap();
-    let base = base.path().canonicalize().unwrap();
-    let config = base.join("config");
-    let app_data = base.join("app-data");
-    let initial = Bootstrap::open(&config, &app_data).unwrap();
-    let seed = crate::storage::Storage::open(initial.root().to_owned()).unwrap();
-    initial.initialize_for_test(&seed).unwrap();
-    drop(seed);
-    drop(initial);
-    crate::bootstrap::set_test_root(&config, &app_data, storage.root());
-    let bootstrap = Bootstrap::open(&config, &app_data).unwrap();
-    bootstrap.initialize_for_test(storage).unwrap();
-    let target = base.join("copy");
-    std::fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&target)
-        .unwrap();
-    let snapshot = storage
-        .prepare_relocation_snapshot(&crate::test_support::never_cancelled)
-        .unwrap();
-    let operation = uuid::Uuid::new_v4().to_string();
-    bootstrap
-        .begin_move(
-            &operation,
-            &uuid::Uuid::new_v4().to_string(),
-            &target,
-            snapshot.manifest_hash(),
-            0,
-        )
-        .unwrap();
-    let mut placement = bootstrap
-        .pending_placement_for_test(&operation, &snapshot)
-        .unwrap();
-    placement
-        .copy(&snapshot, &crate::test_support::never_cancelled)
-        .unwrap();
-    let handoff = snapshot
-        .prepare_control_handoff(&crate::test_support::never_cancelled)
-        .unwrap();
-    placement
-        .install_history(&handoff, &crate::test_support::never_cancelled)
-        .unwrap();
-    let before = std::fs::read(target.join("meetings.sqlite3")).unwrap();
-    let registry_before = std::fs::read(target.join(".mon-scratch.sqlite3")).unwrap();
-    let report = placement
-        .inspect_deletion_handoff(&handoff, &crate::test_support::never_cancelled)
-        .unwrap();
-    report.require_clean().unwrap();
-    assert_eq!(
-        std::fs::read(target.join("meetings.sqlite3")).unwrap(),
-        before
-    );
-    assert_eq!(
-        std::fs::read(target.join(".mon-scratch.sqlite3")).unwrap(),
-        registry_before
-    );
-    assert_eq!(bootstrap.view().unwrap().meeting_root, storage.root());
-    report
 }

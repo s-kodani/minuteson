@@ -233,22 +233,38 @@ mod retained {
         assert_eq!(context.matches[0].state, "confirmed");
     }
     #[test]
-    fn native_image_copies_registry_owned_voice_clips_and_validates_their_hashes() {
+    fn placed_image_requires_registered_voice_clips_with_their_hashes() {
+        use mon_storage::storage::backup::relocation::verify_placed_image_with_controls;
         let (_root, storage, meeting, speaker) = super::super::voice::fixture();
         let person = super::super::voice::register(&storage, &meeting, &speaker);
         let id = storage.voice_people().unwrap()[0].samples[0].id.clone();
         let relative = mon_storage::storage::voice::audio::relative(&person, &id).unwrap();
-        let bytes = std::fs::read(storage.root().join(&relative)).unwrap();
         let snapshot = storage.prepare_relocation_snapshot(&|| false).unwrap();
-        snapshot.verify(&|| false).unwrap();
-        assert_eq!(
-            std::fs::read(relocation_image(&snapshot).join(&relative)).unwrap(),
-            bytes
-        );
-        let file = relocation_image(&snapshot).join(relative);
-        let mut changed = bytes;
+        let image = relocation_image(&snapshot);
+        let mut expected = snapshot.manifest().clone();
+        let verify =
+            |expected: &_| verify_placed_image_with_controls(image, expected, &|| false, &[]);
+        verify(&expected).unwrap();
+        // ファイルの一覧も同じ内容に合わせ、登録した声の音声との照合だけで拒否することを確かめる。
+        let file = image.join(&relative);
+        let mut changed = std::fs::read(&file).unwrap();
         changed[44] ^= 1;
-        std::fs::write(file, changed).unwrap();
-        assert!(snapshot.verify(&|| false).is_err());
+        std::fs::write(&file, &changed).unwrap();
+        let entry = expected
+            .entries
+            .iter()
+            .position(|entry| entry.relative_path == relative)
+            .unwrap();
+        expected.entries[entry].hash = Some(mon_core::hash::sha256_hex(&changed));
+        assert_eq!(
+            verify(&expected).unwrap_err(),
+            "移動対象の登録音声が一致しません"
+        );
+        std::fs::remove_file(&file).unwrap();
+        expected.entries.remove(entry);
+        assert_eq!(
+            verify(&expected).unwrap_err(),
+            "移動対象の登録音声がありません"
+        );
     }
 }

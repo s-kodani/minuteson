@@ -59,7 +59,6 @@ impl Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::Ordering;
 
     #[test]
     fn exact_preparation_id_title_and_initial_version_survive_reopen() {
@@ -118,15 +117,10 @@ mod tests {
     }
 
     #[test]
-    fn retired_or_database_failure_cannot_publish_new_preparation() {
+    fn database_failure_cannot_publish_new_preparation() {
         let dir = tempfile::tempdir().unwrap();
         let storage = Storage::open(dir.path().to_owned()).unwrap();
         let id = Uuid::new_v4().to_string();
-        storage.retired.store(true, Ordering::Release);
-        assert!(storage
-            .create_recording_draft(&id, "停止済み保存先")
-            .is_err());
-        storage.retired.store(false, Ordering::Release);
         storage.connection.lock().unwrap().execute_batch("CREATE TRIGGER reject_prepared_meeting BEFORE INSERT ON meetings BEGIN SELECT RAISE(ABORT,'injected write failure'); END;").unwrap();
         assert!(storage.create_recording_draft(&id, "作成失敗").is_err());
         assert!(storage.get_meeting(&id).unwrap().is_none());

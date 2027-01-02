@@ -582,25 +582,6 @@ pub fn synthetic_all_deletion_evidence(storage: &crate::storage::Storage) -> Str
 }
 
 #[cfg(all(feature = "test-support", any(unix, windows)))]
-static SYNTHETIC_COPY: std::sync::OnceLock<fn(&crate::storage::Storage) -> Report> =
-    std::sync::OnceLock::new();
-
-#[cfg(all(feature = "test-support", any(unix, windows)))]
-pub fn install_synthetic_copy_inspector(inspect: fn(&crate::storage::Storage) -> Report) {
-    let _ = SYNTHETIC_COPY.set(inspect);
-}
-
-#[cfg(all(feature = "test-support", any(unix, windows)))]
-pub fn inspect_synthetic_copy(storage: &crate::storage::Storage) -> Report {
-    SYNTHETIC_COPY
-        .get()
-        .copied()
-        .expect("合成コピーの検査が登録されていません。統合テストから実行してください")(
-        storage,
-    )
-}
-
-#[cfg(all(feature = "test-support", any(unix, windows)))]
 pub fn synthetic_keep_meeting(storage: &crate::storage::Storage, meeting: &str) -> String {
     let lease = crate::analysis_worker::AnalysisController::default()
         .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)

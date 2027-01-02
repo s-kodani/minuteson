@@ -2,77 +2,7 @@
 use super::*;
 use crate::storage::backup::relocation::direct::{Destination, Inventory};
 
-// 短命で数の少ない値のため、Box による間接参照は不要。変形の構築・照合の箇所を広く変えずに済ませる。
-#[allow(clippy::large_enum_variant)]
-pub enum Prepared {
-    New(NewMove),
-    Pending(Box<super::move_recovery::Review>),
-}
-impl Prepared {
-    pub fn preview(&self) -> MovePreview {
-        match self {
-            Self::New(p) => p.preview(),
-            Self::Pending(p) => p.preview(),
-        }
-    }
-    pub fn refresh(
-        &mut self,
-        b: &Bootstrap,
-        s: &Storage,
-        cancelled: &impl Fn() -> bool,
-        progress: &impl Fn(&str),
-    ) -> Result<(), String> {
-        match self {
-            Self::New(p) => p.refresh(b, s, cancelled, progress),
-            Self::Pending(p) => {
-                **p = b.prepare_pending_move(s, cancelled, progress)?;
-                Ok(())
-            }
-        }
-    }
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn publish(
-        &mut self,
-        b: &Bootstrap,
-        s: &Storage,
-        confirmation: &str,
-        cancelled: &impl Fn() -> bool,
-        progress: &impl Fn(&str),
-    ) -> Result<MoveReceipt, String> {
-        self.publish_with_cleanup(b, s, confirmation, false, cancelled, progress)
-    }
-
-    pub fn publish_with_cleanup(
-        &mut self,
-        b: &Bootstrap,
-        s: &Storage,
-        confirmation: &str,
-        delete_source: bool,
-        cancelled: &impl Fn() -> bool,
-        progress: &impl Fn(&str),
-    ) -> Result<MoveReceipt, String> {
-        match self {
-            Self::New(p) => p.publish(b, s, confirmation, delete_source, cancelled, progress),
-            Self::Pending(_) if delete_source => {
-                Err("旧方式の未完了移動ではコピー元を削除できません".into())
-            }
-            Self::Pending(p) => p.resume(b, s, confirmation, cancelled, progress),
-        }
-    }
-    pub fn keep(
-        &mut self,
-        b: &Bootstrap,
-        s: &Storage,
-        confirmation: &str,
-        cancelled: &impl Fn() -> bool,
-    ) -> Result<MoveReceipt, String> {
-        match self {
-            Self::Pending(p) => p.keep(b, s, confirmation, cancelled),
-            Self::New(_) => Err("未完了移動の保持確認ではありません".into()),
-        }
-    }
-}
-pub struct NewMove {
+pub struct Prepared {
     preview: MovePreview,
     parent: PathBuf,
     parent_file: File,
@@ -116,7 +46,7 @@ impl Bootstrap {
         }
         let operation_id = Uuid::new_v4().to_string();
         let target = parent.join(format!("MON-meetings-{operation_id}"));
-        let mut prepared = NewMove {
+        let mut prepared = Prepared {
             preview: MovePreview {
                 confirmation_id: String::new(),
                 operation_id,
@@ -126,11 +56,6 @@ impl Bootstrap {
                 file_count: None,
                 required_bytes: 0,
                 available_bytes: 0,
-                pending: false,
-                resume_allowed: true,
-                resume_reason: None,
-                copied_paths: None,
-                expected_paths: None,
             },
             parent,
             parent_file,
@@ -140,7 +65,7 @@ impl Bootstrap {
             inventory: None,
         };
         prepared.refresh(self, storage, cancelled, progress)?;
-        Ok(Prepared::New(prepared))
+        Ok(prepared)
     }
 }
 
@@ -184,7 +109,7 @@ fn check_parent_writable(parent: &File) -> Result<(), String> {
     Ok(())
 }
 
-impl NewMove {
+impl Prepared {
     pub fn preview(&self) -> MovePreview {
         self.preview.clone()
     }
@@ -234,7 +159,7 @@ impl NewMove {
         Ok(record.revision)
     }
 
-    pub fn refresh(
+    fn refresh(
         &mut self,
         bootstrap: &Bootstrap,
         storage: &Storage,
@@ -285,6 +210,17 @@ impl NewMove {
     }
 
     pub fn publish(
+        &mut self,
+        bootstrap: &Bootstrap,
+        storage: &Storage,
+        confirmation: &str,
+        cancelled: &impl Fn() -> bool,
+        progress: &impl Fn(&str),
+    ) -> Result<MoveReceipt, String> {
+        self.publish_with_cleanup(bootstrap, storage, confirmation, false, cancelled, progress)
+    }
+
+    pub fn publish_with_cleanup(
         &mut self,
         bootstrap: &Bootstrap,
         storage: &Storage,
@@ -382,7 +318,6 @@ impl NewMove {
                 source: self.preview.source.clone(),
                 destination: self.preview.destination.clone(),
                 restart_required: true,
-                retained: false,
                 delete_source,
             })
         })();
