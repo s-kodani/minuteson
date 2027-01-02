@@ -832,6 +832,7 @@ fn run_directory(
             expected,
             pending,
             check,
+            &|| storage.managed_anchor.verify(),
             |boundary| {
                 let mut next = receipt.progress.clone();
                 match boundary {

@@ -56,6 +56,9 @@ pub(super) fn verify(
     }
 }
 
+/// `anchored` confirms that the storage root and its database file are still the
+/// opened ones. Saving the journal confirms it too, but the database can be
+/// replaced between that and the change of the folder (#626).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn remove(
     parent: &Directory,
@@ -64,6 +67,7 @@ pub(super) fn remove(
     expected: &Proof,
     pending: Option<(Proof, Option<Proof>)>,
     check: &impl Fn() -> bool,
+    anchored: &impl Fn() -> Result<(), String>,
     mut journal: impl FnMut(Boundary) -> Result<(), String>,
 ) -> Result<(), String> {
     cancelled(check)?;
@@ -90,6 +94,7 @@ pub(super) fn remove(
         let source = parent.child(original)?.ok_or("削除対象がありません")?;
         verify_folder(&source, &before.identity)?;
         drop(source);
+        anchored()?;
         parent.rename_exclusive(original, reserved)?;
     }
     if let Some(directory) = parent.child(reserved)? {
@@ -102,6 +107,7 @@ pub(super) fn remove(
         cancelled(check)?;
         // Checkpoint only folder boundaries; recursive unlink never reads file
         // contents or checkpoints every individual entry.
+        anchored()?;
         parent.remove_reserved_tree(reserved, &current, check)?;
     } else if staged.is_none() {
         return Err("移動対象が消失しています。削除結果を確認できません".into());
@@ -141,6 +147,7 @@ mod tests {
             &expected,
             None,
             &|| stop.get(),
+            &|| Ok(()),
             |boundary| {
                 match boundary {
                     Boundary::Armed(before) => *pending.borrow_mut() = Some((before, None)),
@@ -166,6 +173,7 @@ mod tests {
             &expected,
             pending.borrow().clone(),
             &|| false,
+            &|| Ok(()),
             |_| panic!("already staged"),
         )
         .unwrap();
@@ -178,6 +186,7 @@ mod tests {
             &expected,
             pending.borrow().clone(),
             &|| false,
+            &|| Ok(()),
             |_| panic!("already removed"),
         )
         .unwrap();
@@ -190,10 +199,57 @@ mod tests {
             &expected,
             pending.borrow().clone(),
             &|| false,
+            &|| Ok(()),
             |_| Ok(())
         )
         .is_err());
         assert!(source.join("replacement").exists());
+    }
+
+    /// The database cannot be replaced on Windows while it is open, so the order
+    /// of the confirmation and the change of the folder is checked here for
+    /// every operating system and every caller.
+    #[test]
+    fn directory_scope_confirms_the_storage_before_moving_and_before_removing() {
+        for (confirmed, present) in [(0, "target"), (1, ".mon-delete-anchored-fixture")] {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().canonicalize().unwrap();
+            std::fs::create_dir(path.join("target")).unwrap();
+            std::fs::write(path.join("target/file"), b"content").unwrap();
+            let parent = Directory::root(&path).unwrap();
+            let proof = parent
+                .child("target")
+                .unwrap()
+                .unwrap()
+                .proof()
+                .unwrap()
+                .directory_scope();
+            let calls = Cell::new(0);
+            let error = remove(
+                &parent,
+                "target",
+                ".mon-delete-anchored-fixture",
+                &proof,
+                None,
+                &|| false,
+                &|| {
+                    calls.set(calls.get() + 1);
+                    if calls.get() > confirmed {
+                        Err("replaced".into())
+                    } else {
+                        Ok(())
+                    }
+                },
+                |_| Ok(()),
+            )
+            .unwrap_err();
+            assert_eq!(error, "replaced");
+            assert_eq!(
+                std::fs::read(path.join(present).join("file")).unwrap(),
+                b"content"
+            );
+            assert_eq!(std::fs::read_dir(&path).unwrap().count(), 1);
+        }
     }
 
     #[test]
@@ -223,6 +279,7 @@ mod tests {
                 &proof,
                 Some((proof.clone(), None)),
                 &|| false,
+                &|| Ok(()),
                 |boundary| {
                     assert!(matches!(boundary, Boundary::Staged(_)));
                     staged.set(true);

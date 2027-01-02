@@ -671,38 +671,61 @@ fn file_removal_progress_corruption_and_skipped_cursor_never_grant_removal() {
 #[cfg(unix)]
 #[test]
 fn file_removal_database_replacement_between_checkpoints_stops_before_next_filesystem_mutation() {
-    for phase in ["beforeRename", "beforeUnlink"] {
+    use crate::storage::test_support::never_cancelled;
+    for phase in ["armed", "staged"] {
         let f = Fixture::new();
-        let mut r = f.begin(false);
-        let database = f.storage.root().join("meetings.sqlite3");
+        // 製品が会議の削除に使う、フォルダー単位の要求。
+        let census = Census::capture_directory(&f.storage, &f.meeting, &never_cancelled).unwrap();
+        let review = Reviewed::confirm(&census, false).unwrap();
+        let p = intent::prepare(&f.storage, &f.operation, &census, &never_cancelled).unwrap();
+        let mut r = start(&f.storage, &p, &review, &never_cancelled).unwrap();
+        let root = f.storage.root().to_owned();
+        let database = root.join("meetings.sqlite3");
         let kept = f.base.path().join("kept.sqlite3");
         let changed = Cell::new(false);
-        assert!(run_observed(
-            &f.storage,
-            &mut r,
-            &crate::storage::test_support::never_cancelled,
-            &|point| {
+        assert!(
+            run_observed(&f.storage, &mut r, &never_cancelled, &|point| {
                 if point == phase && !changed.replace(true) {
                     std::fs::rename(&database, &kept).unwrap();
                     std::fs::write(&database, b"KEEP REPLACEMENT DB WITHOUT SQLITE INIT").unwrap();
                 }
-            }
-        )
-        .is_err());
+            })
+            .is_err(),
+            "{phase}"
+        );
+        assert!(changed.get(), "{phase}");
         assert!(kept.is_file());
         assert_eq!(
-            std::fs::read(database).unwrap(),
+            std::fs::read(&database).unwrap(),
             b"KEEP REPLACEMENT DB WITHOUT SQLITE INIT"
         );
-        let source = if phase == "beforeRename" {
-            f.file.clone()
+        let original = root.join("meetings").join(&f.meeting);
+        let reserved = root.join("meetings").join(r.reserved());
+        let (present, absent) = if phase == "armed" {
+            (&original, &reserved)
         } else {
-            f.file.parent().unwrap().join(r.reserved())
+            (&reserved, &original)
         };
-        assert_eq!(std::fs::read(source).unwrap(), b"PRIVATE SOURCE");
+        assert_eq!(
+            std::fs::read(present.join("audio/source.flac")).ok(),
+            Some(b"PRIVATE SOURCE".to_vec()),
+            "{phase}"
+        );
+        assert!(!absent.exists(), "{phase}");
         assert!(f.storage.data_write_blocked());
         assert_eq!(std::fs::read(&f.other_file).unwrap(), b"KEEP OTHER AUDIO");
         assert_eq!(std::fs::read(&f.external).unwrap(), b"KEEP EXTERNAL EXPORT");
+        // 元のDBへ戻せば、止まった位置の記録から残りの削除を再開できる。
+        drop(f.storage);
+        std::fs::remove_file(&database).unwrap();
+        std::fs::rename(&kept, &database).unwrap();
+        let storage = Storage::open(root).unwrap();
+        let mut saved = read(&storage, &f.operation, &never_cancelled).unwrap();
+        assert_eq!(saved.progress, r.progress, "{phase}");
+        run(&storage, &mut saved, &never_cancelled).unwrap();
+        assert!(saved.removed());
+        assert!(!original.exists() && !reserved.exists(), "{phase}");
+        assert_eq!(std::fs::read(&f.other_file).unwrap(), b"KEEP OTHER AUDIO");
     }
 }
 #[test]

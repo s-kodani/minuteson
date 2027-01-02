@@ -130,6 +130,7 @@ pub(super) fn run(
             &expected_root.directory_scope(),
             pending,
             check,
+            &|| storage.managed_anchor.verify(),
             |boundary| match boundary {
                 // Saving also confirms the keeper, and then the names in the
                 // moved folder, just before the removal.
