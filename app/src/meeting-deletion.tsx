@@ -28,7 +28,7 @@ export function useMeetingDeletion({ operation, locked, withSavedEdits, onDelete
 }) {
   const noticeWaiting=useDeletionNoticeWait();
   const latest = useRef({ operation, locked, withSavedEdits, onDeleted, reload }); latest.current = { operation, locked, withSavedEdits, onDeleted, reload };
-  const { exchange, rpcBusy, running, unknown, setUnknown, error, setError, pending, choice, run } = useDeletionExchange("meeting_deletion_not_started");
+  const { exchange, rpcBusy, running, unknown, setUnknown, error, setError, pending, choice, run } = useDeletionExchange("meeting_deletion_not_started", operation);
   const [open, setOpen] = useState(false);
   const [toast, setToast] = useState("");
   const [toastEvent, setToastEvent] = useState("");
@@ -144,7 +144,7 @@ export function useMeetingDeletion({ operation, locked, withSavedEdits, onDelete
   useEffect(() => {
     if (!s || s.kind !== "deletion") { setOpen(false); return; }
     if (s.busy || receipt) setOpen(false);
-    if (unknown && exchange.reconcile(s, preview?.confirmationId, (now, c) => now.kind === "deletion" && now.revision > c.revision && (now.busy || ["failed", "cancelled", "attention"].includes(now.phase) || (c.pending ? now.deletionPreview?.operationId === c.id : now.deletionPreview?.meetingId === c.id)))) { /* 照合の結果だけを使う。ここでは何もしない。 */ }
+    if (unknown) exchange.reconcile(s, preview?.confirmationId, (now, c) => now.kind === "deletion" && now.revision > c.revision && (now.busy || ["failed", "cancelled", "attention"].includes(now.phase) || (c.pending ? now.deletionPreview?.operationId === c.id : now.deletionPreview?.meetingId === c.id)));
     if (s.phase === "ready" && preview && !rpcBusy && !locked && !unknown && opened.current !== preview.confirmationId) { opened.current = preview.confirmationId; if (!bulkActive.current) setOpen(true); }
     if (receipt && completed.current !== s.token) {
       completed.current = s.token; setToastEvent(s.token ?? ""); setError("");

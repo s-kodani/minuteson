@@ -17,7 +17,7 @@ export function useModelDeletion({ operation, locked, withSavedEdits, onDeleted 
   onDeleted: (receipt: ModelDeletionReceipt) => Promise<void>;
 }) {
   const latest = useRef({ operation, locked, withSavedEdits, onDeleted }); latest.current = { operation, locked, withSavedEdits, onDeleted };
-  const { exchange, rpcBusy, running, unknown, setUnknown, error, setError, pending, choice, run } = useDeletionExchange("model_deletion_not_started");
+  const { exchange, rpcBusy, running, unknown, setUnknown, error, setError, pending, choice, run } = useDeletionExchange("model_deletion_not_started", operation);
   const [open, setOpen] = useState(false);
   const [toast, setToast] = useState("");
   const [toastEvent, setToastEvent] = useState("");
@@ -105,7 +105,7 @@ export function useModelDeletion({ operation, locked, withSavedEdits, onDeleted 
     if (!s || s.kind !== "model_deletion") { setOpen(false); return; }
     if (receipt || ["idle", "cancelled"].includes(s.phase)) setOpen(false);
     else if (s.busy) setOpen(false);
-    if (unknown && exchange.reconcile(s, preview?.confirmationId, (now, c) => now.kind === "model_deletion" && now.revision > c.revision && (now.busy || ["failed", "cancelled", "attention"].includes(now.phase) || (c.pending ? now.modelDeletionPreview?.operationId === c.id : now.modelDeletionPreview?.packageId === c.id)))) { setError(""); }
+    if (unknown) exchange.reconcile(s, preview?.confirmationId, (now, c) => now.kind === "model_deletion" && now.revision > c.revision && (now.busy || ["failed", "cancelled", "attention"].includes(now.phase) || (c.pending ? now.modelDeletionPreview?.operationId === c.id : now.modelDeletionPreview?.packageId === c.id)));
     if (s.phase === "ready" && preview && canResolve && opened.current !== preview.confirmationId) { opened.current = preview.confirmationId; setOpen(true); }
     if (receipt && completed.current !== s.token) {
       completed.current = s.token; setToastEvent(s.token ?? ""); setError("");
@@ -113,7 +113,7 @@ export function useModelDeletion({ operation, locked, withSavedEdits, onDeleted 
       if (receipt.bodyDeleted) void latest.current.onDeleted(receipt).catch(cause => setError(`削除は完了しています。モデル一覧を再読込してください: ${String(cause)}`));
       void latest.current.operation.refresh().catch(cause => setError(String(cause)));
     }
-  }, [s, canResolve, unknown]);
+  }, [s, canResolve, rpcBusy, unknown]);
   const canDelete = preview?.scopeMode === "directory" && canResolve && open && s?.phase === "ready" && !!preview.executeAllowed;
   return { reviewModel: (id: string, hash: string) => review(id, false, hash), reviewPending: (id: string) => review(id, true), canReviewModel, canReviewPending, canResolve, reviewUnavailableReason,
     rpcBusy, unknown, protectedNow, open, setOpen, preview, receipt, listing, error, toast, toastEvent, setToast,

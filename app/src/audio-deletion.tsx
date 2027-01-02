@@ -31,7 +31,7 @@ export function useAudioDeletion({ operation, locked, withSavedEdits, onDeleted,
 }) {
   const noticeWaiting=useDeletionNoticeWait();
   const latest = useRef({ operation, locked, withSavedEdits, onDeleted, reload, onProtectionChange, availability }); latest.current = { operation, locked, withSavedEdits, onDeleted, reload, onProtectionChange, availability };
-  const { exchange, rpcBusy, running, unknown, setUnknown, error, setError, pending, choice, run } = useDeletionExchange("audio_deletion_not_started");
+  const { exchange, rpcBusy, running, unknown, setUnknown, error, setError, pending, choice, run } = useDeletionExchange("audio_deletion_not_started", operation);
   const [open, setOpen] = useState(false);
   const [toast, setToast] = useState("");
   const [toastEvent, setToastEvent] = useState("");
@@ -161,7 +161,7 @@ export function useAudioDeletion({ operation, locked, withSavedEdits, onDeleted,
   useEffect(() => {
     if (!s || s.kind !== "audio_deletion") { setOpen(false); return; }
     if (s.busy || receipt) setOpen(false);
-    if (unknown && exchange.reconcile(s, preview?.confirmationId, matchesChoice)) { setError(""); }
+    if (unknown) exchange.reconcile(s, preview?.confirmationId, matchesChoice);
     if (s.phase === "ready" && preview && !rpcBusy && !locked && !unknown && opened.current !== preview.confirmationId) { opened.current = preview.confirmationId; if (!bulkActive.current) setOpen(true); }
     if (receipt && completed.current !== s.token) {
       completed.current = s.token; setToastEvent(s.token ?? ""); setError("");

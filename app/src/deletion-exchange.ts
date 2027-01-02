@@ -49,14 +49,15 @@ export class DeletionExchange {
     }
   };
   reconcile = (snapshot: DataSnapshot, confirmation: string | undefined, matchesReview: (snapshot: DataSnapshot, choice: DeletionChoice) => boolean): boolean => {
-    if (!this.state.unknown) return false;
+    // 処理中に照合すると、処理の最後に出る「受付を確定できません」が、確かめた後に残る。
+    if (!this.state.unknown || this.running.current) return false;
     const choice = this.choice.current, pending = this.pending.current;
     const reviewKnown = choice && matchesReview(snapshot, choice);
     const requestKnown = pending && snapshot.token === pending.request.token && snapshot.revision > pending.revision
       && (snapshot.busy || ["completed", "failed", "cancelled", "attention"].includes(snapshot.phase)
         || snapshot.phase === "ready" && confirmation !== pending.request.confirmationId);
     if (!reviewKnown && !requestKnown) return false;
-    this.pending.current = null; this.choice.current = null; this.setUnknown(false);
+    this.pending.current = null; this.choice.current = null; this.update({ unknown: false, error: "" });
     return true;
   };
 }
