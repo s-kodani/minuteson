@@ -87,9 +87,6 @@ impl Manifest {
     /// bound to the folder itself, so a change of its permission alone is not a
     /// change. The managed root and database are compared as they are.
     pub(super) fn matches_current(&self, current: &Self) -> bool {
-        if !self.directory_scope() {
-            return self == current;
-        }
         let mut current = current.clone();
         for (now, confirmed) in current.entries.iter_mut().zip(&self.entries) {
             if let (Some(now), Some(confirmed)) = (&mut now.proof, &confirmed.proof) {
@@ -655,15 +652,13 @@ impl Census {
         db: &Connection,
         prepared: &super::intent::Prepared,
         check: &impl Fn() -> bool,
-        reserved: Option<&str>,
         reservation_roots: &[String],
     ) -> Result<Self, String> {
         cancel(check)?;
         super::intent::read_database(db, prepared.operation(), check)?.matches_saved(prepared)?;
-        if reserved.is_some_and(|s| s.len() > 512 || s.contains(['\\', '\0']))
-            || storage
-                .maintenance
-                .load(std::sync::atomic::Ordering::Acquire)
+        if storage
+            .maintenance
+            .load(std::sync::atomic::Ordering::Acquire)
             || storage.retired.load(std::sync::atomic::Ordering::Acquire)
         {
             return Err("削除済み範囲を確認する保存領域の状態が一致しません".into());
@@ -687,7 +682,7 @@ impl Census {
             &scope.meeting_id,
             &records,
             check,
-            reserved,
+            None,
             reservation_roots,
             None,
             true,
@@ -697,7 +692,7 @@ impl Census {
             &scope.meeting_id,
             &records,
             check,
-            reserved,
+            None,
             reservation_roots,
             None,
             true,
@@ -725,32 +720,14 @@ impl Census {
         result.encode()?;
         Ok(result)
     }
-    pub(super) fn capture(
-        storage: &Storage,
-        meeting: &str,
-        check: &impl Fn() -> bool,
-    ) -> Result<Self, String> {
-        Self::capture_removal_unlocked(storage, meeting, "", check, None, &[])
-    }
-    // The durable-intent transaction already holds the connection mutex.
-    pub(super) fn capture_locked(
-        storage: &Storage,
-        db: &Connection,
-        meeting: &str,
-        omitted_operation: &str,
-        check: &impl Fn() -> bool,
-    ) -> Result<Self, String> {
-        Self::capture_removal_locked(storage, db, meeting, omitted_operation, check, None, &[])
-    }
-    // The exact reserved sibling from an armed receipt is a read allowance,
-    // not authority to adopt or delete an unregistered object.
+    // Names derived from the removal plan are a read allowance, not authority
+    // to adopt or delete an unregistered object.
     pub(super) fn capture_removal_locked(
         storage: &Storage,
         db: &Connection,
         meeting: &str,
         omitted_operation: &str,
         check: &impl Fn() -> bool,
-        reserved: Option<&str>,
         reservation_roots: &[String],
     ) -> Result<Self, String> {
         storage.managed_anchor.verify_current_history()?;
@@ -759,7 +736,7 @@ impl Census {
             db,
             meeting,
             check,
-            reserved,
+            None,
             reservation_roots,
             None,
             false,
@@ -849,14 +826,12 @@ impl Census {
     // Load DB evidence on either side of the I/O; no shared connection is
     // borrowed while reading audio. The durable deletion fence remains armed.
     #[allow(clippy::too_many_arguments)]
-    fn capture_scoped_unlocked(
+    fn capture_audio_scoped_unlocked(
         storage: &Storage,
         meeting: &str,
         check: &impl Fn() -> bool,
         reserved: Option<&str>,
-        roots: &[String],
         long: Option<&LongAudioPaths>,
-        audio_only: bool,
         capture_scope: &impl Fn(&Connection) -> Result<Scope, String>,
     ) -> Result<Self, String> {
         cancel(check)?;
@@ -875,26 +850,23 @@ impl Census {
         };
         let (scope, mut records) = metadata()?;
         let (root, database) = storage.managed_anchor.identity()?;
-        if audio_only {
-            records.flac_files = crate::storage::recordings::flac::inspect_workspaces(
-                storage,
-                meeting,
-                &records.sessions,
-                check,
-            )?;
-        }
+        records.flac_files = crate::storage::recordings::flac::inspect_workspaces(
+            storage,
+            meeting,
+            &records.sessions,
+            check,
+        )?;
         let directory = storage.managed_anchor.directory_ref()?;
         // 音声だけの削除は、FLAC の所有を確かめ、ファイルの中身は読まない。
-        let read_content = !audio_only;
         let entries = inventory(
             directory,
             meeting,
             &records,
             check,
             reserved,
-            roots,
+            &[],
             long,
-            read_content,
+            false,
         )?;
         if inventory(
             directory,
@@ -902,20 +874,19 @@ impl Census {
             &records,
             check,
             reserved,
-            roots,
+            &[],
             long,
-            read_content,
+            false,
         )? != entries
         {
             return Err("検査中に削除対象が変更されました".into());
         }
-        if audio_only
-            && crate::storage::recordings::flac::inspect_workspaces(
-                storage,
-                meeting,
-                &records.sessions,
-                check,
-            )? != records.flac_files
+        if crate::storage::recordings::flac::inspect_workspaces(
+            storage,
+            meeting,
+            &records.sessions,
+            check,
+        )? != records.flac_files
         {
             return Err("検査中にFLACの所有状態が変更されました".into());
         }
@@ -931,13 +902,13 @@ impl Census {
         }
         let result = Self {
             manifest: Manifest {
-                version: if roots.is_empty() { 1 } else { 2 },
+                version: 1,
                 database_scope_hash: scope.hash()?,
                 meeting_id: meeting.into(),
                 root,
                 database,
                 entries,
-                reservation_roots: roots.to_vec(),
+                reservation_roots: vec![],
             },
             scope,
         };
@@ -949,29 +920,9 @@ impl Census {
         meeting: &str,
         check: &impl Fn() -> bool,
     ) -> Result<Self, String> {
-        Self::capture_scoped_unlocked(storage, meeting, check, None, &[], None, true, &|db| {
+        Self::capture_audio_scoped_unlocked(storage, meeting, check, None, None, &|db| {
             Scope::capture(db, meeting, "", check)
         })
-    }
-    pub(super) fn capture_removal_unlocked(
-        storage: &Storage,
-        meeting: &str,
-        operation: &str,
-        check: &impl Fn() -> bool,
-        reserved: Option<&str>,
-        roots: &[String],
-    ) -> Result<Self, String> {
-        storage.managed_anchor.verify_current_history()?;
-        Self::capture_scoped_unlocked(
-            storage,
-            meeting,
-            check,
-            reserved,
-            roots,
-            None,
-            false,
-            &|db| Scope::capture(db, meeting, operation, check),
-        )
     }
     pub(super) fn capture_audio_remaining_unlocked(
         storage: &Storage,
@@ -989,14 +940,12 @@ impl Census {
             paths.extend(source.paths());
         }
         let long = LongAudioPaths::from_history(&paths, saved.meeting())?;
-        Self::capture_scoped_unlocked(
+        Self::capture_audio_scoped_unlocked(
             storage,
             saved.meeting(),
             check,
             reserved,
-            &[],
             Some(&long),
-            true,
             &|db| {
                 receipt.verify_saved(db, check)?;
                 match &source {
@@ -1190,12 +1139,7 @@ impl Census {
         storage: &Storage,
         check: &impl Fn() -> bool,
     ) -> Result<(), String> {
-        let capture = if self.manifest.directory_scope() {
-            Self::capture_directory
-        } else {
-            Self::capture
-        };
-        let current = capture(storage, &self.scope.meeting_id, check)?;
+        let current = Self::capture_directory(storage, &self.scope.meeting_id, check)?;
         if current.scope != self.scope || !self.manifest.matches_current(&current.manifest) {
             return Err("確認後にDB・ファイル・実体が変更されています。再確認してください".into());
         }

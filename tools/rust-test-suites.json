@@ -274,7 +274,7 @@
       "reason": "Repeated real-Storage corruption/cancellation or child-process crash checkpoint matrix; each variant reconstructs durable consent/removal and cold-reopens storage. Basic single-path deletion and completion tests remain quick."
     },
     {
-      "name": "storage::deletion::completion::tests::compound_deletion_sigkill_at_eight_database_boundaries_reopens_and_finishes_all_phases",
+      "name": "storage::deletion::completion::tests::compound_deletion_sigkill_at_each_database_boundary_reopens_and_finishes_all_phases",
       "reason": "Repeated real-Storage corruption/cancellation or child-process crash checkpoint matrix; each variant reconstructs durable consent/removal and cold-reopens storage. Basic single-path deletion and completion tests remain quick."
     },
     {

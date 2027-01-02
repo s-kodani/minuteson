@@ -447,12 +447,7 @@ impl Prepared {
         if super::fence::other_pending(db, Some(&self.operation))? {
             return Err("別の未完了保存領域操作があります".into());
         }
-        let capture = if self.manifest.directory_scope() {
-            Census::capture_directory_locked
-        } else {
-            Census::capture_locked
-        };
-        let current = capture(
+        let current = Census::capture_directory_locked(
             storage,
             db,
             &self.intent.scope.meeting_id,

@@ -2,20 +2,14 @@
 use super::{
     database::Scope,
     files::{Census, Entry, Manifest},
-    fs::{Directory, Proof},
+    fs::Proof,
     intent::{self, Prepared},
 };
-use crate::storage::deletion::fs::NativeProof as _;
 use crate::storage::{now_ms, Storage};
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-// 別の cfg・feature の単位（試験用・OS 別）でだけ使う。
-#[allow(unused_imports)]
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    io::Read,
-};
+use std::collections::BTreeSet;
 
 fn cancel(check: &impl Fn() -> bool) -> Result<(), String> {
     if check() {
@@ -67,12 +61,7 @@ impl Reviewed {
         let db = storage.connection.observed_lock()?;
         prepared.verify_saved(&db, check)?;
         prepared.verify_locked(storage, &db, check)?;
-        let capture = if prepared.manifest().directory_scope() {
-            Census::capture_directory_locked
-        } else {
-            Census::capture_locked
-        };
-        let census = capture(
+        let census = Census::capture_directory_locked(
             storage,
             &db,
             &prepared.scope().meeting_id,
@@ -478,21 +467,6 @@ pub(super) fn start(
         database_phase: None,
     };
     progress.validate(confirmed)?;
-    // Reserve names must be absent even when the user explicitly included
-    // unregistered objects. Never overwrite an already observed object.
-    let observed: BTreeSet<_> = reviewed
-        .manifest
-        .entries
-        .iter()
-        .map(|e| e.path.as_str())
-        .collect();
-    for (index, target) in reviewed.manifest.entries.iter().rev().enumerate() {
-        let parent = target.path.rsplit_once('/').ok_or("対象パスが不正です")?.0;
-        let reserved = format!("{parent}/.mon-delete-{}-{index}", confirmed.operation());
-        if observed.contains(reserved.as_str()) {
-            return Err("削除用予約名が既に存在します".into());
-        }
-    }
     let writer = super::fence::write_prepared(storage, &mut db, confirmed, check)?;
     let conn = writer.connection();
     let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
@@ -505,249 +479,7 @@ pub(super) fn start(
     Receipt::load(conn, confirmed.operation(), check)
 }
 
-fn parent(storage: &Storage, manifest: &Manifest, path: &str) -> Result<Option<Directory>, String> {
-    let (parent, _) = path.rsplit_once('/').ok_or("管理パスが不正です")?;
-    let root = storage.managed_anchor.directory_ref()?;
-    let mut held: Option<Directory> = None;
-    let mut relative = String::new();
-    for component in parent.split('/') {
-        let current = held.as_ref().unwrap_or(root);
-        let Some(child) = current.child(component)? else {
-            return Ok(None);
-        };
-        if !relative.is_empty() {
-            relative.push('/');
-        }
-        relative.push_str(component);
-        if let Ok(index) = manifest.entries.binary_search_by(|e| e.path.cmp(&relative)) {
-            let expected = &manifest.entries[index];
-            if !expected.directory {
-                return Err("確認した親はフォルダーではありません".into());
-            }
-            child.verify_identity(
-                &expected
-                    .proof
-                    .as_ref()
-                    .ok_or("親フォルダー実体がありません")?
-                    .identity,
-            )?;
-        }
-        held = Some(child);
-    }
-    Ok(held)
-}
-fn physical(dir: &Directory, leaf: &str) -> Result<bool, String> {
-    Ok(dir.optional_kind(leaf)?.is_some())
-}
-fn inspect(
-    dir: &Directory,
-    leaf: &str,
-    target: &Entry,
-    expected: &Proof,
-    check: &impl Fn() -> bool,
-) -> Result<Proof, String> {
-    cancel(check)?;
-    if target.directory {
-        let child = dir.child(leaf)?.ok_or("削除対象フォルダーがありません")?;
-        child.verify_identity(&expected.identity)?;
-        if !child.names(super::files::MAX_ENTRIES)?.is_empty() {
-            return Err("削除対象フォルダーに未削除・未知の内容があります".into());
-        }
-        let proof = child.proof()?;
-        if proof != *expected {
-            return Err("削除対象フォルダーが検査中に変更されています".into());
-        }
-        Ok(proof)
-    } else {
-        let (before, sha256) = super::verification::hash(dir, leaf, check)?;
-        if before != *expected || target.sha256.as_deref() != Some(sha256.as_str()) {
-            return Err("削除対象の内容SHA・実体が一致しません".into());
-        }
-        Ok(before)
-    }
-}
-fn observed_proof(dir: &Directory, leaf: &str, directory: bool) -> Result<Proof, String> {
-    if directory {
-        dir.child(leaf)?.ok_or("移動対象がありません")?.proof()
-    } else {
-        Proof::read(&crate::native_fs::metadata(&dir.regular(leaf)?).map_err(|e| e.to_string())?)
-    }
-}
-fn missing(entry: &Entry) -> Option<Entry> {
-    entry.registered.as_ref().map(|_| {
-        let mut e = entry.clone();
-        e.proof = None;
-        e.sha256 = None;
-        e.stage_hint = None;
-        e
-    })
-}
 fn preflight(
-    storage: &Storage,
-    db: &Connection,
-    receipt: &Receipt,
-    check: &impl Fn() -> bool,
-) -> Result<(), String> {
-    receipt.verify_saved(db, check)?;
-    if receipt.manifest.directory_scope() {
-        return verify_directory(storage, db, receipt, check);
-    }
-    verify_remaining(storage, db, receipt, check)
-}
-fn verify_remaining(
-    storage: &Storage,
-    db: &Connection,
-    receipt: &Receipt,
-    check: &impl Fn() -> bool,
-) -> Result<(), String> {
-    let p = &receipt.confirmed;
-    let other_pending = super::fence::other_pending(db, Some(p.operation()))?;
-    if other_pending {
-        return Err("別の未完了保守操作があります。ファイル削除を再開しません".into());
-    }
-    let reserved = receipt
-        .target()
-        .filter(|_| receipt.progress.pending.is_some())
-        .map(|e| {
-            format!(
-                "{}/{}",
-                e.path.rsplit_once('/').unwrap().0,
-                receipt.reserved()
-            )
-        });
-    // Inspect all names derived from the validated chain before any unlink,
-    // without changing the fixed plan or adopting unexpected contents.
-    let roots = receipt
-        .progress
-        .reservation_roots(&receipt.manifest, p.operation())?;
-    let current = Census::capture_removal_locked(
-        storage,
-        db,
-        &receipt.manifest.meeting_id,
-        p.operation(),
-        check,
-        reserved.as_deref(),
-        &roots,
-    )?;
-    compare_census(storage, receipt, current)
-}
-fn compare_census(storage: &Storage, receipt: &Receipt, current: Census) -> Result<(), String> {
-    let p = &receipt.confirmed;
-    let reserved = receipt
-        .target()
-        .filter(|_| receipt.progress.pending.is_some())
-        .map(|e| {
-            format!(
-                "{}/{}",
-                e.path.rsplit_once('/').unwrap().0,
-                receipt.reserved()
-            )
-        });
-    if !p.scope().matches_current(current.scope())
-        || current.manifest().root != receipt.manifest.root
-        || current.manifest().database != receipt.manifest.database
-    {
-        return Err("削除中にDB範囲または起動時実体が変更されています".into());
-    }
-    let mut actual: BTreeMap<_, _> = current
-        .manifest()
-        .entries
-        .iter()
-        .map(|e| (e.path.clone(), e.clone()))
-        .collect();
-    // A reserved meeting root is outside the original meeting subtree. Read
-    // just that exact empty sibling; never inventory another meeting.
-    if let Some(target) = receipt
-        .target()
-        .filter(|e| receipt.manifest.is_tree_root(&e.path) && receipt.progress.pending.is_some())
-    {
-        let dir =
-            parent(storage, &receipt.manifest, &target.path)?.ok_or("確認した親がありません")?;
-        let leaf = receipt.reserved();
-        if physical(&dir, &leaf)? {
-            let child = dir.child(&leaf)?.ok_or("予約フォルダーがありません")?;
-            if !child.names(super::files::MAX_ENTRIES)?.is_empty() {
-                return Err("予約フォルダーに未知の内容があります".into());
-            }
-            let mut entry = target.clone();
-            entry.path = reserved.clone().unwrap();
-            entry.proof = Some(child.proof()?);
-            entry.registered = None;
-            entry.stage_hint = None;
-            actual.insert(entry.path.clone(), entry);
-        }
-    }
-    let mut expected = BTreeMap::new();
-    for (index, entry) in receipt.manifest.entries.iter().rev().enumerate() {
-        let candidate = if index < receipt.progress.next {
-            missing(entry)
-        } else if index == receipt.progress.next && receipt.progress.pending.is_some() {
-            let pending = receipt.progress.pending.as_ref().unwrap();
-            let (parent, _) = entry.path.rsplit_once('/').ok_or("対象パスが不正です")?;
-            let reserved = format!("{parent}/{}", receipt.reserved());
-            let original_exists = actual.get(&entry.path).is_some_and(|e| e.proof.is_some());
-            if let Some(staged) = actual.get(&reserved) {
-                if original_exists {
-                    return Err("削除予約名と元のパスが同時に存在します".into());
-                }
-                let proof = staged.proof.as_ref().ok_or("予約対象の実体がありません")?;
-                let valid = if let Some(saved) = &pending.staged {
-                    proof == saved
-                } else {
-                    proof.matches_after_rename(&pending.before)
-                };
-                if !valid {
-                    return Err("削除予約対象が差し替えられています".into());
-                }
-                let mut expected_staged = entry.clone();
-                expected_staged.path = reserved.clone();
-                expected_staged.proof = Some(proof.clone());
-                expected_staged.registered = None;
-                expected_staged.stage_hint = None;
-                expected.insert(reserved, expected_staged);
-                missing(entry)
-            } else if original_exists && pending.staged.is_none() {
-                let mut original = entry.clone();
-                original.proof = Some(pending.before.clone());
-                Some(original)
-            } else if !original_exists && pending.staged.is_some() {
-                missing(entry)
-            } else {
-                return Err("未確定の移動対象が消失しています。自動採用しません".into());
-            }
-        } else {
-            Some(entry.clone())
-        };
-        if let Some(mut candidate) = candidate {
-            if candidate.directory
-                && !(index == receipt.progress.next && receipt.progress.pending.is_some())
-            {
-                let proof = actual
-                    .get(&candidate.path)
-                    .and_then(|e| e.proof.as_ref())
-                    .ok_or("確認したフォルダーが消失しています")?;
-                if proof.identity
-                    != candidate
-                        .proof
-                        .as_ref()
-                        .ok_or("確認実体がありません")?
-                        .identity
-                {
-                    return Err("確認したフォルダーが差し替えられています".into());
-                }
-                candidate.proof = Some(proof.clone());
-            }
-            expected.insert(candidate.path.clone(), candidate);
-        }
-    }
-    if actual != expected {
-        return Err(
-            "削除対象の追加・再出現・消失・変更があります。残りの範囲を再確認してください".into(),
-        );
-    }
-    Ok(())
-}
-fn verify_directory(
     storage: &Storage,
     db: &Connection,
     receipt: &Receipt,
@@ -798,7 +530,33 @@ fn verify_directory(
     }
     Ok(())
 }
-fn run_directory(
+fn verify_unlocked(
+    storage: &Storage,
+    receipt: &Receipt,
+    check: &impl Fn() -> bool,
+) -> Result<(), String> {
+    let db = storage.connection.observed_lock()?;
+    preflight(storage, &db, receipt, check)
+}
+fn save_unlocked(
+    storage: &Storage,
+    receipt: &mut Receipt,
+    next: Progress,
+    check: &impl Fn() -> bool,
+) -> Result<(), String> {
+    let mut db = storage.connection.observed_lock()?;
+    let writer = super::fence::write_removal(storage, &mut db, receipt, check)?;
+    let conn = writer.connection();
+    receipt.save(storage, conn, next, check)
+}
+pub(super) fn run(
+    storage: &Storage,
+    receipt: &mut Receipt,
+    check: &impl Fn() -> bool,
+) -> Result<(), String> {
+    run_inner(storage, receipt, check, &|_| {})
+}
+fn run_inner(
     storage: &Storage,
     receipt: &mut Receipt,
     check: &impl Fn() -> bool,
@@ -864,202 +622,6 @@ fn run_directory(
         event("advanced");
     }
     verify_unlocked(storage, receipt, check)?;
-    let mut next = receipt.progress.clone();
-    next.file_phase = Phase::Removed;
-    save_unlocked(storage, receipt, next, check)?;
-    event("filesRemoved");
-    Ok(())
-}
-fn verify_unlocked(
-    storage: &Storage,
-    receipt: &Receipt,
-    check: &impl Fn() -> bool,
-) -> Result<(), String> {
-    if receipt.manifest.directory_scope() {
-        let db = storage.connection.observed_lock()?;
-        return verify_directory(storage, &db, receipt, check);
-    }
-    let p = &receipt.confirmed;
-    let roots = {
-        let db = storage.connection.observed_lock()?;
-        receipt.verify_saved(&db, check)?;
-        if super::fence::other_pending(&db, Some(p.operation()))? {
-            return Err("別の保守操作があります".into());
-        }
-        receipt
-            .progress
-            .reservation_roots(&receipt.manifest, p.operation())?
-    };
-    let reserved = receipt
-        .target()
-        .filter(|_| receipt.progress.pending.is_some())
-        .map(|e| {
-            format!(
-                "{}/{}",
-                e.path.rsplit_once('/').unwrap().0,
-                receipt.reserved()
-            )
-        });
-    let current = Census::capture_removal_unlocked(
-        storage,
-        &receipt.manifest.meeting_id,
-        p.operation(),
-        check,
-        reserved.as_deref(),
-        &roots,
-    )?;
-    compare_census(storage, receipt, current)?;
-    let db = storage.connection.observed_lock()?;
-    receipt.verify_saved(&db, check)
-}
-fn save_unlocked(
-    storage: &Storage,
-    receipt: &mut Receipt,
-    next: Progress,
-    check: &impl Fn() -> bool,
-) -> Result<(), String> {
-    let mut db = storage.connection.observed_lock()?;
-    let writer = super::fence::write_removal(storage, &mut db, receipt, check)?;
-    let conn = writer.connection();
-    receipt.save(storage, conn, next, check)
-}
-pub(super) fn run(
-    storage: &Storage,
-    receipt: &mut Receipt,
-    check: &impl Fn() -> bool,
-) -> Result<(), String> {
-    run_inner(storage, receipt, check, &|_| {})
-}
-fn run_inner(
-    storage: &Storage,
-    receipt: &mut Receipt,
-    check: &impl Fn() -> bool,
-    event: &impl Fn(&str),
-) -> Result<(), String> {
-    if receipt.manifest.directory_scope() {
-        return run_directory(storage, receipt, check, event);
-    }
-    cancel(check)?;
-    verify_unlocked(storage, receipt, check)?;
-    if receipt.removed() {
-        return Ok(());
-    }
-    mon_core::observation::stage(
-        "deleting_files",
-        Some(receipt.manifest.entries.len() as u64),
-        "paths",
-    );
-    mon_core::observation::advance(receipt.progress.next as u64);
-    while let Some(target) = receipt.target().cloned() {
-        if target.directory {
-            crate::storage::deletion::verification::release_pins();
-        }
-        cancel(check)?;
-        storage.managed_anchor.verify()?;
-        let leaf = target.path.rsplit_once('/').ok_or("対象パスが不正です")?.1;
-        let dir = parent(storage, &receipt.manifest, &target.path)?;
-        if target.proof.is_none() {
-            if dir
-                .as_ref()
-                .map(|d| physical(d, leaf))
-                .transpose()?
-                .unwrap_or(false)
-            {
-                return Err("確認時に欠落していたパスが再出現しました".into());
-            }
-        } else {
-            let dir = dir.ok_or("確認した親フォルダーが消失しました")?;
-            let reserved = receipt.reserved();
-            if receipt.progress.pending.is_none() {
-                if physical(&dir, &reserved)? {
-                    return Err("削除用予約名が既に存在します".into());
-                }
-                let before = if target.directory {
-                    let proof = observed_proof(&dir, leaf, true)?;
-                    if proof.identity
-                        != target
-                            .proof
-                            .as_ref()
-                            .ok_or("確認時の実体がありません")?
-                            .identity
-                    {
-                        return Err("フォルダーが差し替えられました".into());
-                    }
-                    proof
-                } else {
-                    target.proof.clone().unwrap()
-                };
-                inspect(&dir, leaf, &target, &before, check)?;
-                let mut next = receipt.progress.clone();
-                next.pending = Some(Pending {
-                    before,
-                    staged: None,
-                });
-                save_unlocked(storage, receipt, next, check)?;
-                event("armed");
-            }
-            let pending = receipt.progress.pending.clone().unwrap();
-            let original_exists = physical(&dir, leaf)?;
-            let staged_exists = physical(&dir, &reserved)?;
-            if original_exists && staged_exists {
-                return Err("予約名と元のパスが同時に存在します".into());
-            }
-            if pending.staged.is_none() {
-                if original_exists {
-                    inspect(&dir, leaf, &target, &pending.before, check)?;
-                    cancel(check)?;
-                    event("beforeRename");
-                    storage.managed_anchor.verify()?;
-                    verify_unlocked(storage, receipt, check)?;
-                    dir.rename_exclusive(leaf, &reserved)?;
-                    event("renamed");
-                } else if !staged_exists {
-                    return Err("未確定の移動対象が消失しました".into());
-                }
-                let staged = observed_proof(&dir, &reserved, target.directory)?;
-                if !staged.matches_after_rename(&pending.before) {
-                    // Restore a raced name only without replacing anything.
-                    // If restoration is impossible, retain it for inspection.
-                    let _ = dir.rename_exclusive(&reserved, leaf);
-                    return Err("移動した対象が確認実体と一致しません。削除せず保持します".into());
-                }
-                inspect(&dir, &reserved, &target, &staged, check)?;
-                let mut next = receipt.progress.clone();
-                next.pending.as_mut().unwrap().staged = Some(staged);
-                save_unlocked(storage, receipt, next, check)?;
-                event("staged");
-            } else if original_exists {
-                return Err("移動済み対象の元パスが再出現しました".into());
-            }
-            let staged = receipt
-                .progress
-                .pending
-                .as_ref()
-                .unwrap()
-                .staged
-                .as_ref()
-                .unwrap();
-            event("beforeUnlink");
-            cancel(check)?;
-            storage.managed_anchor.verify()?;
-            if physical(&dir, &reserved)? {
-                inspect(&dir, &reserved, &target, staged, check)?;
-                verify_unlocked(storage, receipt, check)?;
-                dir.unlink_staged(&reserved, target.directory, staged)?;
-            } else {
-                dir.sync()?;
-            }
-            event("unlinked");
-        }
-        let mut next = receipt.progress.clone();
-        next.next += 1;
-        next.pending = None;
-        save_unlocked(storage, receipt, next, check)?;
-        mon_core::observation::advance(1);
-        event("advanced");
-    }
-    verify_unlocked(storage, receipt, check)?;
-    cancel(check)?;
     let mut next = receipt.progress.clone();
     next.file_phase = Phase::Removed;
     save_unlocked(storage, receipt, next, check)?;

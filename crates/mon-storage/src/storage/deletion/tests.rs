@@ -559,10 +559,10 @@ fn deletion_checkpoint_child_fixture() {
 
 #[test]
 #[cfg(any(unix, windows))]
-fn deletion_sigkill_during_rows_after_commit_after_vacuum_and_after_completion_recovers_safely() {
+fn deletion_sigkill_during_rows_after_commit_after_purge_and_after_completion_recovers_safely() {
     use super::completion;
     use crate::storage::test_support::never_cancelled as check;
-    for phase in ["rowsErased", "rowsCommitted", "vacuumed", "completed"] {
+    for phase in ["rowsErased", "rowsCommitted", "purged", "completed"] {
         let base = tempfile::tempdir().unwrap();
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
