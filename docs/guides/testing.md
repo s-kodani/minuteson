@@ -130,7 +130,7 @@ nextestは一覧と実行の前にもCargoのビルドを呼びますが、ビ�
 
 `--timings-json`を指定すると、ビルドと実行の時間のJSON、Cargo timings、テストごとの時間を含むJUnit（`junit/tests.xml`、Swiftのfixtureは`junit/swift.xml`）を同じフォルダーに残します。CIでは各OSの`rust-tests-<OS>`成果物で確認できます。
 
-実モデル・実機・専用連携を必要とする既存のignoredテストは、各テストの条件を満たした専用コマンドで呼び出します。`full`でも全ignoredテストを一括実行しません。
+実モデル・実機・専用連携を必要とする既存のignoredテストは、各テストの条件を満たした専用コマンドで呼び出します。`full`でもignoredのテストは実行しません。例外は、macOSのCIが`--swift-fixture`で実行する、Swiftのテストが作る資材を使う2件だけです（`tools/mon_ci_native_tests.py`の`SWIFT_FIXTURES`）。
 
 ## 重複削減と残す保証
 
@@ -242,7 +242,7 @@ python tools/mon_ci_native_tests.py --suite heavy
 python tools/mon_ci_native_tests.py --suite full --all-targets
 ```
 
-準備をせずに重い側（`windows_integration_tests`の13件と`capture_test`の7件）を実行すると、`probes/windows-capture/build/Release/mon-windows-capture.exe`または`Windows推論ランタイムをビルドしてください`というエラーで20件が失敗します。CIの全件実行は必ず準備してから実行するため、この失敗を省略（skip）には変えません。手元で実行できない場合は、上の準備コマンドを実行するか、通常側（`--suite quick`）だけを実行し、重い側を未実施として記録します。準備は初回に推論ランタイムをビルドするため時間がかかります。成果物は`.cache/`・`probes/windows-capture/build/`・`app/src-tauri/binaries/`・`app/dist/`にあり、いずれもGitの管理対象外です。
+準備をせずに重い側の`windows_integration_tests`と`capture_test`を実行すると、`probes/windows-capture/build/Release/mon-windows-capture.exe`または`Windows推論ランタイムをビルドしてください`というエラーで失敗します。CIの全件実行は必ず準備してから実行するため、この失敗を省略（skip）には変えません。手元で実行できない場合は、上の準備コマンドを実行するか、通常側（`--suite quick`）だけを実行し、重い側を未実施として記録します。準備は初回に推論ランタイムをビルドするため時間がかかります。成果物は`.cache/`・`probes/windows-capture/build/`・`app/src-tauri/binaries/`・`app/dist/`にあり、いずれもGitの管理対象外です。
 
 Windows専用のリンク・実行結果はWindows上で取得します。Macでのクロスターゲット型検査をWASAPI・実画面・インストーラーの合格にしません。
 
@@ -254,9 +254,9 @@ Windowsの通常検証でも、固定ヘッダーと録音ヘルパーだけを�
 
 ### 録音ヘルパーだけで動く結合テスト
 
-重い側のうち、ビルド済みの録音ヘルパー（`probes/windows-capture/build/Release/mon-windows-capture.exe`）だけを前提にするテストは、`--suite helper`で単独に実行できます。合成モードで一時フォルダーに録音し、保存・回復・再生・バックアップまでを確かめるテストで、推論ランタイム・モデル一覧・同梱の資源・外部のフィクスチャは使いません。`windows_integration_tests`の12件と`capture_test`の7件の計19件で、[スイート定義](../../tools/rust-test-suites.json)では`helperOnly: true`を付けた名前の規則です。`windows_integration_tests::windows_bundled_model_catalog_is_complete_and_target_bound`（同梱の資源が要る）と、ignoredの実モデル・QA・外部フィクスチャのテストは含みません。
+重い側のうち、ビルド済みの録音ヘルパー（`probes/windows-capture/build/Release/mon-windows-capture.exe`）だけを前提にするテストは、`--suite helper`で単独に実行できます。合成モードで一時フォルダーに録音し、保存・回復・再生・バックアップまでを確かめるテストで、推論ランタイム・モデル一覧・同梱の資源・外部のフィクスチャは使いません。対象は`windows_integration_tests`と`capture_test`の一部で、[スイート定義](../../tools/rust-test-suites.json)で`helperOnly: true`を付けた名前です。`windows_integration_tests::windows_bundled_model_catalog_is_complete_and_target_bound`（同梱の資源が要る）と、ignoredの実モデル・QA・外部フィクスチャのテストは含みません。
 
-PRでは、録音に関わるファイルを変更した場合だけ、Windowsのdesktopのnativeジョブで、録音ヘルパーのCMakeビルドとCTestの後に実行します。quickと同じ`TAURI_CONFIG`で実行するため、quickがビルドしたテストの実行ファイルを使い回し、資源の準備（`app/prepare-windows.ps1`）はしません。対象のファイルは[`tools/mon_ci_scope.py`](../../tools/mon_ci_scope.py)の`CAPTURE_INTEGRATION_INPUTS`で、判定は`changes`ジョブの出力`capture_integration`です。変更の内容は[開発フロー](development-workflow.md#録音処理の変更で実行するwindowsの結合テスト)を参照してください。夜間・Release candidateの全件は、この19件も資源が要るテストも1回ずつ実行します。
+PRでは、録音に関わるファイルを変更した場合だけ、Windowsのdesktopのnativeジョブで、録音ヘルパーのCMakeビルドとCTestの後に実行します。quickと同じ`TAURI_CONFIG`で実行するため、quickがビルドしたテストの実行ファイルを使い回し、資源の準備（`app/prepare-windows.ps1`）はしません。対象のファイルは[`tools/mon_ci_scope.py`](../../tools/mon_ci_scope.py)の`CAPTURE_INTEGRATION_INPUTS`で、判定は`changes`ジョブの出力`capture_integration`です。変更の内容は[開発フロー](development-workflow.md#録音処理の変更で実行するwindowsの結合テスト)を参照してください。夜間・Release candidateの全件は、これらのテストも資源が要るテストも1回ずつ実行します。
 
 手元では、録音ヘルパーをCMakeでビルドしたあとに、quickと同じ`TAURI_CONFIG`で`python tools/mon_ci_native_tests.py --suite helper`を実行します。スイート定義に載せたhelperの名前が、ビルドしたテストの一覧に存在しない場合は、実行前に失敗します。
 

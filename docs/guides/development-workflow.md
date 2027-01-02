@@ -221,12 +221,13 @@ JavaScriptとPythonのテストはRustのソースを読むため、PRではネ�
 
 ### 録音処理の変更で実行するWindowsの結合テスト
 
-`windows_integration_tests`と`capture_test`のうち、ビルド済みの録音ヘルパーだけで動く19件（`helperOnly`）は、これまで夜間の全件でしか実行されず、録音ヘルパーの変更による退行がマージ後まで見つかりませんでした（#427、#432で修正）。PRでは、録音に関わるファイルを変更した場合だけ、Windowsのnativeジョブで録音ヘルパーのCMakeビルドとCTestを実行し、desktopのジョブではその後に`python tools/mon_ci_native_tests.py --suite helper`も実行します。`changes`ジョブの出力`capture_integration`で判定し、CTestは`false`のときだけ省き、helperは`true`のときだけ実行します。
+`windows_integration_tests`と`capture_test`のうち、ビルド済みの録音ヘルパーだけで動くテスト（スイート定義の`helperOnly`）は、これまで夜間の全件でしか実行されず、録音ヘルパーの変更による退行がマージ後まで見つかりませんでした（#427、#432で修正）。PRでは、録音に関わるファイルを変更した場合だけ、Windowsのnativeジョブで録音ヘルパーのCMakeビルドとCTestを実行し、desktopのジョブではその後に`python tools/mon_ci_native_tests.py --suite helper`も実行します。`changes`ジョブの出力`capture_integration`で判定し、CTestは`false`のときだけ省き、helperは`true`のときだけ実行します。
 
 - 対象のファイル：`probes/windows-capture/`、`crates/mon-core/src/capture/`、`crates/mon-core/src/media/`、`crates/mon-capture-ffi/`、ヘルパーのビルドとCTestが使うほかの入力（`crates/mon-core`の`hash.rs`・`lib.rs`・`Cargo.toml`、ルートの`Cargo.toml`・`Cargo.lock`・`rust-toolchain.toml`、`.cargo/`、`tools/mon_windows_capture_dependencies.py`・`mon_windows_parity_assets.py`、`tests/fixtures/audio-import/`）、録音の保存・回復を行うRust（`crates/mon-recording/`、`crates/mon-media/src/`、`crates/mon-storage`の録音・音声の確定と回復、`app/src-tauri/src`の録音・入力状態・音声取り込み・Windowsのファイル操作）、`windows_integration_tests.rs`、この仕組み自体（スイート定義、`tools/mon_ci_scope.py`・`mon_rust_suites.py`・`mon_ci_native_tests.py`、このワークフロー）。正確な一覧は`tools/mon_ci_scope.py`の`CAPTURE_INTEGRATION_INPUTS`です。Markdownは対象外です。差分が取得できない場合は実行します。
 - 対象外のPRでは、ヘルパーのCMakeビルド・CTest・helperを実行しません。helperはquickと同じ`TAURI_CONFIG`で実行し、quickのテストの実行ファイルを使い回します。推論ランタイム・モデル一覧の資源の準備（`app/prepare-windows.ps1`）はPRでは実行しません。
-- 夜間・Release candidate・手動のfullは、これまでどおり全件（19件も資源が要るテストも）を1回ずつ実行します。mainのpushと手動のquickは、対象のファイルがあれば同じ段階を実行します。
-- 資源が要るテストと、ignoredの実モデル・QA・外部フィクスチャのテストは、これまでどおり夜間・Release candidateでだけ実行します。分類の根拠と手順は[テストガイド](testing.md#録音ヘルパーだけで動く結合テスト)です。
+- 夜間・Release candidate・手動のfullは、これまでどおり、ignoredを除く全件（録音ヘルパーだけで動くテストも、資源が要るテストも）を1回ずつ実行します。mainのpushと手動のquickは、対象のファイルがあれば同じ段階を実行します。
+- 資源が要るテストは、夜間・Release candidate・手動のfullでだけ実行します。
+- ignoredのテスト（実モデル・QA・外部フィクスチャなど）は、夜間・Release candidateの全件でも実行しません。例外は、macOSの全件で実行する、Swiftのテストが作る資材を使う2件だけです（`tools/mon_ci_native_tests.py`の`SWIFT_FIXTURES`）。ほかは、変更した人が手元で個別に実行します。分類の根拠と手順は[テストガイド](testing.md#録音ヘルパーだけで動く結合テスト)です。
 
 推論ワーカーのCTestと話者分離ヘルパーの検査も同じ仕組みで、PRでは関係するファイル（`WORKER_TEST_INPUTS`）が変わった場合だけ、macOSのnativeジョブで実行します。`changes`ジョブの出力`worker_tests`が`false`のときだけ省きます。内容と手元での実行方法は[テストガイド](testing.md#推論ワーカーと話者分離ヘルパーのテスト)を参照してください。
 
