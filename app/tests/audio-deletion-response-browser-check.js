@@ -17,8 +17,7 @@ async (page, capturePath, detailUI) => {
     window.audioDeletionFixture.originalMeeting = f.snapshot.audioDeletionPreview.meetingId;
     await f.changed({ audioDeletionPreview: { ...f.snapshot.audioDeletionPreview, meetingId: crypto.randomUUID() } });
   });
-  // 応答と通知の両方を失ったときは、ウィンドウへ戻ると状態を読み直す。
-  await detailUI.returnToWindow();
+  // 応答と通知の両方を失っても、ウィンドウを離れずに状態を読み直し、確かめるボタンが出る。
   await page.getByRole("button", { name: "同じ音声削除操作の結果を確認", exact: true }).click();
   check(await page.getByRole("button", { name: "会議一覧", exact: true }).isDisabled(), "foreign meeting confirmed an unknown choice");
   check(await page.getByRole("dialog", { name: "音声だけを削除", exact: true }).count() === 0, "foreign meeting opened an executable consent");

@@ -146,15 +146,14 @@ export const browserSuites = [
   ["speaker-assignment-refresh", "browser-fixture.js", "speaker-assignment-refresh-browser-check.js"],
   ["window-titlebar", null, "window-titlebar-browser-check.js"],
   ["audio-deletion-response", "audio-deletion-browser-fixture.js", "audio-deletion-response-browser-check.js"],
-  ["audio-deletion-stale-warning", "audio-deletion-browser-fixture.js", "audio-deletion-stale-warning-browser-check.js"],
+  ["audio-deletion-lost-response", "audio-deletion-browser-fixture.js", "deletion-lost-response-browser-check.js"],
+  ["meeting-deletion-lost-response", "deletion-browser-fixture.js", "deletion-lost-response-browser-check.js"],
   ["error-notifications", null, "error-notifications-browser-check.js"],
   ["restored-audio", "audio-deletion-browser-fixture.js", "restored-audio-browser-check.js"],
 ];
 
 // 製品の不具合が分かっていて、直すまで失敗する検査。直ると「失敗するはずが通った」として失敗するので、ここから消す。
-export const knownFailures = {
-  "audio-deletion-stale-warning": "通知の範囲が「deletion」から会議IDへ変わるとき、前の範囲の警告が残る（ToastNotice）",
-};
+export const knownFailures = {};
 
 export const fixtureReadiness = {
   "application-close-browser-fixture.js": "closeFixture",

@@ -11,6 +11,7 @@ use crate::storage::deletion::models::operations as model_deletion;
 use crate::storage::deletion::operations as deletion;
 use crate::storage::Storage;
 use mon_contracts::DataOperationPhase as Phase;
+use mon_contracts::{AppError, DeletionKind};
 use mon_core::operation::require_target;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -393,6 +394,21 @@ impl DataController {
                 || s.snapshot.busy
                 || s.selection.is_some() && s.snapshot.control_phase() != Some(Phase::Completed)
         })
+    }
+
+    /// Begin a deletion review. A refusal here changes nothing, so it is typed
+    /// as not started: the window must not wait for a review that never began.
+    pub fn begin_deletion(
+        &self,
+        kind: DeletionKind,
+        operation: Option<&str>,
+    ) -> Result<(Snapshot, Arc<AtomicBool>, Option<Selection>), AppError> {
+        self.begin(match kind {
+            DeletionKind::Meeting => Kind::Deletion,
+            DeletionKind::Model => Kind::ModelDeletion,
+            DeletionKind::Audio => Kind::AudioDeletion,
+        })
+        .map_err(|e| AppError::not_started(kind, e, operation.map(str::to_owned)))
     }
 
     pub fn begin(
