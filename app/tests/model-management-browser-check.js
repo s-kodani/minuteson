@@ -57,7 +57,8 @@ async (page, capturePath, { approveModelLicense }) => {
   results.push('exact-copy details restore focus; directory confirmation identifies its path and cancellation preserves both copies');
 
   await page.evaluate(() => window.modelDownloadFixture.setManagementLocked(true));
-  check(await models.first().getByRole('button', { name: /をローカルから削除$/ }).isDisabled(), 'locked deletion enabled');
+  // ロックの反映は次の描画になる。直後の状態を1回だけ見ず、無効になるまで待つ。
+  await models.first().getByRole('button', { name: /をローカルから削除$/ }).and(page.locator(':disabled')).waitFor();
   await page.evaluate(() => { window.modelDownloadFixture.setManagementLocked(false); window.modelDownloadFixture.deletionMode = 'lostReview'; });
   await start(models.first());
   await page.evaluate(() => window.modelDownloadFixture.deletionMode = 'lost');
