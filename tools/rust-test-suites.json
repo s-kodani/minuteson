@@ -682,10 +682,6 @@
       "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 6.1 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
     },
     {
-      "name": "storage_integration_tests::diarization::current_playback_rejects_changed_speaker_segments",
-      "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 5.9 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
-    },
-    {
       "name": "storage_integration_tests::analysis_flow::flow_plan_is_immutable_hashed_and_job_scope_is_guarded",
       "reason": "Brought to Windows by #296 with the mon-test-worker fakes; 5.8 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
     },

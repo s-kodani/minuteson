@@ -58,22 +58,6 @@ fn audio_path(storage: &Storage, meeting: &str) -> PathBuf {
     storage.root.join(path)
 }
 
-fn historical_plan(
-    a: &VerifiedArchive,
-    meeting: &str,
-) -> Result<crate::storage::transcription::RecordedAudioPlan, String> {
-    a.deleted_audio.verify_meeting(&a.database, meeting)?;
-    crate::storage::meeting_audio::read_historical(&a.database, meeting)?
-        .ok_or("共通WAVの履歴がありません".into())
-}
-
-fn change_logical(a: &VerifiedArchive, sql: &str, meeting: &str) {
-    // Keep the production connection query-only. This second writer attacks
-    // only the owned validation image, never a live/native database.
-    let writer = Connection::open(a.stage.path().join("validation.sqlite3")).unwrap();
-    writer.execute(sql, [meeting]).unwrap();
-}
-
 #[test]
 fn deleted_audio_normal_export_keeps_current_format_and_no_deletion_claim() {
     let (_root, storage, _meeting) = fixture();

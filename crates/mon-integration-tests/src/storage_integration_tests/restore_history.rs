@@ -306,10 +306,9 @@ fn restore_rebinding_invalid_original_or_local_proof_is_preserved_without_cleanu
     }
 }
 #[test]
+#[ignore = "child process only; synthetic relocated root required"]
 fn restore_rebinding_local_scope_crash_child() {
-    let Ok(root) = std::env::var("MON_RESTORE_REBINDING_ROOT") else {
-        return;
-    };
+    let root = std::env::var("MON_RESTORE_REBINDING_ROOT").unwrap();
     let id = std::env::var("MON_RESTORE_REBINDING_ID").unwrap();
     let marker = std::env::var("MON_RESTORE_REBINDING_MARKER").unwrap();
     let s = Storage::open(PathBuf::from(root)).unwrap();
@@ -344,7 +343,7 @@ fn restore_rebinding_sigkill_after_local_scope_commit_preserves_source_and_allow
     assert_eq!(state(&s, &p.id), "recovered");
     drop(s);
     let marker = base.path().join("ready");
-    let mut child=Reap(Command::new(std::env::current_exe().unwrap()).args(["--exact","storage_integration_tests::restore_history::restore_rebinding_local_scope_crash_child","--nocapture"]).env("MON_RESTORE_REBINDING_ROOT",&target).env("MON_RESTORE_REBINDING_ID",&p.id).env("MON_RESTORE_REBINDING_MARKER",&marker).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap());
+    let mut child=Reap(Command::new(std::env::current_exe().unwrap()).args(["--exact","storage_integration_tests::restore_history::restore_rebinding_local_scope_crash_child","--ignored","--nocapture"]).env("MON_RESTORE_REBINDING_ROOT",&target).env("MON_RESTORE_REBINDING_ID",&p.id).env("MON_RESTORE_REBINDING_MARKER",&marker).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap());
     let start = Instant::now();
     while !marker.exists() {
         if let Some(code) = child.0.try_wait().unwrap() {

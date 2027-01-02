@@ -191,11 +191,11 @@ fn notice_storage_coexists_with_recording_and_inference_but_blocks_data_cutover(
     let first = controller.begin_notice_storage().unwrap();
     let second = controller.begin_notice_storage().unwrap();
     assert_eq!(controller.state.lock().unwrap().notice_writers.len(), 2);
-    assert!(controller.deletion_operation_blocker().unwrap().is_none());
+    assert!(controller.data_operation_blocker_kind().unwrap().is_none());
     controller.state.lock().unwrap().busy = true;
     assert_eq!(
-        controller.deletion_operation_blocker().unwrap().as_deref(),
-        Some("AI処理中")
+        controller.data_operation_blocker_kind().unwrap(),
+        Some(Kind::Worker)
     );
     controller.state.lock().unwrap().busy = false;
     assert!(controller
@@ -216,7 +216,7 @@ fn notice_storage_coexists_with_recording_and_inference_but_blocks_data_cutover(
     assert!(controller
         .begin_data_maintenance(false, false, &never_cancelled)
         .is_err());
-    assert!(controller.data_operation_blocker().unwrap().is_none());
+    assert!(controller.data_operation_blocker_kind().unwrap().is_none());
     drop(first);
     assert_eq!(controller.state.lock().unwrap().notice_writers.len(), 1);
     assert!(second.validate_active().is_ok());
@@ -232,7 +232,7 @@ fn backup_admission_stays_available_during_notice_polling_and_drains_actual_io()
     let controller = Arc::new(Admission::default());
     let writer = controller.begin_notice_storage().unwrap();
     for _ in 0..20 {
-        assert!(controller.data_operation_blocker().unwrap().is_none());
+        assert!(controller.data_operation_blocker_kind().unwrap().is_none());
     }
     let worker = controller.clone();
     let pending =
@@ -253,7 +253,7 @@ fn backup_admission_stays_available_during_notice_polling_and_drains_actual_io()
     assert!(controller.begin_notice_storage().is_err());
     backup.validate_active().unwrap();
     drop(backup);
-    assert!(controller.data_operation_blocker().unwrap().is_none());
+    assert!(controller.data_operation_blocker_kind().unwrap().is_none());
     controller.begin_notice_storage().unwrap();
 }
 
@@ -391,8 +391,8 @@ fn storage_restart_fence_survives_temporary_lease_release_and_aborted_exit() {
         .begin_data_maintenance(false, false, &never_cancelled)
         .is_err());
     assert_eq!(
-        controller.data_operation_blocker().unwrap().as_deref(),
-        Some("保存先の切替後は終了して再起動が必要です")
+        controller.data_operation_blocker_kind().unwrap(),
+        Some(Kind::Restart)
     );
     assert!(controller.wait_idle(Duration::from_millis(10)).is_ok());
 }
@@ -400,48 +400,44 @@ fn storage_restart_fence_survives_temporary_lease_release_and_aborted_exit() {
 #[test]
 fn data_availability_is_informational_and_reports_the_held_start_gate() {
     let controller = Admission::default();
-    assert!(controller.data_operation_blocker().unwrap().is_none());
+    assert!(controller.data_operation_blocker_kind().unwrap().is_none());
     let lease = controller
         .begin_data_maintenance(false, false, &never_cancelled)
         .unwrap();
     assert_eq!(
-        controller.data_operation_blocker().unwrap().as_deref(),
-        Some("バックアップ／復元中")
+        controller.data_operation_blocker_kind().unwrap(),
+        Some(Kind::GlobalMaintenance)
     );
     drop(lease);
     let export = controller.begin_export().unwrap();
     assert_eq!(
-        controller.data_operation_blocker().unwrap().as_deref(),
-        Some("Markdownの書き出し中")
+        controller.data_operation_blocker_kind().unwrap(),
+        Some(Kind::Export)
     );
     drop(export);
     let model = controller
         .begin_model_preparation(false, false, &never_cancelled)
         .unwrap();
     assert_eq!(
-        controller.data_operation_blocker().unwrap().as_deref(),
-        Some("AIモデルの検査・準備中")
+        controller.data_operation_blocker_kind().unwrap(),
+        Some(Kind::ModelPreparation)
     );
     drop(model);
-    for (gate, reason) in [
-        (0, "AI処理中"),
-        (1, "録音開始・録音処理中"),
-        (2, "音声取り込み中"),
-    ] {
+    for (gate, kind) in [(0, Kind::Worker), (1, Kind::Recording), (2, Kind::Import)] {
         let mut state = controller.state.lock().unwrap();
         state.busy = gate == 0;
         state.recording_intent = gate == 1;
         state.import_intent = gate == 2;
         drop(state);
         assert_eq!(
-            controller.data_operation_blocker().unwrap().as_deref(),
-            Some(reason)
+            controller.data_operation_blocker_kind().unwrap(),
+            Some(kind)
         );
     }
     controller.shutdown.store(true, Ordering::SeqCst);
     assert_eq!(
-        controller.data_operation_blocker().unwrap().as_deref(),
-        Some("終了処理中")
+        controller.data_operation_blocker_kind().unwrap(),
+        Some(Kind::Shutdown)
     );
 }
 

@@ -219,13 +219,8 @@ def sign(path):
             str(ROOT/'tools/sign-windows.ps1'),'-Path',str(path)],check=True)
 
 def acquire(url,size,sha):
-    target=CACHE/'downloads'/(sha[:16]+'-'+url.rsplit('/',1)[-1])
-    target.parent.mkdir(parents=True,exist_ok=True)
-    if not target.exists():
-        from mon_windows_parity_assets import Fetch
-        return Fetch(30*1024**3).acquire(url,size,sha)
-    if target.stat().st_size!=size or digest(target)!=sha: raise ValueError('cached upstream differs')
-    return target
+    from mon_windows_parity_assets import Fetch
+    return Fetch(30*1024**3).acquire(url,size,sha)
 
 def dump(data,path):
     path.parent.mkdir(parents=True,exist_ok=True)

@@ -15,15 +15,14 @@
 //!   `FIRST` and `END`, and `{request_span_us:FIRST,END}`, the same for the `args` of the JSON
 //!   request;
 //! - `{request:FIELD}` and `{request_arg:OPTION}`, a field of the JSON request that
-//!   [`Step::ReadRequest`] or [`Step::JsonLines`] read, and the value after `OPTION` in its
+//!   [`Step::JsonLines`] read, and the value after `OPTION` in its
 //!   `args` (`{json_request_arg:OPTION}` escaped for a JSON string);
 //! - `{exe_dir}`, the folder of the running fake (a resident runtime finds its data root
 //!   above it);
-//! - `{pid}`, `{json_cwd}` (the working directory escaped for a JSON string) and
-//!   `{written_bytes}` (the size of the last [`Step::WriteFile`]).
+//! - `{pid}`.
 //!
-//! [`Step::Reply`] writes one JSON line; a string in it that is exactly `{request:FIELD}`,
-//! `{request:FIELD+1}`, `{written_bytes}` or `{written_bytes+1}` becomes that JSON value.
+//! [`Step::Reply`] writes one JSON line; a string in it that is exactly `{request:FIELD}` or
+//! `{request:FIELD+1}` becomes that JSON value.
 
 mod minutes;
 
@@ -96,29 +95,13 @@ pub enum Step {
         #[serde(default)]
         otherwise: Vec<Step>,
     },
-    /// Read one JSON request line from standard input. Exit with the code when input ends.
-    ReadRequest { code: i32 },
     /// Answer JSON request lines from standard input until it ends. Each request runs the
     /// steps of the first rule for its `op` (`"*"` matches any).
     JsonLines { rules: Vec<Rule> },
     /// Write one JSON line to standard output (see the placeholders above).
     Reply { json: serde_json::Value },
-    /// Exit with the code unless the request's field equals `value`.
-    RequireRequest {
-        field: String,
-        value: serde_json::Value,
-        code: i32,
-    },
-    /// Exit with the code when the request has the field.
-    RequireNoRequestField { field: String, code: i32 },
-    /// Exit with the code unless the request's field is an absolute path.
-    RequireAbsoluteRequestPath { field: String, code: i32 },
     /// Rename the file `from` to `to`, replacing `to`.
     Rename { from: PathBuf, to: PathBuf },
-    /// Create a hard link `to` for the file `from`.
-    HardLink { from: PathBuf, to: PathBuf },
-    /// Read standard input until it ends.
-    DrainStdin,
     /// The minutes generation model: read the llama.cpp arguments, check the prompt,
     /// schema and system prompt of the `kind` of test, and print its JSON result.
     MinutesModel { kind: String },
@@ -294,7 +277,6 @@ struct Context {
     unit_dir: Option<String>,
     arguments: Vec<String>,
     request: Option<serde_json::Value>,
-    written: Option<usize>,
 }
 
 impl Context {
@@ -392,14 +374,6 @@ impl Context {
             let dir = exe.parent().map(Path::to_path_buf).unwrap_or_default();
             value = value.replace("{exe_dir}", &dir.to_string_lossy());
         }
-        if value.contains("{json_cwd}") {
-            let cwd = std::env::current_dir().unwrap_or_default();
-            let quoted = serde_json::to_string(&cwd.to_string_lossy()).expect("quote a path");
-            value = value.replace("{json_cwd}", &quoted[1..quoted.len() - 1]);
-        }
-        if let Some(written) = self.written {
-            value = value.replace("{written_bytes}", &written.to_string());
-        }
         if let Some(file) = &self.worker_file {
             value = value.replace("{worker_file}", file);
         }
@@ -454,11 +428,7 @@ impl Context {
                         _ => found,
                     };
                 }
-                match text.as_str() {
-                    "{written_bytes}" => Value::from(self.written.unwrap_or(0)),
-                    "{written_bytes+1}" => Value::from(self.written.unwrap_or(0) + 1),
-                    _ => Value::String(self.text(text)),
-                }
+                Value::String(self.text(text))
             }
             Value::Array(items) => {
                 Value::Array(items.iter().map(|item| self.reply(item)).collect())
@@ -612,7 +582,6 @@ fn run_steps(steps: &[Step], arguments: &[String], context: &mut Context) -> Opt
             Step::WriteFile { path, text } => {
                 let text = context.text(&text);
                 std::fs::write(context.path(&path), &text).expect("write a file");
-                context.written = Some(text.len());
             }
             Step::AppendFile { path, text } => {
                 std::fs::OpenOptions::new()
@@ -723,12 +692,6 @@ fn run_steps(steps: &[Step], arguments: &[String], context: &mut Context) -> Opt
                     return Some(code);
                 }
             }
-            Step::ReadRequest { code } => {
-                let Some(line) = read_line() else {
-                    return Some(code);
-                };
-                context.request = Some(serde_json::from_str(&line).expect("parse a request"));
-            }
             Step::JsonLines { rules } => {
                 while let Some(line) = read_line() {
                     if line.trim().is_empty() {
@@ -757,40 +720,8 @@ fn run_steps(steps: &[Step], arguments: &[String], context: &mut Context) -> Opt
                     return Some(1);
                 }
             }
-            Step::RequireRequest { field, value, code } => {
-                let found = context
-                    .request
-                    .as_ref()
-                    .and_then(|request| request.get(&field));
-                if found != Some(&value) {
-                    eprintln!("mon-test-worker: request {field} is {found:?}, not {value}");
-                    return Some(code);
-                }
-            }
-            Step::RequireNoRequestField { field, code } => {
-                if context
-                    .request
-                    .as_ref()
-                    .is_some_and(|request| request.get(&field).is_some())
-                {
-                    eprintln!("mon-test-worker: request has {field}");
-                    return Some(code);
-                }
-            }
-            Step::RequireAbsoluteRequestPath { field, code } => {
-                if !Path::new(&context.request_text(&field)).is_absolute() {
-                    eprintln!("mon-test-worker: request {field} is not absolute");
-                    return Some(code);
-                }
-            }
             Step::Rename { from, to } => {
                 std::fs::rename(context.path(&from), context.path(&to)).expect("rename a file")
-            }
-            Step::HardLink { from, to } => {
-                std::fs::hard_link(context.path(&from), context.path(&to)).expect("hard link")
-            }
-            Step::DrainStdin => {
-                let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
             }
             Step::MinutesModel { kind } => return Some(minutes::run(&kind, arguments)),
             Step::Repeat { times, steps } => {

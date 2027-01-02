@@ -16,16 +16,39 @@ class SuiteDefinitionTests(unittest.TestCase):
     def test_committed_rules_keep_basic_backup_voice_and_cleanup_in_quick(self):
         essential = [
             "storage::backup::archive::tests::current_contents_roundtrip_has_one_baseline_and_no_jobs_or_edits",
-            "storage::backup::archive::tests::format8_reader_rejects_corruption_truncation_extra_bytes_and_old_versions",
-            "storage::backup::voice_audio_tests::owned_voice_audio_roundtrips_without_its_deleted_source_meeting",
+            "storage::backup::archive::tests::format8_schemas_39_through_42_portable_contents_restore_then_export_as_current",
+            "storage_integration_tests::voice_backup::owned_voice_audio_roundtrips_without_its_deleted_source_meeting",
             "storage::audio_publication::cleanup_tests::completed_workspace_retires_unknown_audio_and_parts_but_preserves_documents_and_caches",
         ]
         self.assertEqual(suites.select_tests(essential, "quick"), essential)
         native = ["storage_integration_tests::hosted_admission::storage_integration_tests_retained_deletion_model_removal_tests::model_deletion_body_full_256_object_limit_does_not_double_count_staged_missing_originals",
                   "recording_segments::tests::four_hour_raw_prefix_exceeds_legacy_chunk_count_without_unbounded_descriptors",
-                  "windows_integration_tests::windows_clock_drift_uses_the_same_committed_raw_maps_and_finalizes",
+                  "windows_integration_tests::windows_clock_drift_uses_the_single_wav_proofs_and_finalizes_without_rewriting_pcm",
                   "capture_test::files::windows_five_second_synthetic_capture_validates_and_releases_audio"]
         self.assertEqual(suites.select_tests(native, "heavy"), native)
+        # A name that no longer exists would pass the checks above without protecting anything.
+        names = [{"name": name} for name in (*essential, *native)]
+        self.assertEqual(suites.missing_names(names), [])
+
+    def test_every_exact_name_is_a_test_in_the_sources(self):
+        self.assertEqual(suites.missing_names(), [])
+
+    def test_an_exact_name_without_its_test_is_reported(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "crates/sample/src"
+            source.mkdir(parents=True)
+            (source / "capture.rs").write_text(
+                '#[cfg(test)]\n#[path = "capture_tests.rs"]\nmod tests;\n'
+                "#[cfg(windows)]\nmod windows_tests {\n    fn windows_only() {}\n}\n", encoding="utf-8")
+            (source / "capture_tests.rs").write_text("fn kept() {}\n", encoding="utf-8")
+            (source / "retained.rs").write_text(
+                "mod profiles {\n    desktop_tests!(storage::tests;\n        from_macro,\n    );\n}\n",
+                encoding="utf-8")
+            existing = ["capture::tests::kept", "capture::windows_tests::windows_only",
+                        "retained::profiles::from_macro"]
+            stale = ["capture::tests::renamed", "moved::other::kept", "retained::other::from_macro"]
+            rules = [{"name": name} for name in (*existing, *stale)] + [{"prefix": "capture::"}]
+            self.assertEqual(suites.missing_names(rules, temporary), stale)
 
     def test_partition_is_disjoint_complete_and_new_tests_default_to_quick(self):
         names = ["regular::first", "slow::first", "regular::new", "other::special"]

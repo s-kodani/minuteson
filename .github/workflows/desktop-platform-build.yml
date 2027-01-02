@@ -438,9 +438,7 @@ jobs:
         id: native_downloads
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            .cache/windows-parity/assets
-            .cache/windows-runtime/downloads
+          path: .cache/windows-parity/assets
           key: native-downloads-v1-${{ runner.os }}-${{ hashFiles('app/model-catalog/*.json', 'tools/mon_windows_runtime.py', 'tools/mon_windows_workers.py', 'tools/mon_inference_runtime.py', 'tools/mon_windows_vulkan_sdk.py', 'tools/mon_windows_capture_dependencies.py') }}
       - name: Record restored cache context
         shell: bash
@@ -706,9 +704,7 @@ jobs:
         if: success() && env.MON_CI_FULL == 'true' && env.MON_SAVE_CI_CACHE == 'true' && runner.os == 'Windows' && steps.native_downloads.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            .cache/windows-parity/assets
-            .cache/windows-runtime/downloads
+          path: .cache/windows-parity/assets
           key: ${{ steps.native_downloads.outputs.cache-primary-key }}
       - name: Stage the newly built Windows runtime for attestation
         if: success() && inputs.seed_windows_runtime_cache && inputs.source_ref == github.sha && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && runner.os == 'Windows' && steps.windows_preparation.outputs.runtime-cache == 'built'

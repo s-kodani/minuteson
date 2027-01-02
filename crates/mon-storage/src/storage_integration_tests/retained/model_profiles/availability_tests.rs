@@ -299,22 +299,3 @@ fn retiring_whisper_resets_only_selections_without_a_backend_and_keeps_threads()
         (after.payload, after.lock_version)
     );
 }
-
-#[test]
-#[ignore = "requires an explicitly provided database snapshot; read-only diagnostics"]
-fn saved_profiles_can_be_inspected_without_opening_or_mutating_app_storage() {
-    let path =
-        std::env::var_os("MON_PROFILE_DIAGNOSTIC_DB").expect("explicit database snapshot required");
-    let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-    db.execute_batch("PRAGMA query_only=ON").unwrap();
-    let (heads, _) = heads(&db).unwrap();
-    for name in [ProfileName::Standard, ProfileName::HighAccuracy] {
-        let stored = heads
-            .get(name)
-            .map(|head| load_profile(&db, name, head))
-            .transpose()
-            .unwrap();
-        let profile = view(&db, name, stored.as_ref()).unwrap();
-        eprintln!("{}", serde_json::to_string(&profile).unwrap());
-    }
-}

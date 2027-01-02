@@ -12,7 +12,11 @@ import json
 from pathlib import Path
 import re
 
+ROOT = Path(__file__).resolve().parents[1]
 RULES = Path(__file__).with_name("rust-test-suites.json")
+RUST_SOURCES = ("crates", "app/src-tauri/src")
+# `#[path = "x_tests.rs"] mod tests;`, possibly with other attributes in between.
+PATH_MODULE = re.compile(r'#\[path\s*=\s*"([^"]+)"\](?:\s*#\[[^\]]*\])*\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;')
 SUITES = ("quick", "heavy", "full", "helper")
 
 
@@ -41,6 +45,32 @@ def heavy_rules(path=RULES):
 
 def matches(rule, name):
     return name.startswith(rule["prefix"]) if "prefix" in rule else name == rule["name"]
+
+
+def missing_names(rules=None, root=ROOT):
+    """Exact names whose test function is not in the sources.
+
+    A rule for a deleted or renamed test selects nothing, so nextest cannot report it. The
+    sources name the tests of every operating system, while one platform's test list does not.
+    The function must be in a module of the rule's last module name.
+    """
+    sources = {path: path.read_text(encoding="utf-8")
+               for folder in RUST_SOURCES for path in (Path(root) / folder).rglob("*.rs")}
+    functions, renamed = {}, {}
+    for path, text in sources.items():
+        # `desktop_tests!` turns each listed name into a test of the module that holds the list.
+        listed = re.findall(r"(?m)^\s+(\w+),$", text) if "desktop_tests!(" in text else []
+        for name in (*re.findall(r"\bfn\s+(\w+)", text), *listed):
+            functions.setdefault(name, set()).add(path)
+        for target, module in PATH_MODULE.findall(text):
+            renamed.setdefault(target.rsplit("/", 1)[-1], set()).add(module)
+    def defined(name):
+        module, leaf = name.split("::")[-2:]
+        return any(module in (path.stem, path.parent.name, *renamed.get(path.name, ()))
+                   or re.search(rf"\bmod\s+{module}\s*\{{", sources[path])
+                   for path in functions.get(leaf, ()))
+    rules = heavy_rules() if rules is None else rules
+    return [rule["name"] for rule in rules if "name" in rule and not defined(rule["name"])]
 
 
 def helper_rules(rules=None):

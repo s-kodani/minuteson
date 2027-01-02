@@ -240,13 +240,6 @@ fn model(kind: &str, args: &[String]) -> Checked<String> {
                 "- 確認する事項\n".repeat(100)
             )))
         }
-        "model_maximum" => {
-            let (system, prompt) = (system_bytes()?, prompt_bytes()?);
-            check!(number(args, "--ctx-size")? == 32768);
-            check!(number(args, "--predict")? == 8192);
-            check!(system + prompt + 512 + 8192 <= 32768);
-            Ok(markdown("# モデル上限で生成\n- 確認事項を統合しました。"))
-        }
         "model_adaptive" => {
             let (system, prompt) = (system_bytes()?, prompt_bytes()?);
             let expected = 32768.min(40960 - system - prompt - 512);
@@ -275,7 +268,7 @@ fn model(kind: &str, args: &[String]) -> Checked<String> {
             };
             Ok(markdown(&text))
         }
-        "inline_evidence" | "compact_evidence" => {
+        "compact_evidence" => {
             let system = system_text()?;
             check!(
                 system.contains("要約（続）")
@@ -285,16 +278,11 @@ fn model(kind: &str, args: &[String]) -> Checked<String> {
             let text = if has("utterances") {
                 for u in &utterances {
                     let link = text_of(&u["audioLink"]);
-                    if kind == "inline_evidence" {
-                        let (start, end) = (text_of(&u["start"]), text_of(&u["end"]));
-                        check!(link == format!("[{start}–{end}](audio:{start}-{end})"));
-                    } else {
-                        check!(u.get("start").is_none() && u.get("end").is_none());
-                        check!(u
-                            .get("partial")
-                            .is_none_or(|partial| partial == &Value::Bool(true)));
-                        check!(!link.contains('.'));
-                    }
+                    check!(u.get("start").is_none() && u.get("end").is_none());
+                    check!(u
+                        .get("partial")
+                        .is_none_or(|partial| partial == &Value::Bool(true)));
+                    check!(!link.contains('.'));
                 }
                 format!(
                     "# 議事録\n\n## 要約\n範囲を確認する。{}",

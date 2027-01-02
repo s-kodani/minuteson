@@ -155,7 +155,7 @@ fn startup_housekeeping_retires_registered_meetings_without_taking_over_the_app(
         app.housekeeping(&|| {
             if receipts(&captures[0].base).len() < 4 && !observed.replace(true) {
                 // データ操作の開始を無効にせず、削除の待機表示も出さない。
-                assert_eq!(app.analysis.data_operation_blocker().unwrap(), None);
+                assert_eq!(app.analysis.data_operation_blocker_kind().unwrap(), None);
                 assert!(!app
                     .analysis
                     .notice_storage_busy(Some(&captures[0].meeting_id)));

@@ -291,7 +291,7 @@ fn json_lines_answer_each_request_by_its_op_and_substitute_request_fields() {
 }
 
 #[test]
-fn conditions_choose_between_steps_and_written_size_reaches_the_reply() {
+fn conditions_choose_between_steps() {
     let dir = directory();
     let marker = dir.path().join("marker");
     let worker = install(
@@ -306,15 +306,9 @@ fn conditions_choose_between_steps_and_written_size_reaches_the_reply() {
                     path: marker.clone(),
                 })),
             ]),
-            then: vec![
-                Step::WriteFile {
-                    path: dir.path().join("out.json"),
-                    text: "12345".into(),
-                },
-                Step::Reply {
-                    json: serde_json::json!({"bytes": "{written_bytes}", "more": "{written_bytes+1}"}),
-                },
-            ],
+            then: vec![Step::Reply {
+                json: serde_json::json!({"op": "ready"}),
+            }],
             otherwise: vec![Step::Exit { code: 4 }],
         }],
     );
@@ -322,7 +316,7 @@ fn conditions_choose_between_steps_and_written_size_reaches_the_reply() {
     assert!(output.status.success());
     assert_eq!(
         String::from_utf8(output.stdout).unwrap().trim(),
-        r#"{"bytes":5,"more":6}"#
+        r#"{"op":"ready"}"#
     );
     assert_eq!(Command::new(&worker).status().unwrap().code(), Some(4));
     std::fs::write(&marker, b"").unwrap();

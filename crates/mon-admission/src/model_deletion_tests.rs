@@ -170,8 +170,8 @@ fn model_deletion_coexists_with_existing_and_new_notification_owners() {
     assert!(c.state.lock().unwrap().data_maintenance.is_none());
     assert!(c.state.lock().unwrap().blocks_worker());
     assert_eq!(
-        c.deletion_operation_blocker().unwrap().as_deref(),
-        Some("モデルの削除確認・処理中")
+        c.data_operation_blocker_kind().unwrap(),
+        Some(Kind::ModelDeletion)
     );
     drop(lease);
     writer.validate_active().unwrap();

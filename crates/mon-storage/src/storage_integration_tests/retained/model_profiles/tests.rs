@@ -23,41 +23,6 @@ pub mod portable;
 #[path = "tests/vad.rs"]
 pub mod vad;
 
-// unix 専用の保持された試験の補助。現時点では呼び出し元がないため、削除せず警告だけ抑える。
-#[allow(dead_code)]
-pub(in crate::storage) fn publication_fixture() -> (
-    tempfile::TempDir,
-    tempfile::TempDir,
-    Storage,
-    String,
-    Vec<String>,
-) {
-    jobs::publication_fixture()
-}
-
-// unix 専用の保持された試験の補助。現時点では呼び出し元がないため、削除せず警告だけ抑える。
-#[allow(dead_code)]
-pub(in crate::storage) fn catalog_fixture(
-    full: bool,
-) -> (tempfile::TempDir, tempfile::TempDir, Storage, String) {
-    let mut f = Fixture::new();
-    if full {
-        for engine in [Engine::Asr, Engine::Sherpa, Engine::Llama] {
-            let index = f.add(engine, true, false);
-            f.apply(index, ProfileName::Standard);
-            f.apply(index, ProfileName::HighAccuracy);
-        }
-        f.add(Engine::Asr, false, false);
-    } else {
-        let index = f.add(Engine::Llama, true, false);
-        f.apply(index, ProfileName::Standard);
-        let mut preferences = f.storage.analysis_preferences().unwrap().payload;
-        preferences.standard.threads = 14;
-        f.storage.save_analysis_preferences(1, preferences).unwrap();
-    }
-    (f.root, f.app_data, f.storage, f.meeting)
-}
-
 struct Package {
     id: String,
     check: String,
