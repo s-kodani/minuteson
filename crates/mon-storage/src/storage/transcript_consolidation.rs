@@ -422,6 +422,7 @@ impl Storage {
                 changed: false,
             });
         }
+        self.require_meeting_writable(&tx, &request.meeting_id)?;
         super::revisions::verify_revision(
             &tx,
             &source.id,
@@ -567,6 +568,76 @@ pub(super) mod tests {
         };
         (root, s, request)
     }
+    // 利用者が直接触る書き込みは、SQLite の拒否の文ではなく、止めている理由を返す。
+    #[test]
+    fn user_edits_explain_why_they_are_refused_during_backup_and_deletion() {
+        let (_root, s, r) = fixture();
+        let meeting = s.get_meeting(&r.meeting_id).unwrap().unwrap();
+        let draft = s
+            .create_transcript_draft(&r.meeting_id, &r.analysis_id)
+            .unwrap();
+        let request = Request {
+            expected_draft: Some(DraftStamp {
+                id: draft.id.clone(),
+                lock_version: draft.lock_version,
+            }),
+            ..r
+        };
+        let mut payload = draft.payload.clone();
+        let utterance = &s
+            .load_current_analysis(&request.meeting_id)
+            .unwrap()
+            .unwrap()
+            .utterances[0];
+        payload
+            .utterances
+            .push(crate::storage::drafts::UtteranceEdit {
+                utterance_id: utterance.id.clone(),
+                effective_text: "本日、".into(),
+                speaker_ids: utterance.speaker_ids.clone(),
+            });
+        let edits = || {
+            let id = &request.meeting_id;
+            [
+                (
+                    "begin",
+                    s.create_transcript_draft(id, &request.analysis_id).err(),
+                ),
+                (
+                    "save",
+                    s.save_transcript_draft(&draft.id, draft.lock_version, payload.clone())
+                        .err(),
+                ),
+                ("consolidate", s.consolidate_transcript(&request).err()),
+                (
+                    "rename",
+                    s.rename_meeting(id, "変更後", meeting.lock_version).err(),
+                ),
+                ("add tag", s.add_meeting_tag(id, "定例").err()),
+                ("remove tag", s.remove_meeting_tag(id, "定例").err()),
+            ]
+        };
+        let refused = |expected: &str| {
+            for (edit, error) in edits() {
+                assert_eq!(error.as_deref(), Some(expected), "{edit}");
+            }
+        };
+
+        let backup = s
+            .prepare_backup_snapshot(&crate::storage::test_support::never_cancelled)
+            .unwrap();
+        refused("保存領域の切替・保守が進行中です");
+        drop(backup);
+
+        s.reserve_meeting_deletion(&request.meeting_id).unwrap();
+        refused("この会議は削除の確認・処理中です");
+        s.release_meeting_deletion(&request.meeting_id).unwrap();
+
+        // 止めている間に何も書かれていないので、同じ操作がそのまま通る。
+        assert!(s.consolidate_transcript(&request).unwrap().changed);
+        assert!(s.add_meeting_tag(&request.meeting_id, "定例").is_ok());
+    }
+
     #[test]
     fn consolidation_persists_one_record_with_complete_text_and_bounds_and_keeps_old_revision() {
         let (_root, s, r) = fixture();

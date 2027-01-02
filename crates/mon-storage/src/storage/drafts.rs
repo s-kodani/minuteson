@@ -81,7 +81,7 @@ impl Storage {
             .connection
             .lock()
             .map_err(|_| "DBロックを取得できません".to_string())?;
-        self.require_draft_writable(&connection, meeting_id)?;
+        self.require_meeting_writable(&connection, meeting_id)?;
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| error.to_string())?;
@@ -177,17 +177,6 @@ impl Storage {
         }
     }
 
-    fn require_draft_writable(&self, db: &Connection, meeting: &str) -> Result<(), String> {
-        self.require_data_writable()?;
-        if self.maintenance.load(std::sync::atomic::Ordering::Acquire) {
-            return Err("保存領域の切替・保守が進行中です".into());
-        }
-        if super::meeting_access::reserved(db, meeting)? {
-            return Err("この会議は削除の確認・処理中です".into());
-        }
-        Ok(())
-    }
-
     #[allow(dead_code)]
     pub fn save_transcript_draft(
         &self,
@@ -205,6 +194,15 @@ impl Storage {
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| error.to_string())?;
+        let meeting: Option<String> = transaction
+            .query_row(
+                "SELECT meeting_id FROM working_drafts WHERE id=?1 AND target_kind='transcript'",
+                [draft_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?;
+        self.require_meeting_writable(&transaction, &meeting.ok_or("下書きが見つかりません")?)?;
         let result = save_in_transaction(&transaction, draft_id, expected_lock_version, payload)?;
         transaction.commit().map_err(|error| error.to_string())?;
         Ok(result)
