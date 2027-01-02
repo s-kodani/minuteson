@@ -611,7 +611,8 @@ pub fn enqueue_cancellable(
                 operation_id: Some(job.operation_id.clone()),
             },
             "windowed_fallback",
-            "warn",
+            // 確認済みでない FP32 のモデルでは、この方式が正しい動きなので、警告にはしない。
+            "info",
             std::time::Duration::ZERO,
             &detail,
         );
@@ -935,7 +936,7 @@ mod fallback_log_tests {
             .filter(|entry| entry.state == "windowed_fallback")
             .collect();
         assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].level, "warn");
+        assert_eq!(entries[0].level, "info");
         assert!(entries[0].message.contains(&engine.model.sha256));
         assert!(!entries[0].message.contains(root.to_str().unwrap()));
         assert!(!entries[0].message.contains("model.bin"));
