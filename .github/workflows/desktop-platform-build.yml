@@ -53,6 +53,7 @@ jobs:
       python: ${{ steps.scope.outputs.python }}
       frontend: ${{ steps.scope.outputs.frontend }}
       capture_integration: ${{ steps.scope.outputs.capture_integration }}
+      worker_tests: ${{ steps.scope.outputs.worker_tests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -334,6 +335,8 @@ jobs:
       MON_PACKAGE_QA: ${{ inputs.package_qa || inputs.suite == 'full' }}
       # Recording code changed: build the Windows recording helper and run its tests (PRs only skip them).
       MON_CAPTURE_INTEGRATION: ${{ needs.changes.outputs.capture_integration }}
+      # Inference worker or diarization helper changed: run their tests (PRs only skip them).
+      MON_WORKER_TESTS: ${{ needs.changes.outputs.worker_tests }}
       MON_SAVE_CI_CACHE: ${{ github.ref == 'refs/heads/main' && inputs.restore_cache_only != true && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (inputs.source_ref == '' || inputs.source_ref == github.sha) }}
     strategy:
       fail-fast: false
@@ -515,6 +518,29 @@ jobs:
           sh probes/macos-capture/build-core.sh
           swift build --package-path probes/macos-capture --configuration release
           swift test --package-path probes/macos-capture
+      - name: Inference worker and diarization helper tests without models
+        # The worker's CTest needs only two pinned headers, not llama.cpp, sherpa-onnx or a model.
+        # A PR that changes none of their inputs skips them; main, nightly and manual runs do not.
+        if: runner.os == 'macOS' && matrix.scope == 'desktop' && (github.event_name != 'pull_request' || env.MON_WORKER_TESTS != 'false')
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh probes/diarization-helper/check.sh
+          python tools/mon_windows_capture_dependencies.py
+          mkdir -p output/worker-tests/include
+          python - <<'PY'
+          import shutil, sys
+          sys.path.insert(0, 'tools')
+          import mon_inference_runtime as runtime
+          from mon_windows_parity_assets import Fetch
+          url = f'https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/{runtime.SHERPA_COMMIT}/sherpa-onnx/c-api/c-api.h'
+          shutil.copyfile(Fetch(30*1024**3).acquire(url, 167657, runtime.HEADER_SHA), 'output/worker-tests/include/c-api.h')
+          PY
+          cmake -S probes/inference-worker -B output/worker-tests/build -DCMAKE_BUILD_TYPE=Release \
+            -DMON_JSON_INCLUDE_DIR="$PWD/.cache/windows-capture-headers" \
+            -DMON_SHERPA_INCLUDE_DIR="$PWD/output/worker-tests/include"
+          cmake --build output/worker-tests/build --parallel
+          ctest --test-dir output/worker-tests/build --output-on-failure --no-tests=error
       - name: Quick native Rust tests without packaged resources
         # Every workspace library from one build; full validation below does the same.
         if: env.MON_CI_FULL != 'true' && matrix.scope == 'desktop'

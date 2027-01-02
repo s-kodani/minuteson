@@ -228,6 +228,8 @@ JavaScriptとPythonのテストはRustのソースを読むため、PRではネ�
 - 夜間・Release candidate・手動のfullは、これまでどおり全件（19件も資源が要るテストも）を1回ずつ実行します。mainのpushと手動のquickは、対象のファイルがあれば同じ段階を実行します。
 - 資源が要るテストと、ignoredの実モデル・QA・外部フィクスチャのテストは、これまでどおり夜間・Release candidateでだけ実行します。分類の根拠と手順は[テストガイド](testing.md#録音ヘルパーだけで動く結合テスト)です。
 
+推論ワーカーのCTestと話者分離ヘルパーの検査も同じ仕組みで、PRでは関係するファイル（`WORKER_TEST_INPUTS`）が変わった場合だけ、macOSのnativeジョブで実行します。`changes`ジョブの出力`worker_tests`が`false`のときだけ省きます。内容と手元での実行方法は[テストガイド](testing.md#推論ワーカーと話者分離ヘルパーのテスト)を参照してください。
+
 mainのコード変更では、[Main build](../../.github/workflows/main-validation.yml)が両OSのネイティブquick全体、Swift／Windows録音ヘルパー、全ブラウザー、Node・Pythonを検査します。[Main security validation](../../.github/workflows/main-security.yml)は同じSHAで全言語のCodeQLと全依存検査を並行して実行し、別の実行結果を記録します。文書だけの変更では文書・方針・秘密情報などを軽量に検査します。
 
 [Desktop full validation](../../.github/workflows/desktop-daily.yml)は毎日03:20（日本時間）を指定して、同じmainのSHAでネイティブ全件、Swift合成、代表モデル、所有境界、全ブラウザーと全セキュリティ検査を実行します。夜間はインストーラー作成・署名を省き、手動実行では従来のQAパッケージ検査を使えます。mainの定期実行と手動実行でWindowsの推論ランタイムを新しくビルドした場合は、全件検証の成功後に[来歴付きのキャッシュ](testing.md)を保存します。夜間の失敗や未実行を調べるときは、Actionsに表示された対象SHAと直近の成功日時を確認し、同じSHAで失敗箇所を再現して、PRの検査選択と照合します。手動の全件の検証は、候補を作らないSHAの確認と、QAパッケージの確認に使います。候補を作るSHAは、Release candidateが全件を検証します。

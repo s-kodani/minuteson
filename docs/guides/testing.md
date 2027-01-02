@@ -202,6 +202,23 @@ macOSで`make test-rust-heavy`や`make test-rust`（全件）を実行すると�
 
 `make check`はPython・Rust・画面・ブラウザー・Swift録音プローブ・専用連携をまとめて実行します。実マイク録音の品質評価とは別です。
 
+## 推論ワーカーと話者分離ヘルパーのテスト
+
+推論ワーカーのCTest（PCMの範囲、文字の復元、ワーカーとの取り決めとログの場所、発言の切り方）と、話者分離ヘルパーの検査（引数・WAV・RTTM）は、モデルなしで動きます。CTestは、llama.cppとsherpa-onnxの本体を作らず、固定した2つのヘッダー（`json.hpp`と`c-api.h`）だけで作れます。CIでは、macOSのdesktopのnativeジョブで実行します。PRでは、[`tools/mon_ci_scope.py`](../../tools/mon_ci_scope.py)の`WORKER_TEST_INPUTS`のファイルが変わった場合だけで、mainのpush・夜間・手動の実行では毎回実行します。Windowsだけの確認（`\\?\`付きの長いパスと、共有違反などのエラー番号）はCIで実行しないため、ログの保存処理を変えたときはWindowsで実行します。
+
+```sh
+make check-diarization-helper
+python3 tools/mon_windows_capture_dependencies.py  # json.hpp を .cache/windows-capture-headers に置く
+# c-api.h は、推論ワーカーをビルドすると .cache/inference-runtime/downloads にできる
+cmake -S probes/inference-worker -B output/worker-tests/build -DCMAKE_BUILD_TYPE=Release \
+  -DMON_JSON_INCLUDE_DIR="$PWD/.cache/windows-capture-headers" \
+  -DMON_SHERPA_INCLUDE_DIR="$PWD/.cache/inference-runtime/downloads"
+cmake --build output/worker-tests/build
+ctest --test-dir output/worker-tests/build --output-on-failure --no-tests=error
+```
+
+ヘッダーの場所を指定しないと、CMakeは取り決めと発言の切り方のテストを作りません。5件が実行されたことを確かめます。
+
 ## Windowsのネイティブ検査
 
 通常側はQAビルドなしで実行できます。`TAURI_CONFIG`で配布用リソースの準備を無効化し、bin・統合検査とデスクトップのdoc testも含める場合は`--all-targets`を指定します。共有クレートを含むワークスペース全体を、1回のコマンドで確認します。

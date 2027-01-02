@@ -196,7 +196,7 @@ class DesktopWorkflowTests(unittest.TestCase):
     def native_steps(self, event="pull_request", full=False, suite="", operating_system="Windows", rust_cache_hit=False,
                      build_release=False, workflow="Desktop platform validation", seed_runtime_cache=False,
                      ref="refs/heads/main", runtime_cache_status="built", source_ref="", native_scope="desktop",
-                     package_qa=False, capture_integration=False):
+                     package_qa=False, capture_integration=False, worker_tests=False):
         context = {"inputs.full": full, "inputs.suite": suite, "github.event_name": event,
                    "inputs.build_release": build_release,
                    "inputs.package_qa": package_qa,
@@ -209,7 +209,8 @@ class DesktopWorkflowTests(unittest.TestCase):
                    **{f"steps.{name}_cache.outputs.cache-hit": "false" for name in (
                        "windows_runtime", "windows_capture", "macos_capture", "macos_workers")},
                    "steps.rust_cache.outputs.cache-hit": str(rust_cache_hit).lower(),
-                   "env.MON_CAPTURE_INTEGRATION": str(capture_integration).lower()}
+                   "env.MON_CAPTURE_INTEGRATION": str(capture_integration).lower(),
+                   "env.MON_WORKER_TESTS": str(worker_tests).lower()}
         native = self.workflow["jobs"]["native"]
         context["env.MON_CI_FULL"] = str(self.expression(native["env"]["MON_CI_FULL"], context)).lower()
         context["env.MON_SAVE_CI_CACHE"] = str(self.expression(native["env"]["MON_SAVE_CI_CACHE"], context)).lower()
@@ -292,6 +293,34 @@ class DesktopWorkflowTests(unittest.TestCase):
         full = self.native_commands(event="workflow_dispatch", full=True, suite="full")
         self.assertIn("--suite full", full)
         self.assertNotIn("--suite helper", full)
+
+    def test_only_a_pr_without_worker_changes_skips_the_worker_and_helper_tests(self):
+        name = "Inference worker and diarization helper tests without models"
+        def runs(**options):
+            return name in [step.get("name") for step in self.native_steps(**{"operating_system": "macOS", **options})]
+        self.assertFalse(runs(worker_tests=False))
+        self.assertTrue(runs(worker_tests=True))
+        # Anything but an explicit "false" runs them.
+        self.assertTrue(runs(worker_tests=""))
+        # Main pushes, nightly and manual runs always run them, once per run.
+        for options in (dict(event="push"), dict(event="schedule", full=True), dict(event="workflow_dispatch", suite="quick"),
+                        dict(event="workflow_dispatch", full=True, suite="full")):
+            with self.subTest(options=options):
+                self.assertTrue(runs(worker_tests=False, **options))
+        for options in (dict(operating_system="Windows"), dict(native_scope="capture"), dict(native_scope="updater")):
+            with self.subTest(options=options):
+                self.assertFalse(runs(worker_tests=True, **options))
+        step, = [step for step in self.workflow["jobs"]["native"]["steps"] if step.get("name") == name]
+        self.assertTrue(step["run"].startswith("set -euo pipefail\n"))
+        for command in ("sh probes/diarization-helper/check.sh", "cmake -S probes/inference-worker ",
+                        "--output-on-failure --no-tests=error",
+                        # Without both header folders CMake leaves out the protocol and transducer tests.
+                        "-DMON_JSON_INCLUDE_DIR=", "-DMON_SHERPA_INCLUDE_DIR="):
+            self.assertIn(command, step["run"])
+        self.assertEqual(self.workflow["jobs"]["changes"]["outputs"]["worker_tests"],
+                         "${{ steps.scope.outputs.worker_tests }}")
+        self.assertEqual(self.workflow["jobs"]["native"]["env"]["MON_WORKER_TESTS"],
+                         "${{ needs.changes.outputs.worker_tests }}")
 
     def test_desktop_scope_runs_clippy_with_warnings_denied_on_both_systems(self):
         command = "cargo clippy --workspace --all-targets --locked -- -D warnings"
@@ -781,7 +810,7 @@ class DesktopWorkflowTests(unittest.TestCase):
                             self.assertNotIn(capture, commands)
                     if operating_system == "macOS":
                         self.assertLess(commands.index("swift test"), commands.index("--suite quick"))
-                        self.assertNotIn("ctest --test-dir", commands)
+                        self.assertNotIn("ctest --test-dir probes/windows-capture", commands)
                     else:
                         self.assertIn("mon_windows_capture_dependencies.py", commands)
                         self.assertIn("-DBUILD_TESTING=ON", commands)
@@ -1037,6 +1066,26 @@ class SecurityPolicyTests(unittest.TestCase):
         self.assertFalse(scope.capture_integration([]))
         # Without a diff the plan fails closed.
         self.assertTrue(scope.capture_integration(None))
+
+    def test_worker_inputs_select_the_worker_and_helper_tests_in_a_native_job(self):
+        for path in ('probes/inference-worker/worker.hpp', 'probes/inference-worker/CMakeLists.txt',
+                     'probes/diarization-helper/main.rs', 'probes/diarization-helper/check.sh',
+                     'tests/check_worker_log_paths.py', 'tests/check_transducer_segments.py',
+                     'tools/mon_inference_runtime.py', 'tools/mon_windows_capture_dependencies.py',
+                     'tools/mon_windows_parity_assets.py', 'rust-toolchain.toml',
+                     'tools/mon_ci_scope.py', '.github/workflows/desktop-platform-build.yml'):
+            with self.subTest(path=path):
+                self.assertTrue(scope.worker_tests([path]), path)
+                self.assertTrue(scope.select([path])["native"], path)
+                plan, _ = scope.desktop_plan(scope.select([path]), [("M", path)])
+                self.assertIn({"os": "macos-15", "scope": "desktop"}, plan["native_matrix"]["include"], path)
+        for path in ('docs/guides/testing.md', 'app/src/main.ts', 'probes/inference-worker/README.md',
+                     'probes/windows-capture/main.cpp', 'crates/mon-processing/src/generation.rs', 'Cargo.lock'):
+            with self.subTest(path=path):
+                self.assertFalse(scope.worker_tests([path]), path)
+        self.assertFalse(scope.worker_tests([]))
+        # Without a diff the plan fails closed.
+        self.assertTrue(scope.worker_tests(None))
 
     def test_scope_program_writes_the_capture_integration_output_for_pull_requests_and_runs(self):
         def outputs(changes, **environment):
