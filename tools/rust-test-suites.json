@@ -70,10 +70,6 @@
       "reason": "Repeated tampered supersession histories; exceeded 60 seconds in an existing full-run log."
     },
     {
-      "name": "storage::deletion::removal::tests::file_removal_many_explicit_files_keep_progress_bounded_and_complete_all_observed_paths",
-      "reason": "Large explicit-file removal inventory; exceeded 60 seconds in an existing full-run log."
-    },
-    {
       "prefix": "windows_integration_tests::",
       "reason": "Windows capture helper and bundled inference/catalog resources must be built before these native integration tests. A test added to this module defaults to needing the resources; list it below with helperOnly when the built helper is all it needs."
     },
@@ -350,7 +346,7 @@
       "reason": "Brought to Windows by #296; 6.6 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
     },
     {
-      "name": "storage::deletion::removal::tests::file_removal_sigkill_at_eight_boundaries_reopens_and_finishes_without_touching_other_data",
+      "name": "storage::deletion::removal::tests::file_removal_sigkill_at_each_boundary_reopens_and_finishes_without_touching_other_data",
       "reason": "Brought to Windows by #296; 6.4 seconds in a local Windows quick run, about four times that on the CI runner, so at least 10 seconds there. macOS keeps running it in heavy and full."
     },
     {

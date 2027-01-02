@@ -62,7 +62,7 @@ fn deletion_startup_admission_real_bootstrap_reads_completed_audio_and_full_supe
             assert_eq!(f.live_record(&storage), before);
             let other = storage.create_meeting("UNRELATED CURRENT ROOT").unwrap();
             assert!(storage.get_meeting(&other.id).unwrap().is_some());
-            let mut delete_other = operations::Prepared::fresh(
+            let mut delete_other = operations::Prepared::fresh_directory(
                 &storage,
                 &other.id,
                 &crate::test_support::never_cancelled,
@@ -330,7 +330,7 @@ fn deletion_startup_admission_restored_unavailable_audio_and_supersession_surviv
         let operation = synthetic_restored_audio_operation(storage, &restored);
         let before = synthetic_consent_record(storage, &operation);
         if full {
-            let mut prepared = operations::Prepared::fresh(
+            let mut prepared = operations::Prepared::fresh_directory(
                 storage,
                 &restored,
                 &crate::test_support::never_cancelled,

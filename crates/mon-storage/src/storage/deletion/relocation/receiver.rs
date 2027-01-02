@@ -586,7 +586,7 @@ pub fn synthetic_keep_meeting(storage: &crate::storage::Storage, meeting: &str) 
     let lease = crate::analysis_worker::AnalysisController::default()
         .begin_data_maintenance(false, false, crate::storage::test_support::never_cancelled)
         .unwrap();
-    let census = super::super::files::Census::capture(
+    let census = super::super::files::Census::capture_directory(
         storage,
         meeting,
         &crate::storage::test_support::never_cancelled,

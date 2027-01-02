@@ -26,9 +26,12 @@ fn mixed(completed_model: bool) -> (NativeFixture, PathBuf) {
         .clone();
     drop(restore);
     keep(storage, &restored);
-    let mut full =
-        operations::Prepared::fresh(storage, &restored, &crate::test_support::never_cancelled)
-            .unwrap();
+    let mut full = operations::Prepared::fresh_directory(
+        storage,
+        &restored,
+        &crate::test_support::never_cancelled,
+    )
+    .unwrap();
     let lease = Admission::default()
         .begin_data_maintenance(false, false, &crate::test_support::never_cancelled)
         .unwrap();

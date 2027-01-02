@@ -144,7 +144,7 @@ fn a_cleaned_meeting_can_be_backed_up_restored_and_deleted() {
     let lease = controller
         .begin_data_maintenance(false, false, &never())
         .unwrap();
-    let mut deletion = operations::Prepared::fresh(&s, &m, &never()).unwrap();
+    let mut deletion = operations::Prepared::fresh_directory(&s, &m, &never()).unwrap();
     let confirmation = deletion.preview().confirmation_id;
     let done = deletion
         .execute(&s, &lease, &confirmation, true, &never(), &|_| {})

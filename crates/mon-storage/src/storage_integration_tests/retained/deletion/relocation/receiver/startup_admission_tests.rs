@@ -55,7 +55,7 @@ pub fn deletion_startup_admission_requires_current_immutable_hash_and_rejects_ol
     let base = tempfile::tempdir().unwrap();
     let storage = Storage::open(base.path().join("root")).unwrap();
     let meeting = storage.create_meeting("SYNTHETIC CURRENT RECEIPT").unwrap();
-    let mut deletion = operations::Prepared::fresh(
+    let mut deletion = operations::Prepared::fresh_directory(
         &storage,
         &meeting.id,
         &crate::storage::test_support::never_cancelled,

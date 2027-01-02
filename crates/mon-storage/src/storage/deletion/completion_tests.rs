@@ -476,7 +476,7 @@ impl Fixture {
         }
     }
     fn files(&self) -> removal::Receipt {
-        let c = Census::capture(
+        let c = Census::capture_directory(
             &self.f.storage,
             &self.f.meeting,
             &crate::storage::test_support::never_cancelled,

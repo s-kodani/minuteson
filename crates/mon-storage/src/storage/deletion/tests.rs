@@ -69,7 +69,7 @@ impl Fixture {
             2
         );
         let operation = uuid::Uuid::new_v4().to_string();
-        let scope = Census::capture(&self.storage, &self.meeting, &check).unwrap();
+        let scope = Census::capture_directory(&self.storage, &self.meeting, &check).unwrap();
         let review = removal::Reviewed::confirm(&scope, false).unwrap();
         let saved = intent::prepare(&self.storage, &operation, &scope, &check).unwrap();
         let mut files = removal::start(&self.storage, &saved, &review, &check).unwrap();

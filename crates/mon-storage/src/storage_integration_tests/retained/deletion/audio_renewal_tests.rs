@@ -308,7 +308,7 @@ fn ancestral_full_meeting_purge(long: bool) {
     finish(&f, &op, &lease);
     let parent_record = fixed(&f, &parent);
     let child_record = fixed(&f, &op);
-    let mut prepared = operations::Prepared::fresh(
+    let mut prepared = operations::Prepared::fresh_directory(
         &f.storage,
         &f.meeting,
         &crate::storage::test_support::never_cancelled,
@@ -1573,7 +1573,7 @@ pub(in crate::storage) fn renewed_audit_remains_valid_after_whole_meeting_fk_det
     finish(&f, &op, &lease);
     drop(lease);
     use crate::storage::deletion::{completion, files, intent as meeting_intent, removal};
-    let census = files::Census::capture(
+    let census = files::Census::capture_directory(
         &f.storage,
         &f.meeting,
         &crate::storage::test_support::never_cancelled,

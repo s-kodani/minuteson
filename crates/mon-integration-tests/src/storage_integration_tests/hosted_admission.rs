@@ -1143,9 +1143,9 @@ mod storage_integration_tests_retained_deletion_model_startup_tests {
 mod storage_integration_tests_retained_deletion_operations_tests {
     #[cfg(any(unix, windows))]
     #[test]
-    fn automatic_cleanup_cancels_unstarted_without_deleting_changed_audio() {
+    fn automatic_cleanup_cancels_unstarted_without_deleting_a_replaced_folder() {
         super::super::real_admission::install();
-        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_operations_tests::automatic_cleanup_cancels_unstarted_without_deleting_changed_audio();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_operations_tests::automatic_cleanup_cancels_unstarted_without_deleting_a_replaced_folder();
     }
     #[cfg(any(unix, windows))]
     #[test]
@@ -1209,15 +1209,9 @@ mod storage_integration_tests_retained_deletion_operations_tests {
     }
     #[cfg(any(unix, windows))]
     #[test]
-    fn deletion_unregistered_contents_require_separate_explicit_decision_before_any_intent() {
+    fn deletion_unstarted_keep_preserves_a_replaced_folder_and_replays_without_claiming_restore() {
         super::super::real_admission::install();
-        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_operations_tests::deletion_unregistered_contents_require_separate_explicit_decision_before_any_intent();
-    }
-    #[cfg(any(unix, windows))]
-    #[test]
-    fn deletion_unstarted_keep_preserves_changed_contents_and_replays_without_claiming_restore() {
-        super::super::real_admission::install();
-        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_operations_tests::deletion_unstarted_keep_preserves_changed_contents_and_replays_without_claiming_restore();
+        mon_storage::test_support::hosted::storage_integration_tests_retained_deletion_operations_tests::deletion_unstarted_keep_preserves_a_replaced_folder_and_replays_without_claiming_restore();
     }
     #[cfg(any(unix, windows))]
     #[test]

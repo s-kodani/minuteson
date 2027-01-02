@@ -310,21 +310,6 @@ impl Prepared {
             check,
         )
     }
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn fresh(
-        storage: &Storage,
-        meeting: &str,
-        check: &impl Fn() -> bool,
-    ) -> Result<Self, String> {
-        let _checks = verification::DatabaseScope::enter(storage);
-        authorize_review(storage, None)?;
-        Self::build(
-            storage,
-            Uuid::new_v4().to_string(),
-            Target::Fresh(Census::capture(storage, meeting, check)?),
-            check,
-        )
-    }
     pub fn pending(
         storage: &Storage,
         operation: &str,

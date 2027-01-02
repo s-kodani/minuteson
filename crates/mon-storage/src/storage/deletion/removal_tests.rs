@@ -59,7 +59,7 @@ impl Fixture {
         }
     }
     fn prepared(&self, include: bool) -> (Prepared, Reviewed) {
-        let census = Census::capture(
+        let census = Census::capture_directory(
             &self.storage,
             &self.meeting,
             &crate::storage::test_support::never_cancelled,
@@ -84,6 +84,21 @@ impl Fixture {
             &crate::storage::test_support::never_cancelled,
         )
         .unwrap()
+    }
+    fn folder(&self) -> PathBuf {
+        self.storage.root().join("meetings").join(&self.meeting)
+    }
+    fn reserved(&self, receipt: &Receipt) -> PathBuf {
+        self.storage
+            .root()
+            .join("meetings")
+            .join(receipt.reserved())
+    }
+    /// 会議のフォルダーを、同じ名前の別のフォルダーに置き換える。
+    fn replace_folder(&self, retained: &std::path::Path, audio: &[u8]) {
+        std::fs::rename(self.folder(), retained).unwrap();
+        std::fs::create_dir_all(self.file.parent().unwrap()).unwrap();
+        std::fs::write(&self.file, audio).unwrap();
     }
     fn unaffected(&self) {
         assert_eq!(
@@ -170,7 +185,7 @@ fn file_removal_empty_draft_completes_without_creating_a_meeting_folder() {
     let base = tempfile::tempdir().unwrap();
     let storage = Storage::open(base.path().join("root")).unwrap();
     let meeting = storage.create_meeting("DRAFT").unwrap();
-    let census = Census::capture(
+    let census = Census::capture_directory(
         &storage,
         &meeting.id,
         &crate::storage::test_support::never_cancelled,
@@ -203,77 +218,11 @@ fn file_removal_empty_draft_completes_without_creating_a_meeting_folder() {
     assert!(storage.get_meeting(&meeting.id).unwrap().is_some());
 }
 #[test]
-fn file_removal_unregistered_objects_require_explicit_review_not_producer_hints() {
-    let f = Fixture::new();
-    let session = uuid::Uuid::new_v4().to_string();
-    let db = f.storage.connection.lock().unwrap();
-    db.execute(
-        "UPDATE meetings SET source_type='recording' WHERE id=?1",
-        params![f.meeting],
-    )
-    .unwrap();
-    db.execute("INSERT INTO recording_sessions(id,meeting_id,state,capture_mode,capture_config_json,start_operation_id,created_at,updated_at) VALUES(?1,?2,'interrupted','system','{}',?1,1,1)",params![session,f.meeting]).unwrap();
-    drop(db);
-    let hinted = f
-        .storage
-        .root()
-        .join(format!("meetings/{}/audio/{session}/system.caf", f.meeting));
-    std::fs::create_dir_all(hinted.parent().unwrap()).unwrap();
-    std::fs::write(&hinted, b"UNREGISTERED RECORDING").unwrap();
-    let registered = hinted.parent().unwrap().join("microphone.caf");
-    std::fs::write(&registered, b"REGISTERED HINTED SOURCE").unwrap();
-    f.storage
-        .register_ready_meeting_asset(
-            &f.meeting,
-            &mon_native::test_support::slash(registered.strip_prefix(f.storage.root()).unwrap()),
-            "audio/caf",
-        )
-        .unwrap();
-    let unknown = f.file.parent().unwrap().join("unknown.txt");
-    std::fs::write(&unknown, b"EXPLICITLY REVIEWED UNKNOWN").unwrap();
-    let census = Census::capture(
-        &f.storage,
-        &f.meeting,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    assert!(census
-        .manifest()
-        .entries
-        .iter()
-        .any(|e| e.stage_hint.as_deref() == Some("recording")));
-    assert!(Reviewed::confirm(&census, false).is_err());
-    let v = Reviewed::confirm(&census, true).unwrap();
-    let p = intent::prepare(
-        &f.storage,
-        &f.operation,
-        &census,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    let mut r = start(
-        &f.storage,
-        &p,
-        &v,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    run(
-        &f.storage,
-        &mut r,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    assert!(!unknown.exists());
-    assert!(!hinted.exists());
-    f.unaffected();
-}
-#[test]
 fn file_removal_refuses_changed_review_or_live_files_before_start() {
     let f = Fixture::new();
     let (p, v) = f.prepared(false);
     let foreign = Fixture::new();
-    let other_census = Census::capture(
+    let other_census = Census::capture_directory(
         &foreign.storage,
         &foreign.meeting,
         &crate::storage::test_support::never_cancelled,
@@ -288,7 +237,8 @@ fn file_removal_refuses_changed_review_or_live_files_before_start() {
     )
     .is_err());
     assert_eq!(std::fs::read(&f.file).unwrap(), b"PRIVATE SOURCE");
-    std::fs::write(&f.file, b"CHANGED BEFORE START").unwrap();
+    let retained = f.base.path().join("retained");
+    f.replace_folder(&retained, b"REPLACED BEFORE START");
     assert!(start(
         &f.storage,
         &p,
@@ -296,22 +246,11 @@ fn file_removal_refuses_changed_review_or_live_files_before_start() {
         &crate::storage::test_support::never_cancelled
     )
     .is_err());
-    assert_eq!(std::fs::read(&f.file).unwrap(), b"CHANGED BEFORE START");
-    f.unaffected();
-}
-#[test]
-fn file_removal_refuses_changes_after_start_before_any_mutation() {
-    let f = Fixture::new();
-    let mut r = f.begin(false);
-    std::fs::write(&f.file, b"CHANGED AFTER START").unwrap();
-    assert!(run(
-        &f.storage,
-        &mut r,
-        &crate::storage::test_support::never_cancelled
-    )
-    .is_err());
-    assert_eq!(r.progress.next, 0);
-    assert_eq!(std::fs::read(&f.file).unwrap(), b"CHANGED AFTER START");
+    assert_eq!(std::fs::read(&f.file).unwrap(), b"REPLACED BEFORE START");
+    assert_eq!(
+        std::fs::read(retained.join("audio/source.flac")).unwrap(),
+        b"PRIVATE SOURCE"
+    );
     f.unaffected();
 }
 #[test]
@@ -348,7 +287,7 @@ fn file_removal_refuses_another_pending_operation_before_resuming_file_io() {
 }
 #[test]
 fn file_removal_cancel_at_each_durable_boundary_cold_reopens_and_finishes_remaining_only() {
-    for phase in ["armed", "renamed", "staged", "unlinked", "advanced"] {
+    for phase in ["armed", "staged", "unlinked", "advanced"] {
         let f = Fixture::new();
         let mut r = f.begin(false);
         let stop = Cell::new(false);
@@ -403,16 +342,14 @@ fn file_removal_cancel_at_each_durable_boundary_cold_reopens_and_finishes_remain
 fn file_removal_cancellation_after_rename_retains_staged_source_instead_of_false_restore() {
     let f = Fixture::new();
     let mut r = f.begin(false);
-    let stop = Cell::new(false);
-    assert!(run_observed(&f.storage, &mut r, &|| stop.get(), &|p| {
-        if p == "renamed" {
-            stop.set(true);
-        }
-    })
-    .is_err());
-    assert!(!f.file.exists());
-    let staged = f.file.parent().unwrap().join(r.reserved());
-    assert_eq!(std::fs::read(&staged).unwrap(), b"PRIVATE SOURCE");
+    let (folder, reserved) = (f.folder(), f.reserved(&r));
+    // 改名した後、移動後の記録を保存する前に止める。
+    assert!(run(&f.storage, &mut r, &|| reserved.exists()).is_err());
+    assert!(!folder.exists());
+    assert_eq!(
+        std::fs::read(reserved.join("audio/source.flac")).unwrap(),
+        b"PRIVATE SOURCE"
+    );
     assert!(r.progress.pending.as_ref().unwrap().staged.is_none());
     let mut saved = read(
         &f.storage,
@@ -427,27 +364,31 @@ fn file_removal_cancellation_after_rename_retains_staged_source_instead_of_false
     )
     .unwrap();
     assert!(saved.removed());
+    assert!(!reserved.exists());
     f.unaffected();
 }
 #[test]
 fn file_removal_preserves_unknown_added_during_partial_removal() {
     let f = Fixture::new();
     let mut r = f.begin(false);
-    let unknown = f.file.parent().unwrap().join("new.txt");
+    let reserved = f.reserved(&r);
+    let unknown = f.folder().join("new.txt");
     let added = Cell::new(false);
+    // 予約名へ移した後に、元の名前で新しいフォルダーが作られた。
     assert!(run_observed(
         &f.storage,
         &mut r,
         &crate::storage::test_support::never_cancelled,
         &|p| {
-            if p == "advanced" && !added.replace(true) {
+            if p == "staged" && !added.replace(true) {
+                std::fs::create_dir(unknown.parent().unwrap()).unwrap();
                 std::fs::write(&unknown, b"KEEP NEW UNKNOWN").unwrap();
             }
         }
     )
     .is_err());
-    assert!(!r.removed());
-    assert!(!f.file.exists());
+    assert!(added.get() && !r.removed());
+    assert!(!reserved.exists());
     assert_eq!(std::fs::read(&unknown).unwrap(), b"KEEP NEW UNKNOWN");
     let mut saved = read(
         &f.storage,
@@ -461,50 +402,65 @@ fn file_removal_preserves_unknown_added_during_partial_removal() {
         &crate::storage::test_support::never_cancelled
     )
     .is_err());
+    assert_eq!(std::fs::read(&unknown).unwrap(), b"KEEP NEW UNKNOWN");
     f.unaffected();
 }
 
 #[test]
 fn file_removal_reserved_collision_never_overwrites_observed_data() {
-    let f = Fixture::new();
-    let reserved = f
-        .file
-        .parent()
-        .unwrap()
-        .join(format!(".mon-delete-{}-0", f.operation));
-    std::fs::write(&reserved, b"KEEP COLLISION").unwrap();
-    let (p, v) = f.prepared(true);
-    assert!(start(
-        &f.storage,
-        &p,
-        &v,
-        &crate::storage::test_support::never_cancelled
-    )
-    .is_err());
-    assert_eq!(std::fs::read(reserved).unwrap(), b"KEEP COLLISION");
-    assert_eq!(std::fs::read(&f.file).unwrap(), b"PRIVATE SOURCE");
-    f.unaffected();
+    for directory in [false, true] {
+        let f = Fixture::new();
+        let reserved = f
+            .storage
+            .root()
+            .join(format!("meetings/.mon-delete-{}-0", f.operation));
+        let kept = if directory {
+            std::fs::create_dir(&reserved).unwrap();
+            reserved.join("collision")
+        } else {
+            reserved.clone()
+        };
+        std::fs::write(&kept, b"KEEP COLLISION").unwrap();
+        // 予約名の場所は、改名する前に確かめて止める。
+        let mut r = f.begin(true);
+        assert_eq!(f.reserved(&r), reserved);
+        assert!(run(
+            &f.storage,
+            &mut r,
+            &crate::storage::test_support::never_cancelled
+        )
+        .is_err());
+        assert!(r.progress.pending.is_none());
+        assert_eq!(std::fs::read(kept).unwrap(), b"KEEP COLLISION");
+        assert_eq!(std::fs::read(&f.file).unwrap(), b"PRIVATE SOURCE");
+        f.unaffected();
+    }
 }
 #[test]
-fn file_removal_source_name_race_moves_back_wrong_object_without_deleting_it() {
+fn file_removal_source_name_race_refuses_wrong_folder_without_moving_or_deleting_it() {
     let f = Fixture::new();
     let mut r = f.begin(false);
-    let saved = f.base.path().join("kept-original.flac");
+    let reserved = f.reserved(&r);
+    let saved = f.base.path().join("kept-original");
     let raced = Cell::new(false);
     assert!(run_observed(
         &f.storage,
         &mut r,
         &crate::storage::test_support::never_cancelled,
         &|p| {
-            if p == "beforeRename" && !raced.replace(true) {
-                std::fs::rename(&f.file, &saved).unwrap();
-                std::fs::write(&f.file, b"KEEP WRONG OBJECT").unwrap();
+            if p == "armed" && !raced.replace(true) {
+                f.replace_folder(&saved, b"KEEP WRONG OBJECT");
             }
         }
     )
     .is_err());
-    assert_eq!(std::fs::read(saved).unwrap(), b"PRIVATE SOURCE");
+    assert!(raced.get());
+    assert_eq!(
+        std::fs::read(saved.join("audio/source.flac")).unwrap(),
+        b"PRIVATE SOURCE"
+    );
     assert_eq!(std::fs::read(&f.file).unwrap(), b"KEEP WRONG OBJECT");
+    assert!(!reserved.exists());
     assert!(!r.removed());
     f.unaffected();
 }
@@ -512,81 +468,120 @@ fn file_removal_source_name_race_moves_back_wrong_object_without_deleting_it() {
 fn file_removal_changed_reserved_object_before_unlink_is_retained() {
     let f = Fixture::new();
     let mut r = f.begin(false);
-    let reserved = f.file.parent().unwrap().join(r.reserved());
-    let saved = f.base.path().join("kept-staged.flac");
+    let reserved = f.reserved(&r);
+    let saved = f.base.path().join("kept-staged");
     let raced = Cell::new(false);
-    assert!(run_observed(
+    let result = run_observed(
         &f.storage,
         &mut r,
         &crate::storage::test_support::never_cancelled,
         &|p| {
-            if p == "beforeUnlink" && !raced.replace(true) {
-                std::fs::rename(&reserved, &saved).unwrap();
-                std::fs::write(&reserved, b"KEEP WRONG RESERVED").unwrap();
+            // Windows may refuse to rename the folder while the removal holds it.
+            if p == "staged" && mon_native::test_support::rename_substitution(&reserved, &saved) {
+                raced.set(true);
+                std::fs::create_dir(&reserved).unwrap();
+                std::fs::write(reserved.join("wrong"), b"KEEP WRONG RESERVED").unwrap();
             }
-        }
-    )
-    .is_err());
-    assert_eq!(std::fs::read(saved).unwrap(), b"PRIVATE SOURCE");
-    assert_eq!(std::fs::read(reserved).unwrap(), b"KEEP WRONG RESERVED");
+        },
+    );
+    if !raced.get() {
+        return;
+    }
+    assert!(result.is_err());
+    assert_eq!(
+        std::fs::read(saved.join("audio/source.flac")).unwrap(),
+        b"PRIVATE SOURCE"
+    );
+    assert_eq!(
+        std::fs::read(reserved.join("wrong")).unwrap(),
+        b"KEEP WRONG RESERVED"
+    );
     assert!(r.progress.pending.as_ref().unwrap().staged.is_some());
     f.unaffected();
 }
 #[test]
-fn file_removal_late_links_hardlinks_and_fifo_are_not_followed_or_removed() {
+fn file_removal_late_links_hardlinks_and_fifo_never_reach_data_outside_the_folder() {
     let kinds: &[&str] = if cfg!(unix) {
-        &["symlink", "hardlink", "fifo"]
+        &["folder symlink", "symlink", "hardlink", "fifo"]
     } else {
-        &["symlink", "hardlink"]
+        &["folder symlink", "symlink", "hardlink"]
     };
     for &kind in kinds {
         let f = Fixture::new();
         let mut r = f.begin(false);
-        let saved = f.base.path().join("keep-source.flac");
-        std::fs::rename(&f.file, &saved).unwrap();
-        match kind {
-            "symlink" => {
-                if !mon_native::test_support::symlink(&f.external, &f.file) {
+        let saved = f.base.path().join("keep-source");
+        std::fs::rename(f.file.parent().unwrap(), &saved).unwrap();
+        let added = match kind {
+            "folder symlink" => {
+                let original = f.base.path().join("keep-folder");
+                std::fs::rename(f.folder(), original).unwrap();
+                if !mon_native::test_support::symlink(&saved, f.folder()) {
                     continue;
                 }
+                f.folder()
             }
-            "hardlink" => std::fs::hard_link(&saved, &f.file).unwrap(),
+            "symlink" => {
+                if !mon_native::test_support::symlink(&saved, f.folder().join("audio")) {
+                    continue;
+                }
+                f.folder().join("audio")
+            }
+            "hardlink" => {
+                let link = f.folder().join("linked.flac");
+                std::fs::hard_link(saved.join("source.flac"), &link).unwrap();
+                link
+            }
             #[cfg(unix)]
             _ => {
                 use std::os::unix::ffi::OsStrExt;
-                let p = std::ffi::CString::new(f.file.as_os_str().as_bytes()).unwrap();
+                let pipe = f.folder().join("pipe");
+                let p = std::ffi::CString::new(pipe.as_os_str().as_bytes()).unwrap();
                 assert_eq!(unsafe { libc::mkfifo(p.as_ptr(), 0o600) }, 0);
+                pipe
             }
             #[cfg(not(unix))]
             _ => unreachable!(),
-        }
-        assert!(run(
+        };
+        let result = run(
             &f.storage,
             &mut r,
-            &crate::storage::test_support::never_cancelled
-        )
-        .is_err());
-        assert_eq!(std::fs::read(saved).unwrap(), b"PRIVATE SOURCE");
-        assert!(std::fs::symlink_metadata(&f.file).is_ok());
+            &crate::storage::test_support::never_cancelled,
+        );
+        // 会議のフォルダー自体がリンクなら止める。中にあるリンクは、リンクだけを消す。
+        assert_eq!(
+            result.is_err(),
+            kind == "folder symlink",
+            "{kind}: {result:?}"
+        );
+        assert_eq!(
+            std::fs::symlink_metadata(&added).is_ok(),
+            kind == "folder symlink",
+            "{kind}"
+        );
+        assert_eq!(
+            std::fs::read(saved.join("source.flac")).unwrap(),
+            b"PRIVATE SOURCE",
+            "{kind}"
+        );
         f.unaffected();
     }
 }
 #[test]
-fn file_removal_parent_replacement_does_not_adopt_same_named_copies() {
+fn file_removal_folder_replacement_does_not_adopt_same_named_copies() {
     let f = Fixture::new();
     let mut r = f.begin(false);
-    let saved = f.base.path().join("keep-audio");
-    std::fs::rename(f.file.parent().unwrap(), &saved).unwrap();
-    std::fs::create_dir(f.file.parent().unwrap()).unwrap();
-    std::fs::write(&f.file, b"PRIVATE SOURCE").unwrap();
+    let saved = f.base.path().join("keep-folder");
+    f.replace_folder(&saved, b"PRIVATE SOURCE");
     assert!(run(
         &f.storage,
         &mut r,
         &crate::storage::test_support::never_cancelled
     )
     .is_err());
+    assert_eq!(r.progress.next, 0);
+    assert!(r.progress.pending.is_none());
     assert_eq!(
-        std::fs::read(saved.join("source.flac")).unwrap(),
+        std::fs::read(saved.join("audio/source.flac")).unwrap(),
         b"PRIVATE SOURCE"
     );
     assert_eq!(std::fs::read(&f.file).unwrap(), b"PRIVATE SOURCE");
@@ -674,11 +669,7 @@ fn file_removal_database_replacement_between_checkpoints_stops_before_next_files
     use crate::storage::test_support::never_cancelled;
     for phase in ["armed", "staged"] {
         let f = Fixture::new();
-        // 製品が会議の削除に使う、フォルダー単位の要求。
-        let census = Census::capture_directory(&f.storage, &f.meeting, &never_cancelled).unwrap();
-        let review = Reviewed::confirm(&census, false).unwrap();
-        let p = intent::prepare(&f.storage, &f.operation, &census, &never_cancelled).unwrap();
-        let mut r = start(&f.storage, &p, &review, &never_cancelled).unwrap();
+        let mut r = f.begin(false);
         let root = f.storage.root().to_owned();
         let database = root.join("meetings.sqlite3");
         let kept = f.base.path().join("kept.sqlite3");
@@ -728,91 +719,6 @@ fn file_removal_database_replacement_between_checkpoints_stops_before_next_files
         assert_eq!(std::fs::read(&f.other_file).unwrap(), b"KEEP OTHER AUDIO");
     }
 }
-#[test]
-fn file_removal_long_original_path_cold_reopens_reserved_path_beyond_census_limit() {
-    let f = Fixture::new();
-    let file = f
-        .storage
-        .root()
-        .join(format!("meetings/{}/{}/f", f.meeting, "z".repeat(185)));
-    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(&file, b"LONG PATH SOURCE").unwrap();
-    f.storage
-        .register_ready_meeting_asset(
-            &f.meeting,
-            &mon_native::test_support::slash(file.strip_prefix(f.storage.root()).unwrap()),
-            "audio/flac",
-        )
-        .unwrap();
-    let mut r = f.begin(false);
-    assert_eq!(
-        r.target().unwrap().path,
-        file.strip_prefix(f.storage.root())
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .replace(std::path::MAIN_SEPARATOR, "/")
-    );
-    let stop = Cell::new(false);
-    assert!(run_observed(&f.storage, &mut r, &|| stop.get(), &|p| {
-        if p == "staged" {
-            stop.set(true);
-        }
-    })
-    .is_err());
-    let staged = file.parent().unwrap().join(r.reserved());
-    assert!(
-        staged
-            .strip_prefix(f.storage.root())
-            .unwrap()
-            .as_os_str()
-            .len()
-            > 256
-    );
-    assert_eq!(std::fs::read(staged).unwrap(), b"LONG PATH SOURCE");
-    let root = f.storage.root().to_owned();
-    drop(f.storage);
-    let storage = Storage::open(root).unwrap();
-    let mut r = read(
-        &storage,
-        &f.operation,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    run(
-        &storage,
-        &mut r,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    assert!(r.removed());
-    assert_eq!(std::fs::read(&f.other_file).unwrap(), b"KEEP OTHER AUDIO");
-}
-#[test]
-fn file_removal_many_explicit_files_keep_progress_bounded_and_complete_all_observed_paths() {
-    let f = Fixture::new();
-    for n in 0..200 {
-        std::fs::write(
-            f.file.parent().unwrap().join(format!("z-{n:04}.txt")),
-            b"EXPLICIT REVIEW",
-        )
-        .unwrap();
-    }
-    let mut r = f.begin(true);
-    assert!(serde_json::to_vec(r.confirmed.manifest()).unwrap().len() > 65536);
-    assert!(r.progress.encode().unwrap().len() < 4096);
-    run(
-        &f.storage,
-        &mut r,
-        &crate::storage::test_support::never_cancelled,
-    )
-    .unwrap();
-    assert!(r.removed());
-    assert_eq!(r.progress.next, 203);
-    assert!(r.progress.encode().unwrap().len() < 4096);
-    assert!(!f.file.parent().unwrap().exists());
-    f.unaffected();
-}
 
 #[test]
 #[ignore = "subprocess fixture; invoked by file removal SIGKILL parent"]
@@ -821,33 +727,40 @@ fn file_removal_checkpoint_child_fixture() {
     let phase = std::env::var("MON_REMOVE_TEST_PHASE").unwrap();
     let f = Fixture::at(tempfile::tempdir_in(&base).unwrap());
     let mut r = f.begin(false);
-    let renamed = Cell::new(0usize);
+    let reserved = f.reserved(&r);
+    let reached = || {
+        let receipt = serde_json::to_vec(&(
+            f.storage.root(),
+            &f.operation,
+            &f.meeting,
+            &f.other,
+            &f.other_file,
+            &f.external,
+        ))
+        .unwrap();
+        std::fs::write(base.join("ready.tmp"), receipt).unwrap();
+        std::fs::rename(base.join("ready.tmp"), base.join("ready.json")).unwrap();
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
     run_observed(
         &f.storage,
         &mut r,
-        &crate::storage::test_support::never_cancelled,
-        &|point| {
-            if point == "renamed" {
-                renamed.set(renamed.get() + 1);
+        &|| {
+            // 通知のない位置は、ディスクの状態で見分ける。改名した直後と、中のファイルを
+            // 消してフォルダーが残る時点。
+            let source = reserved.join("audio/source.flac");
+            if (phase == "renamed" && source.exists())
+                || (phase == "removing" && reserved.exists() && !source.exists())
+            {
+                reached();
             }
-            let matches = phase == point
-                || (phase == "directoryRenamed" && point == "renamed" && renamed.get() == 2)
-                || (phase == "rootRenamed" && point == "renamed" && renamed.get() == 3);
-            if matches {
-                let receipt = serde_json::to_vec(&(
-                    f.storage.root(),
-                    &f.operation,
-                    &f.meeting,
-                    &f.other,
-                    &f.other_file,
-                    &f.external,
-                ))
-                .unwrap();
-                std::fs::write(base.join("ready.tmp"), receipt).unwrap();
-                std::fs::rename(base.join("ready.tmp"), base.join("ready.json")).unwrap();
-                loop {
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                }
+            false
+        },
+        &|point| {
+            if phase == point {
+                reached();
             }
         },
     )
@@ -855,16 +768,15 @@ fn file_removal_checkpoint_child_fixture() {
     panic!("removal checkpoint not reached");
 }
 #[test]
-fn file_removal_sigkill_at_eight_boundaries_reopens_and_finishes_without_touching_other_data() {
+fn file_removal_sigkill_at_each_boundary_reopens_and_finishes_without_touching_other_data() {
     for phase in [
         "armed",
         "renamed",
         "staged",
+        "removing",
         "unlinked",
         "advanced",
         "filesRemoved",
-        "directoryRenamed",
-        "rootRenamed",
     ] {
         let base = tempfile::tempdir().unwrap();
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
