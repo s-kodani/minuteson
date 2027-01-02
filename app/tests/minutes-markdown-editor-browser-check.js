@@ -15,6 +15,9 @@ async page=>{
   await edit.waitFor();
   await page.getByRole("heading",{name:"点検会議",exact:true}).waitFor();
   check(await page.evaluate(()=>window.plainMinutesFixture.calls.length===0&&window.plainMinutesFixture.plays.length===0),"render saved or played implicitly");
+  // 「保存済み」は保存が完了したときだけ出し、3秒で消す。
+  const savedMark=page.getByRole("status").filter({hasText:"保存済み"});
+  check(await savedMark.count()===0,"opening the document claimed a save");
   check(await parses()===1,"first preview did not parse exactly once");
   await edit.click();
   const input=page.getByRole("textbox",{name:"議事録のMarkdown本文",exact:true});
@@ -40,6 +43,8 @@ async page=>{
   await page.getByRole("button",{name:"保存を再試行",exact:true}).click();
   await page.getByRole("status").filter({hasText:"保存済み"}).waitFor();
   check(await page.evaluate(()=>{const c=window.plainMinutesFixture.calls;return c.length===2&&JSON.stringify(c[0])===JSON.stringify(c[1]);}),"retry changed save operation or body");
+  check(await savedMark.locator("svg.action-icon").count()===1,"saved mark has no check icon");
+  await page.clock.runFor(3100);await savedMark.waitFor({state:"detached"});
   await input.fill("クリック時の保存内容\n");
   await page.evaluate(()=>window.plainMinutesFixture.mode="held");
   await page.getByRole("button",{name:"保存",exact:true}).click();

@@ -1,6 +1,6 @@
 import type { ComponentPropsWithoutRef, Ref } from "react";
 
-export type ActionIconName = "microphone" | "monitor" | "voice" | "filter" | "logs" | "gear" | "trash" | "bell" | "warning" | "close" | "open" | "edit" | "preview" | "play" | "pause" | "stop" | "restart" | "more" | "refresh" | "copy" | "undo" | "plus" | "previous" | "next" | "settings" | "download" | "bottom" | "bold" | "italic" | "heading1" | "heading2" | "heading3" | "list" | "numberedList" | "table";
+export type ActionIconName = "microphone" | "monitor" | "voice" | "filter" | "logs" | "gear" | "trash" | "bell" | "warning" | "close" | "open" | "edit" | "preview" | "play" | "pause" | "stop" | "restart" | "more" | "refresh" | "copy" | "undo" | "plus" | "previous" | "next" | "settings" | "download" | "bottom" | "bold" | "italic" | "heading1" | "heading2" | "heading3" | "list" | "numberedList" | "table" | "check";
 
 // One code-native icon style; decorative SVGs never become the button's name.
 export function ActionIcon({ name }: { name: ActionIconName }) {
@@ -14,6 +14,7 @@ export function ActionIcon({ name }: { name: ActionIconName }) {
     {name === "warning" && <><path d="M10.3 4.1a2 2 0 0 1 3.4 0l8 13.9a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3zM12 9v4" /><circle cx="12" cy="17" r="1" fill="currentColor" stroke="none" /></>}
     {name === "gear" && <><path d="m9 3-.6 2.2-1.9 1.1-2.2-.6-2 3.5L4 10.8v2.4l-1.7 1.6 2 3.5 2.2-.6 1.9 1.1L9 21h4l.6-2.2 1.9-1.1 2.2.6 2-3.5-1.7-1.6v-2.4l1.7-1.6-2-3.5-2.2.6-1.9-1.1L13 3Z" /><circle cx="11" cy="12" r="3" /></>}
     {name === "trash" && <><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7" /></>}
+    {name === "check" && <path d="m5 12.5 4.5 4.5L19 7.5" strokeWidth="2.4" />}
     {name === "close" && <path d="m6 6 12 12M18 6 6 18" />}
     {name === "open" && <><path d="M14 3h7v7M21 3 11 13M10 4H4v16h16v-6" /></>}
     {name === "edit" && <><path d="m14 5 5 5M4 20l4.5-1L20 7.5a2.8 2.8 0 0 0-4-4L4.5 15 4 20Z" /><path d="M13 20h7" /></>}

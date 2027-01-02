@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { IconButton } from "./action-icon";
 import { MinutesMarkdownPreview } from "./minutes-markdown-preview";
 import { MarkdownSaveController, type MarkdownAudioInterval } from "./minutes-markdown-state";
+import { SaveStatus } from "./save-status";
 import { ToastNotice } from "./toast";
 import { minutesCopyText } from "./minutes-copy";
 import { writeTranscriptClipboard } from "./transcript-copy";
@@ -60,7 +61,7 @@ export function MinutesMarkdownEditor({ meetingId, controller, durationUs, onPla
     }
   };
   const actions = <div className="plain-minutes-actions">
-      <span role="status">{state.saving?"保存中":state.dirty?"未保存":state.document?"保存済み":"議事録はまだありません"}</span>
+      <SaveStatus text={state.saving?"保存中":state.dirty?"未保存":state.document?"":"議事録はまだありません"} savedEvent={savedEvent} />
       {editing&&<button type="button" className="small-secondary" disabled={locked||state.saving||!state.dirty} onClick={()=>void save()}>{state.error?"保存を再試行":"保存"}</button>}
       <IconButton label="議事録をコピー" icon="copy" disabled={navigationLocked || copyBusy || !state.text.trim()} onClick={() => void copy()} />
       <IconButton label={editing?"議事録のプレビューを表示":"議事録を編集"} icon={editing?"preview":"edit"} disabled={navigationLocked || (locked && !editing)} onClick={()=>setEditing(value=>!value)} />

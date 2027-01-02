@@ -12,8 +12,12 @@ async page => {
   const apply=region.getByRole('button',{name:'適用',exact:true});
   check(await similarity.inputValue()==='0.70','similarity default');
   check(await margin.inputValue()==='0.10','margin default');
+  // 「保存済み」は保存が完了したときだけ出し、3秒で消す。
+  const savedMark=target=>target.getByRole('status').filter({hasText:'保存済み'});
+  const marked=async target=>{await savedMark(target).locator('svg.action-icon').waitFor();await page.clock.runFor(3100);await savedMark(target).waitFor({state:'detached'});};
+  check(await savedMark(page).count()===0,'opening settings claimed a save');
   await similarity.fill('0.73');await margin.fill('0.06');await apply.click();
-  await page.waitForFunction(()=>window.monBrowserFixture.speakerCompletionPreferences?.lockVersion===1);
+  await page.waitForFunction(()=>window.monBrowserFixture.speakerCompletionPreferences?.lockVersion===1);await marked(region);
   check(await apply.isDisabled(),'saved apply button');
   const payload=await page.evaluate(()=>window.monBrowserFixture.speakerCompletionPreferences.payload);
   check(JSON.stringify(payload)===JSON.stringify({similarityThresholdMilli:730,marginThresholdMilli:60}),'saved values');
@@ -24,7 +28,7 @@ async page => {
   await voice.getByText('閾値は0.00～1.00、0.01刻みで設定してください。',{exact:true}).waitFor();
   check(await voice.getByRole('button',{name:'適用',exact:true}).isDisabled(),'empty voice threshold can be applied');
   await voiceSimilarity.fill('0.75');await voice.getByRole('button',{name:'適用',exact:true}).click();
-  await page.waitForFunction(()=>window.monBrowserFixture.voiceMatchingPreferences?.lockVersion===1);
+  await page.waitForFunction(()=>window.monBrowserFixture.voiceMatchingPreferences?.lockVersion===1);await marked(voice);
   await similarity.fill('0.731');check(await apply.isDisabled(),'fractional similarity rejected');
   await region.getByText('閾値は0.00～1.00、0.01刻みで設定してください。',{exact:true}).waitFor();
   check(await page.evaluate(async()=>{
@@ -36,7 +40,7 @@ async page => {
   await region.getByRole('button',{name:'現在の状態を確認',exact:true}).waitFor();
   check(await similarity.inputValue()==='0.74','lost reply retains input');
   await region.getByRole('button',{name:'現在の状態を確認',exact:true}).click();
-  check(await similarity.inputValue()==='0.74','readback retains saved similarity');check(await apply.isDisabled(),'readback saved');
+  check(await similarity.inputValue()==='0.74','readback retains saved similarity');check(await apply.isDisabled(),'readback saved');check(await savedMark(region).count()===0,'reading back claimed a save');
   await region.scrollIntoViewIfNeeded();await region.screenshot({path:'output/playwright/speaker-body-only-settings.png'});
   await page.setViewportSize({width:390,height:844});await region.scrollIntoViewIfNeeded();
   check(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'narrow page overflow');

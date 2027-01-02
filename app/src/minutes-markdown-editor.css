@@ -1,6 +1,8 @@
 .plain-minutes-editor { display:flex; flex-direction:column; flex:1; min-width:0; min-height:0; gap:12px; }
 .plain-minutes-actions { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:8px; }
 .plain-minutes-actions>span { color:var(--muted); font-size:12px; }
+/* 状態が空の間は、隣のボタンとの間隔も取らない。 */
+.plain-minutes-actions>.save-status:empty { margin-right:-8px; }
 .plain-minutes-actions,.plain-minutes-primary-actions { --action-height:32px; --action-font-size:12px; --action-line-height:18px; }
 .plain-minutes-primary-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
 .plain-minutes-card>.card-head>h2 { margin:0; font-size:17px; }
