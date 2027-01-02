@@ -516,6 +516,8 @@ select:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 /* 再読込と「デフォルトに戻す」は見出しの行の右端。幅が足りなければ次の行へ送り、右端を保つ。 */
 .minutes-prompt-settings .prompt-title-row { flex-wrap: wrap; }
 .minutes-prompt-settings .prompt-title-actions { display:flex; align-items:center; gap:8px; margin-left:auto; }
+/* 保存の状態は再読込のすぐ左。幅は中身によらず取り、出たり消えたりしても折り返しを変えない。 */
+.minutes-prompt-settings .prompt-title-row > .save-status { flex:1 1 80px; justify-content:flex-end; color:var(--muted); font-size:12px; }
 /* 保存の状態は出たり消えたりする。空の間も1行分の高さを保ち、枠の大きさを変えない。 */
 .save-status { display:inline-flex; align-items:center; min-height:20px; line-height:20px; }
 .save-status-saved { display:inline-flex; align-items:center; gap:4px; }
