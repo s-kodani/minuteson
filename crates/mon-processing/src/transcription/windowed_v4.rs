@@ -578,6 +578,9 @@ pub fn enqueue_cancellable(
     }
     let units = planned_units(&source, known_input.as_ref())?;
     let total = units.len() as i64;
+    let fallback = existing
+        .is_none()
+        .then(|| fallback_detail(&engine, resident_runtime.as_ref()));
     let parameters = Parameters {
         optimization_version,
         resident_runtime,
@@ -588,7 +591,7 @@ pub fn enqueue_cancellable(
         known_input,
         recognition_policy: Some(RecognitionPolicy::AdapterV1),
     };
-    storage.enqueue_job(JobSpec {
+    let job = storage.enqueue_job(JobSpec {
         meeting_id: meeting_id.into(),
         kind: JobKind::Transcription,
         operation_id: operation_id.into(),
@@ -597,7 +600,39 @@ pub fn enqueue_cancellable(
         profile_snapshot,
         parameters: serde_json::to_value(parameters).map_err(|e| e.to_string())?,
         total_units: Some(total),
+    })?;
+    // 保存した方式で再開する処理は、切り替えではないので残さない。
+    if let Some(detail) = fallback {
+        crate::internal_logs::detail(
+            crate::internal_logs::Context {
+                category: "transcription".into(),
+                meeting_id: Some(job.meeting_id.clone()),
+                job_id: Some(job.id.clone()),
+                operation_id: Some(job.operation_id.clone()),
+            },
+            "windowed_fallback",
+            "warn",
+            std::time::Duration::ZERO,
+            &detail,
+        );
+    }
+    Ok(job)
+}
+
+/// 連続 VAD を使わない理由を、部品の照合に使う値だけで表す。パスは含めない。
+fn fallback_detail(
+    engine: &AsrConfig,
+    runtime: Option<&crate::local_engine::resident::Snapshot>,
+) -> String {
+    serde_json::json!({
+        "event": "文字起こしを以前の方式（120秒ごと）で開始",
+        "reason": "モデル・ライブラリ・ワーカーが、連続 VAD を確認した組み合わせと一致しません",
+        "backendId": engine.backend.as_ref().map(|backend| &backend.id),
+        "modelSha256": engine.model.sha256,
+        "workerSha256": runtime.map(|runtime| &runtime.sha256),
+        "workerContinuousVad": runtime.is_some_and(|runtime| runtime.continuous_vad),
     })
+    .to_string()
 }
 
 pub(super) fn run(
@@ -864,3 +899,45 @@ pub(super) fn run(
 #[cfg(test)]
 #[path = "boundary_tests.rs"]
 mod boundary_tests;
+
+#[cfg(test)]
+mod fallback_log_tests {
+    use super::*;
+    use crate::internal_logs;
+
+    #[test]
+    fn a_new_job_on_the_older_method_is_logged_once_without_paths() {
+        let logs_root = tempfile::tempdir().unwrap();
+        let logs = internal_logs::initialize(Ok(logs_root.path().into()));
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let (storage, meeting, engine) =
+            crate::storage::test_support::transcription::pending_fixture(&root, 4);
+        crate::storage::test_support::diarization::publish_single_wav(&storage, &meeting).unwrap();
+        let start = || enqueue(&storage, &meeting, "fallback", engine.clone(), "standard").unwrap();
+        let job = start();
+        // 応答を失った登録は、保存した方式のまま同じ処理を返す。
+        assert_eq!(start().id, job.id);
+        logs.flush();
+        let page = logs
+            .query(internal_logs::Query {
+                filter: internal_logs::Filter {
+                    category: Some("transcription".into()),
+                    related_id: Some(job.id.clone()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .unwrap();
+        let entries: Vec<_> = page
+            .entries
+            .iter()
+            .filter(|entry| entry.state == "windowed_fallback")
+            .collect();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].level, "warn");
+        assert!(entries[0].message.contains(&engine.model.sha256));
+        assert!(!entries[0].message.contains(root.to_str().unwrap()));
+        assert!(!entries[0].message.contains("model.bin"));
+    }
+}

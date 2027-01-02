@@ -76,6 +76,22 @@ const HAAS_ASSET_SHAS: &[(&str, &str)] = &[
     ),
 ];
 
+// The macOS libraries. The Windows ones come from the worker's own index, which the build writes.
+const MACOS_ONNXRUNTIME: (&str, &str) = (
+    "lib/libonnxruntime.dylib",
+    "3567d114f7299d559993e536d605a6f46d7bc9d2542004accc80ee9bf5457f0b",
+);
+const MACOS_SHERPA_SHA: &str = "ae729669633008692c670d4e4c942db7ea5bdc38abc2f479516062d48849e9d1";
+
+/// The hashes of the model and of its other files, by slot.
+fn certified_files(built_in: BuiltIn) -> (&'static str, &'static [(&'static str, &'static str)]) {
+    match built_in {
+        BuiltIn::Transducer => (REAZON_MODEL_SHA, REAZON_ASSET_SHAS),
+        BuiltIn::SenseVoice => (SENSE_VOICE_MODEL_SHA, SENSE_VOICE_ASSET_SHAS),
+        BuiltIn::NemoTransducer => (HAAS_MODEL_SHA, HAAS_ASSET_SHAS),
+    }
+}
+
 pub(super) fn certified(
     engine: &AsrConfig,
     runtime: &Snapshot,
@@ -89,12 +105,8 @@ pub(super) fn certified(
     };
     let library = backend.files.get("library");
     let library_matches = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        package.has_file(
-            "lib/libonnxruntime.dylib",
-            "3567d114f7299d559993e536d605a6f46d7bc9d2542004accc80ee9bf5457f0b",
-        ) && library.is_some_and(|file| {
-            file.sha256 == "ae729669633008692c670d4e4c942db7ea5bdc38abc2f479516062d48849e9d1"
-        })
+        package.has_file(MACOS_ONNXRUNTIME.0, MACOS_ONNXRUNTIME.1)
+            && library.is_some_and(|file| file.sha256 == MACOS_SHERPA_SHA)
     } else if cfg!(all(windows, target_arch = "x86_64")) {
         !engine.use_gpu
             && runtime.validate().is_ok()
@@ -114,11 +126,7 @@ pub(super) fn certified(
     let Ok(built_in) = BuiltIn::lookup(&backend.id) else {
         return false;
     };
-    let (model, assets): (&str, &[(&str, &str)]) = match built_in {
-        BuiltIn::Transducer => (REAZON_MODEL_SHA, REAZON_ASSET_SHAS),
-        BuiltIn::SenseVoice => (SENSE_VOICE_MODEL_SHA, SENSE_VOICE_ASSET_SHAS),
-        BuiltIn::NemoTransducer => (HAAS_MODEL_SHA, HAAS_ASSET_SHAS),
-    };
+    let (model, assets) = certified_files(built_in);
     library_matches
         && engine.model.sha256 == model
         && assets.iter().all(|(slot, hash)| {
@@ -218,6 +226,62 @@ fn the_longest_speech_setting_is_the_decoder_limit() {
             assert!(UTTERANCE_SECONDS.contains(&used));
         }
     }
+}
+
+/// A model that is offered but not certified falls back to the older method without an
+/// error, so a changed catalog hash must fail here. The catalog lists the macOS files;
+/// the model files are the same on Windows.
+#[cfg(test)]
+#[test]
+fn certified_hashes_match_the_model_catalog() {
+    let choices: Vec<serde_json::Value> = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../app/model-catalog/asr-transducer.json"
+    )))
+    .unwrap();
+    let mut certified = Vec::new();
+    let mut uncertified = Vec::new();
+    for choice in &choices {
+        let id = choice["id"].as_str().unwrap();
+        let manifest = &choice["recipe"]["manifest"];
+        let hash = |key: &str, value: &str| {
+            manifest["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|file| file[key] == value)
+                .and_then(|file| file["expectedHash"].as_str())
+                .unwrap_or_else(|| panic!("{id}: {value}"))
+        };
+        let slot = |slot: &str| {
+            let path = manifest["backend"]["files"][slot].as_str();
+            hash(
+                "relativePath",
+                path.unwrap_or_else(|| panic!("{id}: {slot}")),
+            )
+        };
+        assert_eq!(hash("role", "vad"), SILERO_SHA, "{id}");
+        assert_eq!(slot("library"), MACOS_SHERPA_SHA, "{id}");
+        let (path, sha) = MACOS_ONNXRUNTIME;
+        assert_eq!(hash("relativePath", path), sha, "{id}");
+        let (model, assets) =
+            certified_files(BuiltIn::lookup(manifest["backend"]["id"].as_str().unwrap()).unwrap());
+        if hash("role", "asr") == model && assets.iter().all(|(name, sha)| slot(name) == *sha) {
+            certified.push(id);
+        } else {
+            uncertified.push(id);
+        }
+    }
+    assert_eq!(
+        certified,
+        [
+            "reazonspeech-k2-v2-int8-fp32",
+            "sensevoice-small-2024-07-17-int8",
+            "haas-ja-v15-int8",
+        ]
+    );
+    // FP32 は確認していないので、以前の方式を使う。
+    assert_eq!(uncertified, ["reazonspeech-k2-v2-fp32"]);
 }
 
 #[cfg(all(test, windows, target_arch = "x86_64"))]

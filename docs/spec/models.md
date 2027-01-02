@@ -180,7 +180,7 @@ Whisperのサポートは終了しました。更新後、Whisperを選んでい
 ASRは共通の`AsrAdapter`へ登録し、選択・準備・取消・チェックポイント・結果公開を共有します。バックエンドはビルド時に登録し、モデル名によるUIやジョブ分岐を追加しません。
 
 - 既存バックエンドへのモデル追加は`model-definitions.json`に固定出典・容量・SHAを定義し、`python3 tools/mon_model_catalog.py`でプラットフォームカタログを再生成します。
-- モデルや sherpa-onnx の版を変えるときは、`model-definitions.json`（取得元・容量・SHA）、`model-license-policy.json`と通知、連続VADの認定ハッシュ（`reazon_continuous.rs`の定数）を一緒に更新し、実モデルで再検証します。SenseVoice Smallの版（2024-07-17→2025-09-09）もこの手順で変えます。
+- モデルや sherpa-onnx の版を変えるときは、`model-definitions.json`（取得元・容量・SHA）、`model-license-policy.json`と通知、連続VADの認定ハッシュ（`reazon_continuous.rs`の定数）を一緒に更新し、実モデルで再検証します。カタログと認定ハッシュ（macOSのライブラリを含む）がずれると、テスト`certified_hashes_match_the_model_catalog`が失敗します。SenseVoice Smallの版（2024-07-17→2025-09-09）もこの手順で変えます。
 - Haas-ja-v1.5のファイルを作り直すときは、配布済みのReleaseのファイルを差し替えず、新しいタグ（末尾に`-rev2`など）で公開して、定義・通知・認定ハッシュを更新します。差し替えると、容量・SHAの照合で取得できなくなります。
 - 共有の文字起こしワーカー（sherpa-onnx）で動くモデルは、`crates/mon-models/src/engine/asr.rs`の`BuiltIn`の一覧に足し、ID・表示名・必須スロット・VADの既定値・時刻の補正・ワーカーの引数を書きます。連続VADの認定ハッシュは、人が確かめて`reazon_continuous.rs`に書きます。どちらも書き漏らすとコンパイルできません。時刻の補正が新しい場合は、`mon-core`の`char_times.rs`の`TimeSource`にも足します。
 - 別の実行方式のバックエンドはID・revision・worker・必須スロット・GPU/VAD能力・入力上限・辞書方式を宣言し、入力検証・推論・共通Segmentへの変換を実装します。
