@@ -1,7 +1,7 @@
 //! Actual data work shares admission with inference, recording and model work.
 //! Cancellation never releases admission before the worker finishes cleanup.
 use super::*;
-use mon_core::operation::{MaintenanceAdmission, NoticeAdmission, NoticeLease};
+use mon_core::operation::MaintenanceAdmission;
 use mon_storage::storage::deletion;
 use std::sync::Arc;
 
@@ -598,22 +598,6 @@ impl NoticeStorageLease {
             return Err("通知履歴の共有所有は終了しました".into());
         }
         Ok(())
-    }
-}
-
-impl NoticeLease for NoticeStorageLease {
-    fn validate_active(&self) -> Result<(), String> {
-        NoticeStorageLease::validate_active(self)
-    }
-}
-
-impl NoticeAdmission for Admission {
-    type Lease = NoticeStorageLease;
-    fn try_begin_scoped_notice_storage(
-        &self,
-        meeting: Option<&str>,
-    ) -> Result<Option<Self::Lease>, String> {
-        Admission::try_begin_scoped_notice_storage(self, meeting)
     }
 }
 

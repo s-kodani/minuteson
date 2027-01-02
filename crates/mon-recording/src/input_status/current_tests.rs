@@ -51,6 +51,12 @@ fn write(directory: &Path, value: &Value) {
     .unwrap();
 }
 
+/// 2つの画面で分け合う短い控えを使わずに読む。
+pub(super) fn read(reader: &mut StatusReader) -> Result<Snapshot, String> {
+    reader.shared_telemetry = None;
+    reader.telemetry(OWNER)
+}
+
 #[test]
 fn current_producer_format_is_required_without_legacy_notification_fallback() {
     let current = publication(0);
@@ -90,27 +96,28 @@ fn current_reader_keeps_publication_age_and_rejects_revision_rewrite() {
     write(temp.path(), &publication(0));
     let mut reader = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();
     reader.clock = clock::Clock::fixed(wall);
-    let first = reader.read(OWNER, Some("main")).unwrap();
+    let first = read(&mut reader).unwrap();
     assert_eq!(first.schema_version, 4);
     assert!(first.connected());
-    assert!(first.notices.is_empty());
+    // The screen checks these exact fields. Retired notices stay empty.
+    let wire = serde_json::to_value(&first).unwrap();
+    assert_eq!(wire["notices"], json!([]));
+    assert_eq!(wire["noticeLoss"], json!({"microphone": 0, "system": 0}));
     reader.previous.as_mut().unwrap().1 = FRESH_MS + 1000;
     write(temp.path(), &publication(0));
-    let stale = reader.read(OWNER, Some("recorder")).unwrap();
+    let stale = read(&mut reader).unwrap();
     assert!(!stale.connected());
     assert!(stale.report_age_ms >= FRESH_MS + 1000);
-    assert!(stale.notices.is_empty());
     let mut altered = publication(0);
     altered["microphone"]["reason"] = json!("unknown");
     write(temp.path(), &altered);
-    assert!(reader.read(OWNER, Some("main")).is_err());
+    assert!(read(&mut reader).is_err());
     write(temp.path(), &publication(2));
-    let resumed = reader.read(OWNER, Some("main")).unwrap();
+    let resumed = read(&mut reader).unwrap();
     assert!(resumed.connected());
     assert_eq!(resumed.schema_version, 4);
-    assert_eq!(resumed.notices.len(), 2);
     write(temp.path(), &publication(0));
-    assert!(reader.read(OWNER, None).is_err());
+    assert!(read(&mut reader).is_err());
 }
 
 #[cfg(any(unix, windows))]
@@ -121,56 +128,43 @@ fn current_reader_rejects_linked_leaves_and_replaced_directory() {
     fs::create_dir(&output).unwrap();
     write(&output, &publication(0));
     let mut reader = StatusReader::pin(&output.canonicalize().unwrap()).unwrap();
-    reader.read(OWNER, None).unwrap();
+    read(&mut reader).unwrap();
     let old = temp.path().join("old");
     if !mon_native::test_support::rename_substitution(&output, &old) {
         return;
     }
     fs::create_dir(&output).unwrap();
     write(&output, &publication(2));
-    assert_eq!(reader.read(OWNER, None).unwrap().revision, 1);
+    assert_eq!(read(&mut reader).unwrap().revision, 1);
     let leaf = old.join("input-status.json");
     let held = old.join("held.json");
     fs::rename(&leaf, &held).unwrap();
     mon_native::symlink_or_return!(&held, &leaf);
-    assert!(reader.read(OWNER, None).is_err());
+    assert!(read(&mut reader).is_err());
     fs::remove_file(&leaf).unwrap();
     fs::hard_link(&held, &leaf).unwrap();
-    assert!(reader.read(OWNER, None).is_err());
+    assert!(read(&mut reader).is_err());
     let linked_directory = temp.path().join("linked");
     mon_native::symlink_or_return!(&old, &linked_directory);
     assert!(StatusReader::pin(&linked_directory).is_err());
 }
 
 #[test]
-fn visible_window_selection_remains_explicit() {
-    assert_eq!(notice_target(true, true), Some("main"));
-    assert_eq!(notice_target(false, true), Some("recorder"));
-    assert_eq!(notice_target(false, false), None);
-    assert!(notice_window_visible(Some(true), Some(false)));
-    assert!(!notice_window_visible(Some(true), Some(true)));
-    assert!(!notice_window_visible(None, Some(false)));
-}
-
-#[test]
-fn current_telemetry_recovers_without_opening_or_writing_a_notice_ledger() {
+fn current_telemetry_recovers_beside_a_retired_notice_ledger() {
     let temp = mon_native::test_support::private_tempdir();
     write(temp.path(), &publication(1));
-    // A broken notification path must have no effect on current connectivity.
+    // An older version's ledger, even a broken one, has no effect on the state.
     fs::create_dir(temp.path().join("input-notices.json")).unwrap();
     let mut reader = StatusReader::pin(&temp.path().canonicalize().unwrap()).unwrap();
     let interrupted = reader.telemetry(OWNER).unwrap();
     assert!(!interrupted.connected());
     assert!(!interrupted.system_connected());
-    assert!(reader.ledger.is_none());
     write(temp.path(), &publication(2));
     // The reads below happen within SHARED_READ_MS of each other; this test is
     // about current state, not about sharing, so each one reads the file.
     reader.shared_telemetry = None;
     let resumed = reader.telemetry(OWNER).unwrap();
     assert!(resumed.connected() && resumed.system_connected());
-    assert!(resumed.notices.is_empty());
-    assert!(reader.ledger.is_none());
     assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 2);
     reader.previous.as_mut().unwrap().1 = FRESH_MS + 1000;
     reader.shared_telemetry = None;
@@ -206,7 +200,7 @@ fn swift_generated_input_status_is_owner_bound_and_never_pcm_proof() {
     );
     let before = fs::read(path.join("input-status.json")).unwrap();
     let mut reader = StatusReader::pin(&path.canonicalize().unwrap()).unwrap();
-    let result = reader.read(OWNER, Some("main")).unwrap();
+    let result = read(&mut reader).unwrap();
     assert_eq!(result.schema_version, 4);
     assert_eq!(result.revision, 4);
     assert_eq!(result.microphone.source_epoch, 2);
@@ -215,39 +209,7 @@ fn swift_generated_input_status_is_owner_bound_and_never_pcm_proof() {
     assert_eq!(result.system.as_ref().unwrap().interruptions, 1);
     let fresh = result.report_age_ms <= FRESH_MS;
     assert_eq!(result.connected(), fresh);
-    if fresh {
-        assert_eq!(result.notices.len(), 2);
-        // The durable queue offers the first unrendered interruption before
-        // the later recovery; a heartbeat must not skip the earlier event.
-        assert!(result
-            .notices
-            .iter()
-            .all(|notice| notice.kind == "interrupted"));
-        assert!(result.system_connected());
-    } else {
-        assert!(result.notices.is_empty());
-        assert!(!result.system_connected());
-    }
-    let other = reader.read(OWNER, Some("recorder")).unwrap();
-    if other.report_age_ms <= FRESH_MS {
-        assert_eq!(other.notices.len(), result.notices.len());
-        for (previous, next) in result.notices.iter().zip(&other.notices) {
-            // Offering is not receiving. An unclaimed notice follows the
-            // currently visible window with a new generation, but keeps its
-            // stable event identity and cannot be counted twice.
-            assert_eq!(next.id, previous.id);
-            assert_eq!(next.target, "recorder");
-            assert!(next.recipient_id.is_none());
-            let generation = |notice: &Notice| {
-                serde_json::to_value(&notice.delivery).unwrap()["generation"]
-                    .as_u64()
-                    .unwrap()
-            };
-            assert_eq!(generation(next), generation(previous) + 1);
-        }
-    } else {
-        assert!(other.notices.is_empty());
-    }
+    assert_eq!(result.system_connected(), fresh);
     assert_eq!(before, fs::read(path.join("input-status.json")).unwrap());
     assert!(!path.join("microphone.caf").exists());
     assert!(!path.join("system.caf").exists());

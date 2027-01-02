@@ -46,7 +46,6 @@ export async function installPlainMinutesWindowFixture(page) {
         if (cmd === "get_meeting") return meeting(args.id);
         if (cmd === "capture_available") return false;
         if (cmd === "get_analysis_notification_jobs") return [];
-        if (cmd === "get_archived_recording_input_notices") return {paused:false,value:{schemaVersion:3,recordings:[],nextCursor:null}};
         if (["get_voice_matching_preferences","get_speaker_completion_preferences"].includes(cmd)) return {id:cmd==="get_voice_matching_preferences"?"voice_matching":"speaker_completion",lockVersion:0,payload:{similarityThresholdMilli:800,marginThresholdMilli:100}};
         if (cmd === "get_ui_preferences") return copy(data.ui);
         if (["register_playback_preparation","cancel_playback_preparation","finish_playback_preparation"].includes(cmd)) return null;

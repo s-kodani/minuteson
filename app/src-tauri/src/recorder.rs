@@ -270,60 +270,6 @@ impl RecorderController {
         }
         Ok(())
     }
-    pub(crate) fn input_notice_action(
-        app: &AppHandle,
-        session_id: &str,
-        notice_id: &str,
-        recipient_id: &str,
-        target: &str,
-        generation: Option<u64>,
-        action: crate::input_status::queue::Action,
-        receive_id: Option<&str>,
-    ) -> Result<crate::input_status::Receipt, String> {
-        if !matches!(target, "main" | "recorder")
-            || notice_id.len() > 128
-            || !crate::input_levels::valid_owner(session_id)
-            || !crate::input_levels::valid_owner(recipient_id)
-        {
-            return Err("通知の受付引数が不正です".into());
-        }
-        app.state::<Storage>().require_data_writable()?;
-        // The recording intent can end while this dedicated reader is syncing.
-        // Keep companion-write admission until the actual I/O returns, without
-        // holding the capture/child/session mutexes or delaying recording stop.
-        let lease = app
-            .state::<crate::analysis_worker::AnalysisController>()
-            .begin_notice_storage()?;
-        let (reader, child) = Self::input_owner(app, session_id)?;
-        let mut input = reader
-            .lock()
-            .map_err(|_| "入力通知のロックを取得できません")?;
-        Self::verify_input_owner(app, session_id, &reader, &child)?;
-        lease.validate_active()?;
-        // Do not assign a new destination while confirming a previously offered
-        // notice. Read the real current publication again before any mutation.
-        let report = input.read(session_id, None)?;
-        let visible = app.get_webview_window(target).is_some_and(|w| {
-            crate::input_status::notice_window_visible(w.is_visible().ok(), w.is_minimized().ok())
-        });
-        Self::verify_input_owner(app, session_id, &reader, &child)?;
-        lease.validate_active()?;
-        let result = input.queued_action(
-            &report,
-            notice_id,
-            recipient_id,
-            target,
-            visible,
-            generation.ok_or("通知の受付世代がありません")?,
-            action,
-            receive_id,
-        )?;
-        lease.validate_active()?;
-        app.state::<Storage>().require_data_writable()?;
-        Self::verify_input_owner(app, session_id, &reader, &child)?;
-        app.state::<SessionStore>()
-            .with_active_owner(session_id, || Ok(result))
-    }
     pub(crate) fn input_status(
         app: &AppHandle,
         session_id: &str,

@@ -7,37 +7,25 @@ use std::io::Read;
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
-pub mod archived;
 mod history;
 #[cfg(test)]
 mod history_tests;
+/// 録音ヘルパーが残した `input-events.json` の読み取り。製品は読まず、ヘルパーの出力の
+/// 形式をテストで確かめるために使う。
+#[cfg(any(test, feature = "test-support"))]
 pub mod journal;
 pub mod persistence;
-pub mod queue;
 #[cfg(test)]
 mod reason_tests;
 use history::History;
 const LIMIT: u64 = 64 * 1024;
 const SAFE: u64 = 9_007_199_254_740_991;
 /// 録音ヘルパーの報告がこの時間（ms）途切れるまでは、最後に受け取った状態を現在の
-/// 状態として扱う。画面の「状態の更新を確認できません」・接続の判定・通知の受付は、
-/// すべてこの値で古さを決める（画面側は `app/src/recording-input-state.ts` の
+/// 状態として扱う。画面の「状態の更新を確認できません」・接続の判定は、
+/// どちらもこの値で古さを決める（画面側は `app/src/recording-input-state.ts` の
 /// `INPUT_FRESH_MS`）。ヘルパーは変化のときと 500 ms ごとの heartbeat だけ書き、
 /// 画面は 500 ms ごとに読むため、1 秒では正常でも超える瞬間があった。
 pub const FRESH_MS: u64 = 5000;
-pub fn notice_window_visible(visible: Option<bool>, minimized: Option<bool>) -> bool {
-    visible == Some(true) && minimized == Some(false)
-}
-pub fn notice_target(main_visible: bool, recorder_visible: bool) -> Option<&'static str> {
-    if main_visible {
-        Some("main")
-    } else if recorder_visible {
-        Some("recorder")
-    } else {
-        None
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Input {
@@ -59,35 +47,11 @@ struct Publication {
     #[serde(default)]
     system_history: Option<History>,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Notice {
-    id: String,
-    target: String,
-    kind: String,
-    interruptions: u64,
-    input: String,
-    recipient_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    delivery: Option<queue::Delivery>,
-}
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct Receipt {
-    schema_version: u8,
-    owner_id: String,
-    notice_id: String,
-    target: String,
-    recipient_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    delivery: Option<queue::Delivery>,
-}
-impl Receipt {
-    pub fn account_wait(&mut self, elapsed: std::time::Duration) {
-        if let Some(delivery) = &mut self.delivery {
-            delivery.account_persistence_time(elapsed);
-        }
-    }
+/// 廃止した「入力の通知」の保持不足。画面が受け取る形を変えないため、0 のまま渡す。
+#[derive(Clone, Debug, Default, Serialize)]
+struct NoticeLoss {
+    microphone: u64,
+    system: u64,
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -98,13 +62,9 @@ pub struct Snapshot {
     report_age_ms: u64,
     microphone: Input,
     system: Option<Input>,
-    notices: Vec<Notice>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    notice_loss: Option<queue::Loss>,
-    #[serde(skip)]
-    observed_at: Instant,
-    #[serde(skip)]
-    observed_wall: SystemTime,
+    /// 廃止した「入力の通知」。画面が受け取る形を変えないため、空のまま渡す。
+    notices: [(); 0],
+    notice_loss: NoticeLoss,
 }
 impl Snapshot {
     pub fn connected(&self) -> bool {
@@ -273,8 +233,6 @@ pub struct StatusReader {
     clock: clock::Clock,
     directory: File,
     previous: Option<(Publication, u64, Instant, SystemTime)>,
-    queue: queue::Queue,
-    ledger: Option<queue::Ledger>,
     persistence: persistence::Reader,
     shared_telemetry: Option<(Instant, Snapshot)>,
     shared_persistence: Option<(Instant, persistence::Snapshot)>,
@@ -291,8 +249,6 @@ impl StatusReader {
             directory: mon_media::input_levels::open_capture_directory(directory)?,
             clock: clock::Clock::default(),
             previous: None,
-            queue: Default::default(),
-            ledger: None,
             persistence: Default::default(),
             shared_telemetry: None,
             shared_persistence: None,
@@ -312,12 +268,6 @@ impl StatusReader {
         self.shared_persistence = Some((Instant::now(), snapshot.clone()));
         Ok(snapshot)
     }
-    pub fn read(&mut self, owner: &str, target: Option<&str>) -> Result<Snapshot, String> {
-        let (p, mut age_ms) = self.read_publication(owner)?;
-        self.deliver(p, &mut age_ms, target)
-    }
-    /// Current connection state must not depend on notification storage or a
-    /// WebView receiving/rendering an earlier interruption.
     pub fn telemetry(&mut self, owner: &str) -> Result<Snapshot, String> {
         let window = Duration::from_millis(SHARED_READ_MS);
         if let Some((at, shared)) = &self.shared_telemetry {
@@ -333,10 +283,8 @@ impl StatusReader {
             report_age_ms: age_ms,
             microphone: p.microphone,
             system: p.system,
-            notices: Vec::new(),
-            notice_loss: Some(Default::default()),
-            observed_at: self.clock.instant(),
-            observed_wall: self.clock.wall(),
+            notices: [],
+            notice_loss: NoticeLoss::default(),
         };
         self.shared_telemetry = Some((Instant::now(), snapshot.clone()));
         Ok(snapshot)
@@ -441,110 +389,6 @@ impl StatusReader {
             return Err("入力状態の時計が範囲外です".into());
         }
         Ok((p, age_ms))
-    }
-    fn deliver(
-        &mut self,
-        p: Publication,
-        age_ms: &mut u64,
-        target: Option<&str>,
-    ) -> Result<Snapshot, String> {
-        let owner = p.owner_id.as_str();
-        let queue_started = self.clock.instant();
-        if self.ledger.is_none() {
-            let (mut ledger, restored) = queue::Ledger::open(&self.directory, owner)?;
-            if let Some((prior, mut queue)) = restored {
-                queue::Ledger::advances(&p, &prior)?;
-                ledger.fence(&mut queue)?;
-                self.queue = queue;
-            }
-            self.ledger = Some(ledger);
-        }
-        let mut candidate = self.queue.clone();
-        let mut notices = candidate.observe(&p, *age_ms, target, self.clock.instant());
-        self.ledger.as_mut().unwrap().commit(&p, &candidate)?;
-        self.queue = candidate;
-        // File sync is not a new producer heartbeat. Account for time spent
-        // persisting before any connection flag or delivery offer leaves Rust.
-        *age_ms = age_ms.saturating_add(millis(self.clock.elapsed(queue_started))?);
-        if *age_ms > SAFE {
-            return Err("入力状態の時計が範囲外です".into());
-        }
-        if *age_ms > FRESH_MS {
-            notices.clear();
-        }
-        let notice_loss = self.queue.loss();
-        notice_loss.log_if_incomplete("live-notice-loss", owner);
-        Ok(Snapshot {
-            schema_version: 4,
-            owner_id: p.owner_id,
-            revision: p.revision,
-            report_age_ms: *age_ms,
-            microphone: p.microphone,
-            system: p.system,
-            notices,
-            notice_loss: Some(notice_loss),
-            observed_at: self.clock.instant(),
-            observed_wall: self.clock.wall(),
-        })
-    }
-    // Receipt is owned by the live recorder, not the disposable WebView. It is
-    // neither a persistence receipt for audio nor evidence of actual rendering.
-    pub fn queued_action(
-        &mut self,
-        snapshot: &Snapshot,
-        notice_id: &str,
-        recipient: &str,
-        target: &str,
-        visible: bool,
-        generation: u64,
-        action: queue::Action,
-        receive_id: Option<&str>,
-    ) -> Result<Receipt, String> {
-        let p = &self.previous.as_ref().ok_or("入力報告がありません")?.0;
-        let elapsed = self.clock.elapsed(snapshot.observed_at).max(
-            self.clock
-                .wall()
-                .duration_since(snapshot.observed_wall)
-                .map_err(|_| "通知の時計が逆行しました")?,
-        );
-        if snapshot.schema_version != 4
-            || snapshot.owner_id != p.owner_id
-            || snapshot.revision != p.revision
-            || snapshot.microphone != p.microphone
-            || snapshot.system != p.system
-            || snapshot
-                .report_age_ms
-                .saturating_add(elapsed.as_millis().try_into().unwrap_or(u64::MAX))
-                > FRESH_MS
-            || !visible
-            || !matches!(target, "main" | "recorder")
-            || !mon_media::input_levels::valid_owner(recipient)
-            || notice_id.len() > 128
-            || !(1..=SAFE).contains(&generation)
-        {
-            return Err("通知の録音・報告・表示状態または受付世代が不正です".into());
-        }
-        let mut candidate = self.queue.clone();
-        let action_started = self.clock.instant();
-        let mut receipt = candidate.act(
-            &p.owner_id,
-            notice_id,
-            recipient,
-            target,
-            generation,
-            action,
-            action_started,
-            receive_id,
-        )?;
-        self.ledger
-            .as_mut()
-            .ok_or("通知の永続台帳がありません")?
-            .commit(p, &candidate)?;
-        self.queue = candidate;
-        if let Some(delivery) = &mut receipt.delivery {
-            delivery.account_persistence_time(self.clock.elapsed(action_started));
-        }
-        Ok(receipt)
     }
 }
 

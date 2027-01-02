@@ -122,67 +122,6 @@ fn journal_diagnostics_reject_links_and_oversize_without_modifying_foreign_evide
     assert!(Reader::default().read(&directory, OWNER).is_err());
 }
 #[test]
-fn journal_diagnostics_stop_errors_are_not_audio_failure_or_optimistic_confirmation() {
-    let temp = tempfile::tempdir().unwrap();
-    let directory =
-        mon_media::input_levels::open_capture_directory(&temp.path().canonicalize().unwrap())
-            .unwrap();
-    write(
-        temp.path(),
-        "input-events.json",
-        &json!({"schemaVersion":1,"sealed":true,"report":{
-        "schemaVersion":3,"ownerId":OWNER,"revision":3,
-        "microphone":{"state":"stopped","sourceEpoch":0,"interruptions":0,"reason":null},"system":null,
-        "microphoneHistory":{"lastSequence":0,"droppedThrough":0,"events":[]},"systemHistory":null}}),
-    );
-    for capture_version in [4, 5] {
-        for (state, expected) in [
-            ("confirmed", None),
-            ("pending", Some("unconfirmed")),
-            ("failed", Some("failed")),
-            ("invalid", Some("invalid")),
-        ] {
-            let mut p = report(1, 3, if state == "confirmed" { 3 } else { 2 }, state)
-                ["persistence"]
-                .clone();
-            p["closed"] = json!(true);
-            write(
-                temp.path(),
-                "manifest.json",
-                &json!({"schemaVersion":capture_version,"inputDiagnosticsState":"reported","state":"saved","recordingOwnerId":OWNER,"inputEventJournalPersistence":p}),
-            );
-            assert_eq!(
-                archived_issue(&directory, OWNER),
-                expected,
-                "capture v{capture_version}"
-            );
-        }
-    }
-    let confirmed =
-        json!({"requestedRevision":3,"committedRevision":3,"state":"confirmed","closed":true});
-    write(
-        temp.path(),
-        "manifest.json",
-        &json!({"schemaVersion":4,"inputDiagnosticsState":"reported","state":"saved","recordingOwnerId":OWNER,"inputEventJournalPersistence":confirmed,"inputEventJournalError":"/private/secret: timed out"}),
-    );
-    assert_eq!(archived_issue(&directory, OWNER), Some("unconfirmed"));
-    write(
-        temp.path(),
-        "manifest.json",
-        &json!({"schemaVersion":4,"inputDiagnosticsState":"reported","state":"saved","recordingOwnerId":"foreign","inputEventJournalPersistence":confirmed}),
-    );
-    assert_eq!(archived_issue(&directory, OWNER), Some("unavailable"));
-    write(temp.path(), "manifest.json", &json!({"state":"saved"}));
-    assert_eq!(archived_issue(&directory, OWNER), Some("unavailable"));
-    let mut unsealed: Value =
-        serde_json::from_slice(&fs::read(temp.path().join("input-events.json")).unwrap()).unwrap();
-    unsealed["sealed"] = json!(false);
-    write(temp.path(), "input-events.json", &unsealed);
-    assert_eq!(archived_issue(&directory, OWNER), Some("unavailable"));
-    fs::write(temp.path().join("manifest.json"),format!("{{\"state\":\"saved\",\"recordingOwnerId\":\"{OWNER}\",\"inputEventJournalError\":\"first\",\"inputEventJournalError\":null}}")).unwrap();
-    assert_eq!(archived_issue(&directory, OWNER), Some("unavailable"));
-}
-#[test]
 #[ignore = "requires the dedicated headless Swift-generated journal fixture"]
 fn swift_generated_input_journal_status_has_separate_writer_result_and_heartbeat() {
     let path = std::env::var("MON_INPUT_JOURNAL_FIXTURE_DIR").expect("dedicated fixture");

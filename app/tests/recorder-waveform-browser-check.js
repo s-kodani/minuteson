@@ -28,7 +28,6 @@ async (page, capturePath=path=>`output/recorder-panel-ui/${path}`, detailUI) => 
     const f=window.closeFixture;
     await f.recordChanged({phase:"recording",sessionId:crypto.randomUUID(),meetingId:crypto.randomUUID(),elapsedMs:24000});
     f.refreshInputStatus=true;
-    f.queueState={lanes:{microphone:[],system:[]},closed:{},loss:{microphone:0,system:0}};
     const binding={state:"connected",sourceEpoch:1,interruptions:0,reason:null};
     f.inputStatus={schemaVersion:4,ownerId:f.recording.sessionId,revision:1,reportAgeMs:0,microphone:binding,system:binding,notices:[],noticeLoss:{microphone:0,system:0}};
   });

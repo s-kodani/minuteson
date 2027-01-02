@@ -1019,7 +1019,7 @@ fn windows_capture_stop_restores_current_audio_without_capture_history() {
     assert!(levels.latest().is_ok());
     let mut status =
         crate::input_status::StatusReader::pin(&output.canonicalize().unwrap()).unwrap();
-    assert!(status.read(&session.id, Some("main")).unwrap().connected());
+    assert!(status.telemetry(&session.id).unwrap().connected());
     store.mark_recording_started(&session.id).unwrap();
     // Exercise the live IPC polling path too, including a Windows reader that
     // briefly prevents replacement of the exact file from the reported failure.
@@ -1036,7 +1036,7 @@ fn windows_capture_stop_restores_current_audio_without_capture_history() {
     let observing = Instant::now();
     while observing.elapsed() < Duration::from_millis(900) {
         levels.latest().unwrap();
-        assert!(status.read(&session.id, Some("main")).unwrap().connected());
+        assert!(status.telemetry(&session.id).unwrap().connected());
         std::thread::sleep(Duration::from_millis(25));
     }
     release.join().unwrap();
@@ -1122,11 +1122,14 @@ fn windows_capture_stop_restores_current_audio_without_capture_history() {
         mon_storage::test_support::database::recording_session_id(&destination, restored_meeting);
     assert_ne!(restored_session, session.id);
     // Portable restore does not synthesize local input diagnostics.
-    assert!(destination
-        .closed_input_recordings(None)
-        .unwrap()
-        .0
-        .is_empty());
+    assert!(!destination
+        .root()
+        .join("meetings")
+        .join(restored_meeting)
+        .join("audio")
+        .join(&restored_session)
+        .join("input-events.json")
+        .exists());
     assert_eq!(
         fs::read(output.join("capture-clock.json")).unwrap(),
         diagnostic_bytes,

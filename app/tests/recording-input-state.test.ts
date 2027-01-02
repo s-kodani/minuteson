@@ -22,6 +22,7 @@ test("historical queue notices require exact event identity, delivery and bounde
   const n=interrupted();
   for(const bad of [{...n,id:"wrong"},{...n,target:"all"},{...n,delivery:undefined},{...n,delivery:{...n.delivery,sequence:2}},
     {...n,delivery:{...n.delivery,generation:0}},{...n,delivery:{...n.delivery,rendered:true}},
+    {...n,recipientId:owner},{...n,delivery:{...n.delivery,receiveId:owner}},
     {...n,delivery:{...n.delivery,status:{...n.delivery.status,reason:"stream_stopped"}}}])assert.throws(()=>checkedInputStatus({...issue(),notices:[bad]},owner));
   assert.throws(()=>checkedInputStatus({...report(),notices:[n]},owner));
   assert.throws(()=>checkedInputStatus({...issue(),noticeLoss:{microphone:3,system:0}},owner));
@@ -51,6 +52,18 @@ test("source generations and queue loss cannot reverse",()=>{
   assert.equal(s.read(3).microphone.state,"connected");
   s.accept({...recovered,revision:4,noticeLoss:{microphone:1,system:0}},4);
   assert.throws(()=>s.accept({...recovered,revision:5},5));
+});
+test("notice ownership and rendered proof cannot reverse across absent projections",()=>{
+  const a="ed134978-12fc-4c5e-8e3f-372acbd44ad0",b="539640c5-f04c-4d91-96f2-36e37008fe1d";
+  const claimed=(generation:number,recipientId:string,rendered:boolean)=>{const n=interrupted();
+    return {...issue(),notices:[{...n,recipientId,delivery:{...n.delivery,generation,leaseAgeMs:0,receiveId:owner,rendered}}]};};
+  const s=new RecordingInputSession();s.reset(owner);s.accept(claimed(1,a,true),0);s.accept({...issue(),notices:[]},1);
+  for(const bad of [claimed(1,b,true),claimed(1,a,false),claimed(2,a,false)])assert.throws(()=>s.accept(bad,2));
+  s.reset(owner);s.accept(claimed(1,a,false),0);assert.equal(s.accept(claimed(2,b,false),1),true);
+});
+test("the key order of an unchanged status is not a change",()=>{
+  const s=new RecordingInputSession();s.reset(owner);s.accept(report(),0);
+  assert.equal(s.accept({...report(),microphone:{reason:null,interruptions:0,sourceEpoch:1,state:"connected"}},1),true);
 });
 test("stop, ownership replacement and reversing clocks never resurrect a claim",()=>{
   const s=new RecordingInputSession();s.reset(owner);s.accept(report(),100);assert.equal(s.read(99).microphone.state,"unknown");assert.throws(()=>s.accept(report(),101));
