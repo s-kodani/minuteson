@@ -141,7 +141,7 @@ impl Registry {
         records::validate_request(&request)?;
         self.verify()?;
         let db = self.db.lock().map_err(|_| "テスト台帳の排他失敗")?;
-        records::require_admissible(&db, &request.run_id)?;
+        records::admit(&db, &request.run_id)?;
         let lease = open(&self.root.join(lease_name(&request.run_id)), true, true)?;
         let path = self.root.join(payload_name(&request.run_id));
         std::fs::create_dir(&path).map_err(|e| e.to_string())?;

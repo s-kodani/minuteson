@@ -401,7 +401,7 @@ impl Registry {
     pub(super) fn allocate(self: &Arc<Self>, request: Request) -> Result<Area, String> {
         records::validate_request(&request)?;
         self.with_db(|db| {
-            records::require_admissible(db, &request.run_id)?;
+            records::admit(db, &request.run_id)?;
             let lease = open_at(&self.pin, &lease_name(&request.run_id), true, 0)?;
             lock(&lease, Duration::ZERO)?;
             let path = self.root.join(payload_name(&request.run_id));
